@@ -1,3 +1,4 @@
+import { AIR_JAM_HOSTED_ENVIRONMENTS } from "@air-jam/sdk/core";
 import {
   type PlatformMachineErrorCode,
   platformMachineApiErrorSchema,
@@ -16,8 +17,10 @@ import {
   chmod,
   mkdir,
   readFile,
+  readdir,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { isIP } from "node:net";
@@ -45,8 +48,6 @@ export type {
   StartPlatformDeviceAuthorizationOptions,
 } from "./types.js";
 
-const LOCAL_PLATFORM_FALLBACK = "http://localhost:3000";
-
 export const resolveAirJamStateDirectory = (): string => {
   const configured = process.env.AIRJAM_STATE_DIR?.trim();
   if (!configured) return path.join(os.homedir(), ".airjam");
@@ -59,8 +60,14 @@ export const resolveAirJamStateDirectory = (): string => {
 const resolvePlatformAuthDirectory = () =>
   path.join(resolveAirJamStateDirectory(), "auth");
 
-const resolvePlatformAuthFile = () =>
+const legacyPlatformAuthFile = () =>
   path.join(resolvePlatformAuthDirectory(), "platform-session.json");
+
+export const getPlatformAuthStoragePath = (platformUrl: string) =>
+  path.join(
+    resolvePlatformAuthDirectory(),
+    `platform-session-${encodeURIComponent(resolvePlatformBaseUrl(platformUrl))}.json`,
+  );
 
 const storedPlatformSessionFields = z.object({
   platformBaseUrl: z.string().url(),
@@ -89,10 +96,11 @@ const readableStoredPlatformSessionSchema = z.discriminatedUnion("version", [
 ]);
 
 const withPlatformSessionLock = async <T>(
+  storagePath: string,
   operation: () => Promise<T>,
 ): Promise<T> => {
   await mkdir(resolvePlatformAuthDirectory(), { recursive: true, mode: 0o700 });
-  const release = await lockfile.lock(resolvePlatformAuthFile(), {
+  const release = await lockfile.lock(storagePath, {
     realpath: false,
     retries: { retries: 10, minTimeout: 50, maxTimeout: 1000 },
   });
@@ -178,17 +186,58 @@ const parsePlatformUrl = (rawUrl: string): URL => {
   return url;
 };
 
-export const resolvePlatformBaseUrl = (
-  value: string | undefined = process.env.AIRJAM_PLATFORM_URL,
-): string => {
-  const candidate =
-    value ??
-    process.env.AIR_JAM_PLATFORM_URL ??
-    process.env.NEXT_PUBLIC_AIR_JAM_PUBLIC_HOST ??
-    process.env.NEXT_PUBLIC_APP_URL ??
-    LOCAL_PLATFORM_FALLBACK;
+export const resolvePlatformBaseUrl = (value: string): string =>
+  parsePlatformUrl(value).origin;
 
-  return parsePlatformUrl(candidate).toString().replace(/\/$/, "");
+export const platformEnvironmentNames = AIR_JAM_HOSTED_ENVIRONMENTS.map(
+  (environment) => environment.name,
+);
+
+export const resolveExplicitPlatformUrl = ({
+  platformUrl,
+  environment,
+}: {
+  platformUrl?: string;
+  environment?: string;
+}): string | undefined => {
+  if (platformUrl !== undefined && environment !== undefined) {
+    throw new Error("Choose either --environment or --platform-url, not both.");
+  }
+  if (environment !== undefined) {
+    const hosted = AIR_JAM_HOSTED_ENVIRONMENTS.find(
+      (candidate) => candidate.name === environment,
+    );
+    if (!hosted)
+      throw new Error(`Unknown Air Jam environment: ${environment}.`);
+    return hosted.platformOrigin;
+  }
+  return platformUrl === undefined
+    ? undefined
+    : resolvePlatformBaseUrl(platformUrl);
+};
+
+export const resolvePlatformTarget = async (
+  platformUrl?: string,
+): Promise<string | null> => {
+  await migratePlatformSession();
+  const explicit = platformUrl ?? process.env.AIRJAM_PLATFORM_URL;
+  if (explicit !== undefined) return resolvePlatformBaseUrl(explicit);
+  const platforms = await storedPlatformOrigins();
+  if (platforms.length > 1) {
+    throw new Error(
+      `Several Air Jam platforms are signed in: ${platforms.join(", ")}. Choose --environment beta|production or --platform-url <url> (or AIRJAM_PLATFORM_URL).`,
+    );
+  }
+  return platforms[0] ?? null;
+};
+
+const requirePlatformTarget = async (platformUrl?: string) => {
+  const target = await resolvePlatformTarget(platformUrl);
+  if (!target)
+    throw new Error(
+      "Choose an Air Jam platform with --environment beta|production or --platform-url <url> (or AIRJAM_PLATFORM_URL).",
+    );
+  return target;
 };
 
 const sleep = async (durationMs: number) =>
@@ -258,18 +307,14 @@ export const requestPlatformMachineApi = async <T>({
   return schema.parse(payload);
 };
 
-export const readStoredPlatformMachineSession = async () => {
-  const storagePath = resolvePlatformAuthFile();
+const readPlatformSessionFile = async (storagePath: string) => {
   let source: string;
   try {
     source = await readFile(storagePath, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return null;
-    }
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
     throw error;
   }
-
   try {
     return readableStoredPlatformSessionSchema.parse(
       JSON.parse(source) as unknown,
@@ -279,18 +324,78 @@ export const readStoredPlatformMachineSession = async () => {
   }
 };
 
-export const writeStoredPlatformMachineSession = async (
+const migratePlatformSession = async () => {
+  const legacyPath = legacyPlatformAuthFile();
+  try {
+    await stat(legacyPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  await withPlatformSessionLock(legacyPath, async () => {
+    const stored = await readPlatformSessionFile(legacyPath);
+    if (!stored) return;
+    const storagePath = getPlatformAuthStoragePath(stored.platformBaseUrl);
+    await withPlatformSessionLock(storagePath, async () => {
+      // A completed migration or newer login in the origin slot takes precedence.
+      if (await readPlatformSessionFile(storagePath)) {
+        await rm(legacyPath);
+      } else {
+        await rename(legacyPath, storagePath);
+        await chmod(storagePath, 0o600);
+      }
+    });
+  });
+};
+
+const storedPlatformOrigins = async () => {
+  let files: string[];
+  try {
+    files = await readdir(resolvePlatformAuthDirectory());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return files
+    .filter(
+      (file) => file.startsWith("platform-session-") && file.endsWith(".json"),
+    )
+    .map((file) =>
+      resolvePlatformBaseUrl(
+        decodeURIComponent(file.slice("platform-session-".length, -5)),
+      ),
+    )
+    .sort();
+};
+
+export const readStoredPlatformMachineSession = async (
+  platformUrl?: string,
+) => {
+  const target = await resolvePlatformTarget(platformUrl);
+  if (!target) return null;
+  const stored = await readPlatformSessionFile(
+    getPlatformAuthStoragePath(target),
+  );
+  if (stored && resolvePlatformBaseUrl(stored.platformBaseUrl) !== target) {
+    throw new Error(
+      "The stored Air Jam session belongs to a different platform origin.",
+    );
+  }
+  return stored;
+};
+
+const writePlatformSessionUnlocked = async (
   value: AirJamPlatformMachineSessionStore,
 ): Promise<void> => {
   const authDirectory = resolvePlatformAuthDirectory();
-  const storagePath = resolvePlatformAuthFile();
+  const storagePath = getPlatformAuthStoragePath(value.platformBaseUrl);
   const temporaryPath = `${storagePath}.tmp-${process.pid}-${randomUUID()}`;
   await mkdir(authDirectory, { recursive: true, mode: 0o700 });
   await chmod(authDirectory, 0o700);
   try {
     await writeFile(
       temporaryPath,
-      `${JSON.stringify(storedPlatformSessionSchema.parse(value), null, 2)}\n`,
+      `${JSON.stringify(storedPlatformSessionSchema.parse({ ...value, platformBaseUrl: resolvePlatformBaseUrl(value.platformBaseUrl) }), null, 2)}\n`,
       { encoding: "utf8", flag: "wx", mode: 0o600 },
     );
     await rename(temporaryPath, storagePath);
@@ -300,8 +405,24 @@ export const writeStoredPlatformMachineSession = async (
   }
 };
 
-export const clearStoredPlatformMachineSession = async (): Promise<void> => {
-  await rm(resolvePlatformAuthFile(), { force: true });
+export const writeStoredPlatformMachineSession = async (
+  value: AirJamPlatformMachineSessionStore,
+): Promise<void> => {
+  await migratePlatformSession();
+  await withPlatformSessionLock(
+    getPlatformAuthStoragePath(value.platformBaseUrl),
+    () => writePlatformSessionUnlocked(value),
+  );
+};
+
+export const clearStoredPlatformMachineSession = async (
+  platformUrl?: string,
+): Promise<void> => {
+  const target = await resolvePlatformTarget(platformUrl);
+  if (target)
+    await withPlatformSessionLock(getPlatformAuthStoragePath(target), () =>
+      rm(getPlatformAuthStoragePath(target), { force: true }),
+    );
 };
 
 export const startPlatformDeviceAuthorization = async ({
@@ -309,7 +430,7 @@ export const startPlatformDeviceAuthorization = async ({
   clientName,
 }: StartPlatformDeviceAuthorizationOptions = {}) =>
   requestPlatformMachineApi({
-    baseUrl: resolvePlatformBaseUrl(platformUrl),
+    baseUrl: await requirePlatformTarget(platformUrl),
     pathname: "/api/cli/auth/device/start",
     method: "POST",
     body: {
@@ -323,7 +444,7 @@ export const pollPlatformDeviceAuthorization = async ({
   deviceCode,
 }: PollPlatformDeviceAuthorizationOptions) =>
   requestPlatformMachineApi({
-    baseUrl: resolvePlatformBaseUrl(platformUrl),
+    baseUrl: await requirePlatformTarget(platformUrl),
     pathname: "/api/cli/auth/device/poll",
     method: "POST",
     body: {
@@ -337,7 +458,7 @@ export const loginPlatformWithDeviceFlow = async ({
   clientName,
   onPrompt,
 }: LoginPlatformWithDeviceFlowOptions = {}) => {
-  const baseUrl = resolvePlatformBaseUrl(platformUrl);
+  const baseUrl = await requirePlatformTarget(platformUrl);
   const authorization = await startPlatformDeviceAuthorization({
     platformUrl: baseUrl,
     clientName,
@@ -374,9 +495,7 @@ export const loginPlatformWithDeviceFlow = async ({
         session: authenticated.session,
       };
 
-      await withPlatformSessionLock(() =>
-        writeStoredPlatformMachineSession(storedSession),
-      );
+      await writeStoredPlatformMachineSession(storedSession);
 
       return {
         authorization,
@@ -407,23 +526,19 @@ const resolvePlatformMachineAuthUnlocked = async ({
   platformUrl,
   token,
 }: {
-  platformUrl?: string;
+  platformUrl: string;
   token?: string;
 }) => {
-  if (token?.trim()) {
-    return {
-      baseUrl: resolvePlatformBaseUrl(platformUrl),
-      token: token.trim(),
-    };
-  }
-
-  let stored = await readStoredPlatformMachineSession();
+  if (token?.trim()) return { baseUrl: platformUrl, token: token.trim() };
+  let stored = await readPlatformSessionFile(
+    getPlatformAuthStoragePath(platformUrl),
+  );
   if (!stored) {
     throw new Error(
       "No stored Air Jam platform session was found. Run airjam auth login to sign in.",
     );
   }
-  const baseUrl = resolvePlatformBaseUrl(platformUrl ?? stored.platformBaseUrl);
+  const baseUrl = platformUrl;
   if (
     parsePlatformUrl(baseUrl).origin !==
     parsePlatformUrl(stored.platformBaseUrl).origin
@@ -463,7 +578,7 @@ const resolvePlatformMachineAuthUnlocked = async ({
       session: authenticated.session,
       storedAt: new Date().toISOString(),
     };
-    await writeStoredPlatformMachineSession(stored);
+    await writePlatformSessionUnlocked(stored);
   }
   return { baseUrl, token: stored.session.token };
 };
@@ -471,12 +586,22 @@ const resolvePlatformMachineAuthUnlocked = async ({
 export const resolvePlatformMachineAuth = async (options: {
   platformUrl?: string;
   token?: string;
-}) =>
-  options.token?.trim()
-    ? resolvePlatformMachineAuthUnlocked(options)
-    : withPlatformSessionLock(() =>
-        resolvePlatformMachineAuthUnlocked(options),
+}) => {
+  const explicit = options.platformUrl ?? process.env.AIRJAM_PLATFORM_URL;
+  if (options.token?.trim() && explicit !== undefined) {
+    return {
+      baseUrl: resolvePlatformBaseUrl(explicit),
+      token: options.token.trim(),
+    };
+  }
+  const platformUrl = await requirePlatformTarget(options.platformUrl);
+  const selected = { ...options, platformUrl };
+  return options.token?.trim()
+    ? resolvePlatformMachineAuthUnlocked(selected)
+    : withPlatformSessionLock(getPlatformAuthStoragePath(platformUrl), () =>
+        resolvePlatformMachineAuthUnlocked(selected),
       );
+};
 
 export const listPlatformMachineSessions = async (
   options: GetPlatformMachineProfileOptions = {},
@@ -538,57 +663,72 @@ export const logoutPlatformMachineSession = async ({
   platformUrl,
   token,
 }: LogoutPlatformMachineSessionOptions = {}) => {
-  return withPlatformSessionLock(async () => {
-    const resolved = await resolvePlatformMachineAuthUnlocked({
-      platformUrl,
-      token,
-    });
-    const result = await requestPlatformMachineApi({
-      baseUrl: resolved.baseUrl,
-      pathname: "/api/cli/auth/logout",
-      method: "POST",
-      token: resolved.token,
-      schema: platformMachineLogoutResultSchema,
-    });
-    if (!token) await clearStoredPlatformMachineSession();
-    return result;
-  });
+  const baseUrl = await requirePlatformTarget(platformUrl);
+  return withPlatformSessionLock(
+    getPlatformAuthStoragePath(baseUrl),
+    async () => {
+      const resolved = await resolvePlatformMachineAuthUnlocked({
+        platformUrl: baseUrl,
+        token,
+      });
+      const result = await requestPlatformMachineApi({
+        baseUrl: resolved.baseUrl,
+        pathname: "/api/cli/auth/logout",
+        method: "POST",
+        token: resolved.token,
+        schema: platformMachineLogoutResultSchema,
+      });
+      if (!token)
+        await rm(getPlatformAuthStoragePath(baseUrl), { force: true });
+      return result;
+    },
+  );
 };
 
-export const getPlatformMachineAuthStatus =
-  async (): Promise<AirJamPlatformAuthStatus> => {
-    const stored = await readStoredPlatformMachineSession();
+export const getPlatformMachineAuthStatus = async (
+  platformUrl?: string,
+): Promise<AirJamPlatformAuthStatus> => {
+  const target = await resolvePlatformTarget(platformUrl);
+  const stored = target ? await readStoredPlatformMachineSession(target) : null;
+  const storagePath = target
+    ? getPlatformAuthStoragePath(target)
+    : resolvePlatformAuthDirectory();
 
-    if (!stored) {
-      return {
-        authenticated: false,
-        storagePath: resolvePlatformAuthFile(),
-        platformBaseUrl: null,
-        clientName: null,
-        storedAt: null,
-        user: null,
-        session: null,
-      };
-    }
-
+  if (!stored) {
     return {
-      authenticated: true,
-      storagePath: resolvePlatformAuthFile(),
-      platformBaseUrl: stored.platformBaseUrl,
-      clientName: stored.clientName,
-      storedAt: stored.storedAt,
-      user: stored.user,
-      session: {
-        id: stored.session.id,
-        expiresAt: stored.session.expiresAt,
-        refreshExpiresAt:
-          stored.version === 1
-            ? stored.session.expiresAt
-            : stored.session.refreshExpiresAt,
-        createdAt: stored.session.createdAt,
-        userAgent: stored.session.userAgent,
-      },
+      authenticated: false,
+      storagePath,
+      platformBaseUrl: target,
+      clientName: null,
+      storedAt: null,
+      user: null,
+      session: null,
     };
-  };
+  }
 
-export const getPlatformAuthStoragePath = () => resolvePlatformAuthFile();
+  return {
+    authenticated: true,
+    storagePath,
+    platformBaseUrl: stored.platformBaseUrl,
+    clientName: stored.clientName,
+    storedAt: stored.storedAt,
+    user: stored.user,
+    session: {
+      id: stored.session.id,
+      expiresAt: stored.session.expiresAt,
+      refreshExpiresAt:
+        stored.version === 1
+          ? stored.session.expiresAt
+          : stored.session.refreshExpiresAt,
+      createdAt: stored.session.createdAt,
+      userAgent: stored.session.userAgent,
+    },
+  };
+};
+
+export const listStoredPlatformMachineAuthStatuses = async () => {
+  await migratePlatformSession();
+  return Promise.all(
+    (await storedPlatformOrigins()).map(getPlatformMachineAuthStatus),
+  );
+};

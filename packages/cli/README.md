@@ -85,18 +85,40 @@ and check its connection status. Rendering a profile does not register it;
 Sign in, change the creator name shown on games and in rooms, then inspect the current profile:
 
 ```bash
-pnpm exec airjam auth login
-pnpm exec airjam auth profile --display-name "Party Maker" --json
-pnpm exec airjam auth whoami
-pnpm exec airjam auth sessions --json
-pnpm exec airjam auth sessions revoke <session-id> --json
+pnpm exec airjam auth login --environment beta
+pnpm exec airjam auth profile --environment beta --display-name "Party Maker" --json
+pnpm exec airjam auth whoami --environment beta --json
+pnpm exec airjam auth sessions --environment beta --json
+pnpm exec airjam auth sessions revoke <session-id> --environment beta --json
+pnpm exec airjam auth login --platform-url http://127.0.0.1:3000
+pnpm exec airjam auth status --all --json
 ```
 
 `auth profile` trims the name and requires 1–50 characters. It returns the updated
 user (`id`, `name`, `email`, `role`) with `--json`, or prints the display name.
 Validation errors and missing or expired sessions fail with a nonzero exit.
 `auth whoami` reads the current name from the platform. Both commands accept
-`--platform-url <url>` for the signed-in platform; `auth logout` revokes the session.
+`--environment beta|production` or `--platform-url <url>` for local and custom
+platforms. These options apply to all platform commands, including game, media,
+analytics and release operations. Use only one selector.
+
+Selection is explicit option, then `AIRJAM_PLATFORM_URL`, then the sole stored
+login if exactly one exists. With several saved platforms and no selector, the
+command fails and names the platforms to choose from. With no saved login,
+choose a platform before signing in; there is no implicit local default.
+
+Each origin (scheme, host and port) has its own login under `~/.airjam/auth/`
+(or `$AIRJAM_STATE_DIR/auth/`). Signing in, refreshing or logging out affects only
+that origin. On first read the old `platform-session.json` moves intact to its
+origin's file and is removed; existing approvals survive. If the origin's slot
+already exists, it takes precedence over the old file.
+
+`auth status --environment beta --json` inspects the chosen saved login without
+network requests. `auth whoami --environment beta --json` verifies it with the
+platform and refreshes when needed. `auth status --all --json` and
+`auth whoami --all --json` list all saved logins locally, with no access or refresh
+tokens. MCP `airjam.auth_status` accepts `environment`, `platformUrl` and `all`;
+MCP release tools accept the same selectors and use the same storage.
 
 Access tokens expire after one hour. CLI and MCP automatically exchange the
 refresh token and atomically save the new pair in the existing credential file.
@@ -107,8 +129,8 @@ without browser approval. Explicit access tokens are caller-managed.
 
 `auth sessions` lists this account’s live machine sessions (ID, client name,
 creation and last use); `auth sessions revoke <id>` revokes one. Both support
-`--json` and `--platform-url`. Logout revokes the current session and removes
-the saved credential. A revoked or idle-expired session requires `auth login`.
+`--json` and either platform selector. Logout revokes the selected session and removes
+only its saved credential. A revoked or idle-expired session requires `auth login`.
 The machine contract currently grants one fixed account scope; client names
 are display metadata.
 

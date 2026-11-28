@@ -122,7 +122,7 @@
   ],
   "scripts": {
     "build": "node ../../scripts/ensure-workspace-package-build.mjs @air-jam/server && tsup",
-    "test": "node ../../scripts/ensure-workspace-package-build.mjs @air-jam/server && vitest run --config vitest.config.ts",
+    "test": "node ../../scripts/ensure-workspace-package-build.mjs @air-jam/devtools && vitest run --config vitest.config.ts",
     "test:watch": "vitest --config vitest.config.ts",
     "perf:sanity": "tsx scripts/perf-sanity.ts",
     "typecheck": "node ../../scripts/ensure-workspace-package-build.mjs @air-jam/devtools && tsc --noEmit && tsc -p tests/tsconfig.json --noEmit",
