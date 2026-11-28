@@ -1,3 +1,4 @@
+import { writeStoredPlatformMachineSession } from "@air-jam/devtools/platform-auth";
 import { Command } from "commander";
 import assert from "node:assert/strict";
 import filesystem from "node:fs/promises";
@@ -41,36 +42,36 @@ const session = {
   updatedAt: game.createdAt,
 };
 const originalStateDirectory = process.env.AIRJAM_STATE_DIR;
+const originalPlatformUrl = process.env.AIRJAM_PLATFORM_URL;
 let stateDirectory;
 beforeEach(async () => {
   stateDirectory = await filesystem.mkdtemp(
     path.join(os.tmpdir(), "airjam-cli-auth-"),
   );
   process.env.AIRJAM_STATE_DIR = stateDirectory;
-  mock.method(filesystem, "readFile", async (filePath) => {
-    assert.match(String(filePath), /[/\\]auth[/\\]platform-session\.json$/);
-    return JSON.stringify({
-      version: 2,
-      platformBaseUrl: platformUrl,
-      clientName: "analytics-test",
-      storedAt: game.createdAt,
-      user: {
-        id: "user_1",
-        name: "Creator",
-        email: "test@airjam.test",
-        role: "creator",
-      },
-      session: {
-        id: "session_1",
-        token: "fake-analytics-token",
-        expiresAt: "2099-01-01T00:00:00.000Z",
-        refreshToken: "fake-refresh-token",
-        refreshExpiresAt: "2099-01-01T00:00:00.000Z",
-        createdAt: game.createdAt,
-        userAgent: "airjam-cli/analytics-test",
-      },
-    });
+  delete process.env.AIRJAM_PLATFORM_URL;
+  await writeStoredPlatformMachineSession({
+    version: 2,
+    platformBaseUrl: platformUrl,
+    clientName: "analytics-test",
+    storedAt: game.createdAt,
+    user: {
+      id: "user_1",
+      name: "Creator",
+      email: "test@airjam.test",
+      role: "creator",
+    },
+    session: {
+      id: "session_1",
+      token: "fake-analytics-token",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      refreshToken: "fake-refresh-token",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: game.createdAt,
+      userAgent: "airjam-cli/analytics-test",
+    },
   });
+  mock.method(filesystem, "readFile");
   syncBuiltinESMExports();
   mock.method(globalThis, "fetch", async () => {
     assert.fail("Unexpected platform request");
@@ -82,6 +83,8 @@ afterEach(async () => {
   syncBuiltinESMExports();
   if (originalStateDirectory === undefined) delete process.env.AIRJAM_STATE_DIR;
   else process.env.AIRJAM_STATE_DIR = originalStateDirectory;
+  if (originalPlatformUrl === undefined) delete process.env.AIRJAM_PLATFORM_URL;
+  else process.env.AIRJAM_PLATFORM_URL = originalPlatformUrl;
   await filesystem.rm(stateDirectory, { recursive: true, force: true });
 });
 

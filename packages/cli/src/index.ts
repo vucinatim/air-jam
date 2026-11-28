@@ -39,10 +39,13 @@ import {
   AirJamStoredPlatformSessionError,
   clearStoredPlatformMachineSession,
   getPlatformAuthStoragePath,
+  getPlatformMachineAuthStatus,
   getPlatformMachineProfile,
+  listStoredPlatformMachineAuthStatuses,
   loginPlatformWithDeviceFlow,
   logoutPlatformMachineSession,
   readStoredPlatformMachineSession,
+  resolvePlatformTarget,
 } from "@air-jam/devtools/platform-auth";
 import {
   createPlatformGame,
@@ -87,6 +90,7 @@ import { registerGameAppIdCommands } from "./game-app-id";
 import { registerGameMediaCommands } from "./game-media";
 import { registerGameSettingsCommand } from "./game-settings";
 import { runMcpConfig, runMcpDoctor, runMcpInit } from "./mcp";
+import { configurePlatformSelection } from "./platform-options";
 import { registerRoomsCommand } from "./rooms";
 import {
   captureSessionVisuals,
@@ -928,31 +932,40 @@ const runAuthLoginCommand = async ({
   console.log(`Platform: ${kleur.cyan(result.authenticated.platformBaseUrl)}`);
   console.log(`User: ${kleur.cyan(result.authenticated.user.name)}`);
   console.log(`Email: ${kleur.cyan(result.authenticated.user.email)}`);
-  console.log(`Session file: ${kleur.dim(getPlatformAuthStoragePath())}`);
+  console.log(
+    `Session file: ${kleur.dim(getPlatformAuthStoragePath(result.storedSession.platformBaseUrl))}`,
+  );
 };
 
 const runAuthWhoAmICommand = async ({
   platformUrl,
+  json,
+  all,
 }: {
   platformUrl?: string;
+  json?: boolean;
+  all?: boolean;
 }) => {
-  const storedSession = await readStoredPlatformMachineSession();
-  if (!storedSession) {
-    console.log(kleur.red("No stored Air Jam platform session was found."));
-    console.log(kleur.dim(`Expected at ${getPlatformAuthStoragePath()}`));
-    process.exitCode = 1;
+  if (all) {
+    console.log(
+      JSON.stringify(await listStoredPlatformMachineAuthStatuses(), null, 2),
+    );
     return;
   }
-
   const profile = await getPlatformMachineProfile({ platformUrl });
-
+  if (json) {
+    console.log(JSON.stringify(profile, null, 2));
+    return;
+  }
   console.log(kleur.green("\n✓ Air Jam platform session is valid\n"));
   console.log(`Platform: ${kleur.cyan(profile.platformBaseUrl)}`);
   console.log(`User: ${kleur.cyan(profile.user.name)}`);
   console.log(`Email: ${kleur.cyan(profile.user.email)}`);
   console.log(`Role: ${kleur.cyan(profile.user.role)}`);
   console.log(`Expires: ${kleur.cyan(profile.session.expiresAt)}`);
-  console.log(`Session file: ${kleur.dim(getPlatformAuthStoragePath())}`);
+  console.log(
+    `Session file: ${kleur.dim(getPlatformAuthStoragePath(profile.platformBaseUrl))}`,
+  );
 };
 
 const runAuthLogoutCommand = async ({
@@ -960,12 +973,13 @@ const runAuthLogoutCommand = async ({
 }: {
   platformUrl?: string;
 }) => {
+  platformUrl = (await resolvePlatformTarget(platformUrl)) ?? undefined;
   let storedSession;
   try {
-    storedSession = await readStoredPlatformMachineSession();
+    storedSession = await readStoredPlatformMachineSession(platformUrl);
   } catch (error) {
     if (!(error instanceof AirJamStoredPlatformSessionError)) throw error;
-    await clearStoredPlatformMachineSession();
+    await clearStoredPlatformMachineSession(platformUrl);
     console.log(
       kleur.yellow(
         "Removed an unreadable local Air Jam session. Its remote token could not be revoked.",
@@ -1532,12 +1546,20 @@ const buildProgram = () => {
 
   authCommand
     .command("whoami")
-    .description("Inspect the current stored Air Jam platform session")
+    .description("Verify the selected Air Jam platform session")
     .option("--platform-url <url>", "Hosted Air Jam platform base URL")
+    .option("--json", "Print one machine-readable JSON document", false)
+    .option(
+      "--all",
+      "List all stored platform logins as JSON without network requests",
+      false,
+    )
     .action(async (options: unknown) => {
       await runAuthWhoAmICommand(
         resolveActionOptions<{
           platformUrl?: string;
+          json?: boolean;
+          all?: boolean;
         }>(options),
       );
     });
@@ -1553,6 +1575,39 @@ const buildProgram = () => {
         }>(options),
       );
     });
+
+  authCommand
+    .command("status")
+    .description("Inspect the selected local login without a network request")
+    .option("--platform-url <url>", "Hosted Air Jam platform base URL")
+    .option("--json", "Print one machine-readable JSON document", false)
+    .option("--all", "List all stored platform logins as JSON", false)
+    .action(
+      async (options: {
+        platformUrl?: string;
+        all: boolean;
+        json: boolean;
+      }) => {
+        if (options.all) {
+          console.log(
+            JSON.stringify(
+              await listStoredPlatformMachineAuthStatuses(),
+              null,
+              2,
+            ),
+          );
+          return;
+        }
+        const status = await getPlatformMachineAuthStatus(options.platformUrl);
+        if (options.json) console.log(JSON.stringify(status, null, 2));
+        else
+          console.log(
+            status.authenticated
+              ? `Signed in to ${status.platformBaseUrl} as ${status.user?.email}.`
+              : `No stored login${status.platformBaseUrl ? ` for ${status.platformBaseUrl}` : ""}.`,
+          );
+      },
+    );
 
   registerAuthProfileCommand(authCommand);
   registerAuthSessionsCommand(authCommand);
@@ -2308,6 +2363,7 @@ const buildProgram = () => {
       });
     });
 
+  configurePlatformSelection(program);
   return program;
 };
 

@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -86,10 +93,7 @@ describe("platform auth client", () => {
     ["localhost:3000", "https://localhost:3000"],
     ["http://127.0.0.2:3000/", "http://127.0.0.2:3000"],
     ["http://[::1]:3000/", "http://[::1]:3000"],
-    [
-      "https://self-hosted.example/custom/path/",
-      "https://self-hosted.example/custom/path",
-    ],
+    ["https://self-hosted.example/custom/path/", "https://self-hosted.example"],
   ])("normalizes a valid target %s", async (input, expected) => {
     const { resolvePlatformBaseUrl } = await import("../src/platform-auth.js");
     expect(resolvePlatformBaseUrl(input)).toBe(expected);
@@ -129,7 +133,7 @@ describe("platform auth client", () => {
       auth.getPlatformMachineProfile({
         platformUrl: "https://attacker.example",
       }),
-    ).rejects.toThrow(/different platform origin/);
+    ).rejects.toThrow(/No stored Air Jam platform session/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(
       await auth.resolvePlatformMachineAuth({
@@ -140,8 +144,8 @@ describe("platform auth client", () => {
       token: "private-session-token",
     });
     vi.stubEnv("AIRJAM_PLATFORM_URL", "https://attacker.example");
-    expect((await auth.resolvePlatformMachineAuth({})).baseUrl).toBe(
-      "https://airjam.example.com",
+    await expect(auth.resolvePlatformMachineAuth({})).rejects.toThrow(
+      /No stored Air Jam platform session/,
     );
   });
 
@@ -256,14 +260,17 @@ describe("platform auth client", () => {
           ),
         )
         .mockResolvedValueOnce(new Response(JSON.stringify(fixture)));
+      const prompt = Promise.withResolvers<void>();
       const result = auth.loginPlatformWithDeviceFlow({
         platformUrl: "https://airjam.example.com",
+        onPrompt: () => prompt.resolve(),
       });
       const outcome = responseOrigin.includes("attacker")
         ? expect(result).rejects.toThrow(/login response.*platform origin/)
         : expect(result).resolves.toMatchObject({
             storedSession: { platformBaseUrl: "https://airjam.example.com" },
           });
+      await prompt.promise;
       await vi.advanceTimersByTimeAsync(1000);
       await outcome;
       const stored = await auth.readStoredPlatformMachineSession();
@@ -322,7 +329,9 @@ describe("platform auth client", () => {
       ),
     ];
 
+    const firstPoll = Promise.withResolvers<void>();
     globalThis.fetch = vi.fn(async () => {
+      if (responses.length === 2) firstPoll.resolve();
       const next = responses.shift();
       if (!next) {
         throw new Error("Unexpected fetch call");
@@ -334,15 +343,20 @@ describe("platform auth client", () => {
       await import("../src/platform-auth.js");
 
     const prompts: string[] = [];
+    const prompt = Promise.withResolvers<void>();
     const login = loginPlatformWithDeviceFlow({
       platformUrl: "https://airjam.example.com",
       clientName: "qa-runner",
       onPrompt: async (payload) => {
         prompts.push(payload.userCode);
+        prompt.resolve();
       },
     });
 
+    await prompt.promise;
     await vi.advanceTimersByTimeAsync(1000);
+    await firstPoll.promise;
+    await vi.advanceTimersByTimeAsync(0);
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(5999);
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
@@ -359,8 +373,13 @@ describe("platform auth client", () => {
       0o700,
     );
     expect(
-      (await stat(path.join(stateDirectory, "auth", "platform-session.json")))
-        .mode & 0o777,
+      (
+        await stat(
+          (await import("../src/platform-auth.js")).getPlatformAuthStoragePath(
+            "https://airjam.example.com",
+          ),
+        )
+      ).mode & 0o777,
     ).toBe(0o600);
   });
 
@@ -372,8 +391,12 @@ describe("platform auth client", () => {
       await import("../src/platform-auth.js");
 
     expect(resolveAirJamStateDirectory()).toBe(stateDirectory);
-    expect(getPlatformAuthStoragePath()).toBe(
-      path.join(stateDirectory, "auth", "platform-session.json"),
+    expect(getPlatformAuthStoragePath("https://airjam.example.com")).toBe(
+      path.join(
+        stateDirectory,
+        "auth",
+        "platform-session-https%3A%2F%2Fairjam.example.com.json",
+      ),
     );
   });
 
@@ -485,11 +508,14 @@ it("converts the former credential through refresh and never sends its bearer", 
     refreshExpiresAt: _refreshExpiresAt,
     ...session
   } = legacy.session;
-  await mkdir(path.dirname(auth.getPlatformAuthStoragePath()), {
-    recursive: true,
-  });
+  await mkdir(
+    path.dirname(path.join(stateDirectory, "auth", "platform-session.json")),
+    {
+      recursive: true,
+    },
+  );
   await writeFile(
-    auth.getPlatformAuthStoragePath(),
+    path.join(stateDirectory, "auth", "platform-session.json"),
     JSON.stringify({ ...legacy, session }),
   );
   const rotated = sessionFixture();
@@ -528,4 +554,98 @@ it("keeps the stored pair and gives a sign-in command when refresh is revoked", 
     /airjam auth login/,
   );
   expect(await auth.readStoredPlatformMachineSession()).toEqual(expired);
+});
+
+it("resolves hosted environments from the SDK list and rejects conflicting selectors", async () => {
+  const { AIR_JAM_HOSTED_ENVIRONMENTS } = await import("@air-jam/sdk/core");
+  const { resolveExplicitPlatformUrl } =
+    await import("../src/platform-auth.js");
+  for (const hosted of AIR_JAM_HOSTED_ENVIRONMENTS) {
+    expect(resolveExplicitPlatformUrl({ environment: hosted.name })).toBe(
+      hosted.platformOrigin,
+    );
+  }
+  expect(() => resolveExplicitPlatformUrl({ environment: "other" })).toThrow(
+    /Unknown/,
+  );
+  expect(() =>
+    resolveExplicitPlatformUrl({
+      environment: "beta",
+      platformUrl: "https://example.com",
+    }),
+  ).toThrow(/either/);
+});
+
+it("keeps logins and logout independent by origin and requires a choice when several are stored", async () => {
+  vi.stubEnv("AIRJAM_STATE_DIR", await createTempStateDirectory());
+  vi.stubEnv("AIRJAM_PLATFORM_URL", "https://beta.airjam.io");
+  const auth = await import("../src/platform-auth.js");
+  const beta = sessionFixture("https://beta.airjam.io");
+  const local = sessionFixture("http://127.0.0.1:3100");
+  local.session.token = "local-token";
+  await auth.writeStoredPlatformMachineSession(beta);
+  expect((await auth.resolvePlatformMachineAuth({})).baseUrl).toBe(
+    beta.platformBaseUrl,
+  );
+  await auth.writeStoredPlatformMachineSession(local);
+  expect((await auth.resolvePlatformMachineAuth({})).token).toBe(
+    beta.session.token,
+  );
+  expect(
+    (
+      await auth.resolvePlatformMachineAuth({
+        platformUrl: local.platformBaseUrl,
+      })
+    ).token,
+  ).toBe(local.session.token);
+  vi.stubEnv("AIRJAM_PLATFORM_URL", "");
+  delete process.env.AIRJAM_PLATFORM_URL;
+  await expect(auth.resolvePlatformMachineAuth({})).rejects.toThrow(
+    /Several.*127.0.0.1:3100.*beta.airjam.io.*--environment/,
+  );
+  const statuses = await auth.listStoredPlatformMachineAuthStatuses();
+  expect(statuses.map((status) => status.platformBaseUrl)).toEqual([
+    local.platformBaseUrl,
+    beta.platformBaseUrl,
+  ]);
+  expect(JSON.stringify(statuses)).not.toMatch(
+    /private-session-token|private-refresh-token|local-token/,
+  );
+  globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+  await auth.logoutPlatformMachineSession({
+    platformUrl: local.platformBaseUrl,
+  });
+  expect(
+    await auth.readStoredPlatformMachineSession(local.platformBaseUrl),
+  ).toBeNull();
+  expect(await auth.readStoredPlatformMachineSession()).toEqual(beta);
+});
+
+it("moves the single-file login intact into its origin slot on first read", async () => {
+  const stateDirectory = await createTempStateDirectory();
+  vi.stubEnv("AIRJAM_STATE_DIR", stateDirectory);
+  const auth = await import("../src/platform-auth.js");
+  const legacyPath = path.join(stateDirectory, "auth", "platform-session.json");
+  const fixture = sessionFixture("https://beta.airjam.io");
+  const source = JSON.stringify(fixture, null, 2) + "\n";
+  await mkdir(path.dirname(legacyPath), { recursive: true });
+  await writeFile(legacyPath, source);
+  const results = await Promise.all([
+    auth.readStoredPlatformMachineSession(),
+    auth.readStoredPlatformMachineSession(),
+  ]);
+  expect(results).toEqual([fixture, fixture]);
+  await expect(stat(legacyPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await readFile(
+      auth.getPlatformAuthStoragePath(fixture.platformBaseUrl),
+      "utf8",
+    ),
+  ).toBe(source);
+  await auth.writeStoredPlatformMachineSession(
+    sessionFixture("http://127.0.0.1:3100"),
+  );
+  expect(
+    await auth.readStoredPlatformMachineSession(fixture.platformBaseUrl),
+  ).toEqual(fixture);
 });

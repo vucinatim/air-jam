@@ -48,6 +48,16 @@ capture the owning room's canonical host and controller views when the client
 cannot launch its own browser. Browser interaction remains visual proof rather
 than the primary automation lane.
 
+## Platform sign-in
+
+CLI and MCP share the same saved logins, one per platform origin. Sign in with
+`airjam auth login --environment beta` or `--platform-url <url>` for a local or
+custom platform. `airjam.auth_status` accepts `environment: "beta"` (or
+`"production"`), `platformUrl`, or `all: true` to list every saved login without
+tokens. Hosted release tools accept the same platform selectors. Without one,
+`AIRJAM_PLATFORM_URL` selects the platform, then the sole saved login; several
+saved platforms require an explicit choice. See the [CLI auth guide](../cli/README.md#platform-machine-authentication).
+
 ## Hosted releases
 
 `airjam.release_inspect` and `airjam.release_list` return exact `playUrl` links,

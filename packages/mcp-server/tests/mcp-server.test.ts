@@ -1,3 +1,4 @@
+import { writeStoredPlatformMachineSession } from "@air-jam/devtools/platform-auth";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { execFileSync } from "node:child_process";
@@ -13,7 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import {
   renderMcpClientProfile,
   writeProjectLocalMcpConfig,
@@ -22,6 +23,8 @@ import {
   createAirJamMcpServer,
   inspectMcpProjectSetup,
 } from "../dist/index.js";
+
+import { buildToolDefinitions } from "../dist/tools.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageVersion = JSON.parse(
@@ -646,4 +649,68 @@ describe("inspectMcpProjectSetup", () => {
       registered: false,
     });
   });
+});
+
+it("selects and lists saved platform logins through the MCP auth contract", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "airjam-mcp-auth-"));
+  vi.stubEnv("AIRJAM_STATE_DIR", root);
+  vi.stubEnv("AIRJAM_PLATFORM_URL", "http://127.0.0.1:3100");
+  try {
+    for (const platformBaseUrl of [
+      "https://beta.airjam.io",
+      "http://127.0.0.1:3100",
+    ]) {
+      await writeStoredPlatformMachineSession({
+        version: 2,
+        platformBaseUrl,
+        clientName: null,
+        storedAt: new Date().toISOString(),
+        user: {
+          id: "creator",
+          name: "Creator",
+          email: "creator@example.com",
+          role: "creator",
+        },
+        session: {
+          id: "session",
+          token: "secret-access",
+          refreshToken: "secret-refresh",
+          expiresAt: "2099-01-01T00:00:00Z",
+          refreshExpiresAt: "2099-02-01T00:00:00Z",
+          createdAt: new Date().toISOString(),
+          userAgent: "airjam-cli",
+        },
+      });
+    }
+    const tool = buildToolDefinitions({ projectMode: "monorepo" })[
+      "airjam.auth_status"
+    ];
+    const selected = await tool.run(
+      tool.inputSchema.parse({ environment: "beta" }) as never,
+    );
+    const selectedContent = selected.content[0];
+    if (selectedContent.type !== "text") throw new Error("Expected JSON text");
+    expect(JSON.parse(selectedContent.text)).toMatchObject({
+      authenticated: true,
+      platformBaseUrl: "https://beta.airjam.io",
+    });
+    const all = await tool.run(tool.inputSchema.parse({ all: true }) as never);
+    const allContent = all.content[0];
+    if (allContent.type !== "text") throw new Error("Expected JSON text");
+    expect(
+      JSON.parse(allContent.text).map(
+        (status: { platformBaseUrl: string }) => status.platformBaseUrl,
+      ),
+    ).toEqual(["http://127.0.0.1:3100", "https://beta.airjam.io"]);
+    expect(JSON.stringify(all)).not.toMatch(/secret-access|secret-refresh/);
+    await expect(
+      tool.run({
+        environment: "beta",
+        platformUrl: "http://127.0.0.1:3100",
+      } as never),
+    ).rejects.toThrow(/either/);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
 });

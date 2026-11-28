@@ -38,7 +38,12 @@ import {
 } from "@air-jam/devtools/game-session";
 import { inspectGame, listGames } from "@air-jam/devtools/games";
 import { readDevLogs } from "@air-jam/devtools/logs";
-import { getPlatformMachineAuthStatus } from "@air-jam/devtools/platform-auth";
+import {
+  getPlatformMachineAuthStatus,
+  listStoredPlatformMachineAuthStatuses,
+  platformEnvironmentNames,
+  resolveExplicitPlatformUrl,
+} from "@air-jam/devtools/platform-auth";
 import {
   runCompleteEvaluation,
   runQualityGate,
@@ -148,6 +153,11 @@ const RELEASE_PROJECT_INPUT_SCHEMA = z.object({
 
 const RELEASE_PLATFORM_INPUT_SCHEMA = z.object({
   platformUrl: z.string().url().optional(),
+  environment: z.enum(platformEnvironmentNames).optional(),
+});
+
+const AUTH_STATUS_INPUT_SCHEMA = RELEASE_PLATFORM_INPUT_SCHEMA.extend({
+  all: z.boolean().optional(),
 });
 
 const RELEASE_VALIDATE_INPUT_SCHEMA = RELEASE_PROJECT_INPUT_SCHEMA.extend({
@@ -298,8 +308,15 @@ export const buildToolDefinitions = ({
     "airjam.auth_status": {
       description:
         "Inspect the locally stored Air Jam platform machine session used for hosted release operations.",
-      inputSchema: z.object({}),
-      run: async () => withJsonText(await getPlatformMachineAuthStatus()),
+      inputSchema: AUTH_STATUS_INPUT_SCHEMA,
+      run: async (input: z.infer<typeof AUTH_STATUS_INPUT_SCHEMA>) => {
+        const platformUrl = resolveExplicitPlatformUrl(input);
+        return withJsonText(
+          input.all
+            ? await listStoredPlatformMachineAuthStatuses()
+            : await getPlatformMachineAuthStatus(platformUrl),
+        );
+      },
     },
     "airjam.release_doctor": {
       description:
@@ -358,16 +375,23 @@ export const buildToolDefinitions = ({
       inputSchema: RELEASE_LIST_INPUT_SCHEMA,
       run: async ({
         platformUrl,
+        environment,
         game,
       }: z.infer<typeof RELEASE_LIST_INPUT_SCHEMA>) =>
         withJsonText(
           game
             ? await listPlatformReleases({
-                platformUrl,
+                platformUrl: resolveExplicitPlatformUrl({
+                  platformUrl,
+                  environment,
+                }),
                 slugOrId: game,
               })
             : await listPlatformReleaseTargets({
-                platformUrl,
+                platformUrl: resolveExplicitPlatformUrl({
+                  platformUrl,
+                  environment,
+                }),
               }),
         ),
     },
@@ -376,11 +400,15 @@ export const buildToolDefinitions = ({
       inputSchema: RELEASE_INSPECT_INPUT_SCHEMA,
       run: async ({
         platformUrl,
+        environment,
         releaseId,
       }: z.infer<typeof RELEASE_INSPECT_INPUT_SCHEMA>) =>
         withJsonText(
           await inspectPlatformRelease({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             releaseId,
           }),
         ),
@@ -394,13 +422,17 @@ export const buildToolDefinitions = ({
       },
       run: async ({
         platformUrl,
+        environment,
         releaseId,
         cwd,
         bundle,
       }: z.infer<typeof RELEASE_UPLOAD_INPUT_SCHEMA>) =>
         withJsonText(
           await uploadPlatformReleaseGeneration({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             releaseId,
             cwd,
             bundlePath: bundle,
@@ -413,12 +445,16 @@ export const buildToolDefinitions = ({
       inputSchema: RELEASE_FINALIZE_INPUT_SCHEMA,
       run: async ({
         platformUrl,
+        environment,
         releaseId,
         generationId,
       }: z.infer<typeof RELEASE_FINALIZE_INPUT_SCHEMA>) =>
         withJsonText(
           await finalizePlatformReleaseGeneration({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             releaseId,
             generationId,
           }),
@@ -433,6 +469,7 @@ export const buildToolDefinitions = ({
       },
       run: async ({
         platformUrl,
+        environment,
         releaseId,
         generationId,
         cwd,
@@ -440,7 +477,10 @@ export const buildToolDefinitions = ({
       }: z.infer<typeof RELEASE_EXPORT_INPUT_SCHEMA>) =>
         withJsonText(
           await exportPlatformReleaseGeneration({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             releaseId,
             generationId,
             cwd,
@@ -457,6 +497,7 @@ export const buildToolDefinitions = ({
       },
       run: async ({
         platformUrl,
+        environment,
         game,
         versionLabel,
         cwd,
@@ -469,7 +510,10 @@ export const buildToolDefinitions = ({
       }: z.infer<typeof RELEASE_SUBMIT_INPUT_SCHEMA>) =>
         withJsonText(
           await submitPlatformRelease({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             slugOrId: game,
             versionLabel,
             cwd,
@@ -489,11 +533,15 @@ export const buildToolDefinitions = ({
       inputSchema: RELEASE_MUTATION_INPUT_SCHEMA,
       run: async ({
         platformUrl,
+        environment,
         releaseId,
       }: z.infer<typeof RELEASE_MUTATION_INPUT_SCHEMA>) =>
         withJsonText(
           await publishPlatformRelease({
-            platformUrl,
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
             releaseId,
           }),
         ),
@@ -504,9 +552,18 @@ export const buildToolDefinitions = ({
       inputSchema: RELEASE_MUTATION_INPUT_SCHEMA,
       run: async ({
         platformUrl,
+        environment,
         releaseId,
       }: z.infer<typeof RELEASE_MUTATION_INPUT_SCHEMA>) =>
-        withJsonText(await archivePlatformRelease({ platformUrl, releaseId })),
+        withJsonText(
+          await archivePlatformRelease({
+            platformUrl: resolveExplicitPlatformUrl({
+              platformUrl,
+              environment,
+            }),
+            releaseId,
+          }),
+        ),
     },
     "airjam.start_dev": {
       description:
