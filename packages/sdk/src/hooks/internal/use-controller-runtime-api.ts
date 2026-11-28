@@ -62,8 +62,8 @@ export const useControllerRuntimeApi = (
   useEffect(
     () =>
       publishEmbeddedStagePicture(config.topology, (signal) =>
-        import("../../runtime/controller-capture").then((module) =>
-          module.captureControllerStagePicture(signal),
+        import("../../runtime/stage-document-capture").then((module) =>
+          module.captureStagePicture(signal),
         ),
       ),
     [config.topology],

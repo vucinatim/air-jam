@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { captureControllerStagePicture } from "../src/runtime/controller-capture";
+import { captureStagePicture } from "../src/runtime/stage-document-capture";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -24,15 +24,17 @@ function fixture() {
   return { bitmap, drawImage };
 }
 
-it("encodes the controller's bitmap as JPEG in its document and closes it", async () => {
+it("encodes the stage bitmap as JPEG in its document and closes it", async () => {
   const pageFixture = fixture();
   const image = new Blob(["jpeg"], { type: "image/jpeg" });
   const encode = vi
     .spyOn(HTMLCanvasElement.prototype, "toBlob")
     .mockImplementation((callback) => callback(image));
-  expect(
-    await captureControllerStagePicture(new AbortController().signal),
-  ).toEqual({ image, width: 100, height: 200 });
+  expect(await captureStagePicture(new AbortController().signal)).toEqual({
+    image,
+    width: 100,
+    height: 200,
+  });
   expect(pageFixture.drawImage).toHaveBeenCalledWith(pageFixture.bitmap, 0, 0);
   expect(encode).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.8);
   expect(pageFixture.bitmap.close).toHaveBeenCalledOnce();
@@ -40,7 +42,7 @@ it("encodes the controller's bitmap as JPEG in its document and closes it", asyn
 
 it("preserves an unsupported surface's reason and detail", async () => {
   await expect(
-    captureControllerStagePicture(new AbortController().signal),
+    captureStagePicture(new AbortController().signal),
   ).rejects.toMatchObject({
     reason: "unsupported",
     message: expect.stringContaining("HTML-in-Canvas"),
@@ -60,9 +62,9 @@ it.each(["failure", "abort"])(
         );
       },
     );
-    await expect(
-      captureControllerStagePicture(controller.signal),
-    ).rejects.toThrow(mode === "abort" ? "Cancelled" : "could not be encoded");
+    await expect(captureStagePicture(controller.signal)).rejects.toThrow(
+      mode === "abort" ? "Cancelled" : "could not be encoded",
+    );
     expect(pageFixture.bitmap.close).toHaveBeenCalledOnce();
   },
 );

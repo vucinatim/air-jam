@@ -86,10 +86,6 @@ export function readHostObservationSurfaceId(target: object, roomId: string) {
   return surfaceFor(target, roomId)?.id ?? null;
 }
 
-export function readHostObservationCapture(target: object, roomId: string) {
-  return surfaceFor(target, roomId)?.capture ?? null;
-}
-
 export async function observeHostRuntime(
   target: object,
   input: HostObservationRequest,

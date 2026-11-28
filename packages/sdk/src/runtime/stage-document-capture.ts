@@ -6,8 +6,8 @@ import {
   type StageCaptureCanvas,
 } from "./stage-capture";
 
-/** Shared native capture for embedded pictures and agent press results. */
-export async function captureControllerDocument(
+/** Native capture of this document's HTML-in-Canvas stage, for embedded pictures and agent press results. */
+export async function captureStageDocument(
   signal: AbortSignal,
 ): Promise<ControllerFrameCapture> {
   const canvas = document.querySelector<StageCaptureCanvas>(
@@ -18,7 +18,7 @@ export async function captureControllerDocument(
       status: "unavailable",
       reason: "unsupported",
       detail:
-        "Controller picture unavailable. Enable stage capture in a browser that supports HTML-in-Canvas.",
+        "No stage to picture: this browser lacks HTML-in-Canvas or the page did not opt in.",
     };
   await new Promise<void>((resolve, reject) => {
     const cleanup = () => {
@@ -51,8 +51,8 @@ export async function captureControllerDocument(
 }
 
 /** Picture-only requests encode in this document; press still transfers its bitmap. */
-export async function captureControllerStagePicture(signal: AbortSignal) {
-  const capture = await captureControllerDocument(signal);
+export async function captureStagePicture(signal: AbortSignal) {
+  const capture = await captureStageDocument(signal);
   if (capture.status === "unavailable")
     throw new StagePictureUnavailableError(capture.reason, capture.detail);
   const { bitmap } = capture;
@@ -62,15 +62,13 @@ export async function captureControllerStagePicture(signal: AbortSignal) {
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
     const context = canvas.getContext("2d");
-    if (!context)
-      throw new Error("The controller picture could not be encoded.");
+    if (!context) throw new Error("The stage picture could not be encoded.");
     context.drawImage(bitmap, 0, 0);
     const image = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) => {
           if (blob) resolve(blob);
-          else
-            reject(new Error("The controller picture could not be encoded."));
+          else reject(new Error("The stage picture could not be encoded."));
         },
         "image/jpeg",
         0.8,

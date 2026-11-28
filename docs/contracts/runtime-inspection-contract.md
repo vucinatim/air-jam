@@ -90,20 +90,19 @@ at a time, immediately answers concurrent requests with `busy`, and aborts its
 capture after ten seconds with `timeout`. A timed-out capture remains busy until
 its work settles; a late result is discarded. Unmount aborts pending capture.
 
-Hosts use the room's registered observation capture with `maxEdge: 1280` and
-`quality: 0.8`, converting the existing base64 JPEG to a Blob. A null capture is
-`surface-unavailable`; thrown errors retain their message as bounded detail.
-Host-agent observation's `includeImage` behavior is unchanged.
-
-Controllers capture their own page through the shared HTML-in-Canvas stage,
-bounded to a 1280-pixel maximum edge, encode JPEG at quality 0.8 in their own
-document and close the captured bitmap. The embedding page opts any controller
-into this stage by setting `aj_stage_capture=1` (the
-`AIR_JAM_STAGE_CAPTURE_QUERY_PARAM` export in `@air-jam/sdk/runtime-inspection`).
-Preview launches can use `buildPreviewControllerUrl({ capture: true })`.
-Controllers without this exact opt-in, and browsers without stage capture support,
-retain their original DOM tree. A missing stage reports `unsupported` explicitly.
-Hosts retain their existing automatic stage behavior.
+Hosts and controllers both picture their whole page as it looks, through the
+shared HTML-in-Canvas stage: bounded to a 1280-pixel maximum edge, encoded as
+JPEG at quality 0.8 in their own document, with the captured bitmap closed. A
+host never substitutes its game's render surface, so the picture keeps the
+scores, overlays and layout around it; host-agent observation's `includeImage`
+behavior is unchanged. Hosts draw through the stage automatically wherever the
+browser supports it. The embedding page opts any controller into this stage by
+setting `aj_stage_capture=1` (the `AIR_JAM_STAGE_CAPTURE_QUERY_PARAM` export in
+`@air-jam/sdk/runtime-inspection`). Preview launches can use
+`buildPreviewControllerUrl({ capture: true })`. Controllers without this exact
+opt-in, and browsers without stage capture support, retain their original DOM
+tree. A missing stage reports `unsupported` explicitly; thrown errors retain
+their message as bounded detail.
 
 ## Timeline and controller press
 
