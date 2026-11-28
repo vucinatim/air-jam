@@ -101,17 +101,12 @@ export const controllerAgentRequestMessageSchema = z
   .object({
     type: z.literal("AIRJAM_CONTROLLER_AGENT"),
     requestId: z.string().min(1).max(128),
-    request: z.discriminatedUnion("operation", [
-      controllerAgentIdentitySchema
-        .extend({ operation: z.literal("capture") })
-        .strict(),
-      controllerAgentIdentitySchema
-        .extend({
-          operation: z.literal("press"),
-          action: controllerPressActionSchema,
-        })
-        .strict(),
-    ]),
+    request: controllerAgentIdentitySchema
+      .extend({
+        operation: z.literal("press"),
+        action: controllerPressActionSchema,
+      })
+      .strict(),
   })
   .strict();
 export const controllerAgentResultMessageSchema = z

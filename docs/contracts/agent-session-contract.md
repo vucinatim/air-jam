@@ -589,9 +589,9 @@ rendering so WebGL drawing buffers are read before the browser discards them.
 `captureAgentCanvas(source, options)` remains a standalone bounded JPEG utility.
 The game hook's coverage is `render-surface`; surrounding HTML is excluded.
 The native stage fallback reports `host-document` and includes the visible HTML
-and nested canvases. Hosts and preview controllers share one HTML-in-Canvas stage
-owner. Hosts enable it at mount whenever supported; preview controllers retain
-the opt-in described below. Unsupported browsers retain the original DOM and can
+and nested canvases. Hosts and opted-in controllers share one HTML-in-Canvas stage
+owner. Hosts enable it at mount whenever supported; controllers retain
+the URL opt-in described below. Unsupported browsers retain the original DOM and can
 still use a game-provided hook. Without either source, capture reports an
 unavailable surface. No replacement host or generated image stands in for the
 requested game.
@@ -627,31 +627,33 @@ slowdown. Without a simulation the timeline explicitly says `status: "unavailabl
 
 ### Capturing a mounted controller
 
-A framed preview controller accepts `AIRJAM_CONTROLLER_AGENT` only from its configured
-parent and origin. The request carries a bounded `requestId` and
-`{ operation: "capture", roomId, controllerId }`; the response
-`AIRJAM_CONTROLLER_AGENT_RESULT` echoes all identities and returns `capture`. The public
-`requestControllerAgent` and `readControllerAgentResult` helpers in
-`@air-jam/sdk/runtime-inspection` validate that channel; its schemas and
-`ControllerCapture` live in `@air-jam/sdk/runtime-control`.
+An embedder asks any mounted host or controller for a picture with the
+`AIRJAM_STAGE_PICTURE` window message. `requestStagePicture(target, origin, options?)`
+in `@air-jam/sdk/runtime-inspection` sends a fresh request id and returns a JPEG
+Blob and dimensions, or an explicit unavailable reason. The document answers its
+configured embed parent in every embedded topology, including hosted releases;
+this channel does not depend on preview identity or dev agent availability.
+The [runtime inspection contract](./runtime-inspection-contract.md#embedded-stage-pictures)
+owns its schemas, parent/origin filtering and deadlines.
 
-Only Studio preview URLs opt into capture (`buildPreviewControllerUrl({ capture: true })`).
-At mount, a supporting browser wraps the controller in the same native
-HTML-in-Canvas stage used by hosts; real phones retain their original DOM. Chrome 157 enables this API by
-default. The phone paints its visible controller, including canvas pixels, and transfers
-an `ImageBitmap` with a maximum edge of 1280 px. `ControllerFrameCapture` describes
-this channel. The embedding Studio encodes it in its own Worker, outside the game's
-and phone's main thread. The persisted `ControllerCapture` remains a JPEG with
-`coverage: "controller-view"` under the `HOST_OBSERVATION_IMAGE_BYTES` budget.
-There is no DOM snapshot renderer. An unsupported phone returns `unsupported`
-explicitly; the editor must not pretend it captured that phone.
-One capture runs at a time, with its own
-`CONTROLLER_CAPTURE_TIMEOUT_MS = 10_000` deadline, exported from
-`@air-jam/sdk/runtime-control`. Embedding editors and servers must wait longer than
-the layer inside them so a timed-out capture returns its reason and detail. Host
-observations keep their separate three-second deadline; `unsupported`, `surface-unavailable` and
-`timeout` are explicit unavailable reasons. A parent must report a missing mounted phone
-honestly, never replace it with a host capture or another controller.
+The embedding page enables controller capture with `aj_stage_capture=1`;
+`buildPreviewControllerUrl({ capture: true })` sets that same parameter for previews.
+At mount, a supporting browser wraps the controller in the native HTML-in-Canvas
+stage used by hosts. Phones without the parameter retain their original DOM.
+Chrome 157 enables this API by default. Capture paints that controller's visible
+page, including canvas pixels, at a maximum edge of 1280 px, then encodes a JPEG
+Blob at quality 0.8 in the controller document and closes the bitmap. Unsupported
+capture reports `unsupported`; a missing mounted phone must never be replaced
+with the host or another controller's picture. There is no DOM snapshot renderer.
+
+The dev-only `AIRJAM_CONTROLLER_AGENT` channel no longer has a standalone
+`capture` operation. Its `press` operation still returns a transferable
+`ControllerFrameCapture` bitmap with the press result, using the same native
+capture function. Its existing ten-second `CONTROLLER_CAPTURE_TIMEOUT_MS`
+deadline remains exported in `@air-jam/sdk/runtime-control`; the persisted
+`ControllerCapture` format remains a JPEG with `coverage: "controller-view"`
+under the `HOST_OBSERVATION_IMAGE_BYTES` budget. Host-agent `observe` likewise
+keeps its optional image result and separate three-second observation deadline.
 
 ### Clips
 

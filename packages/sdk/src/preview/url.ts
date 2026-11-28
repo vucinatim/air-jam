@@ -4,8 +4,8 @@ import {
   normalizeRuntimeUrl,
 } from "../protocol/url-policy";
 import { AIR_JAM_LOCAL_SEAT_QUERY_PARAM } from "../runtime/local-seats";
+import { AIR_JAM_STAGE_CAPTURE_QUERY_PARAM } from "../runtime/stage-capture";
 import {
-  AIR_JAM_PREVIEW_CAPTURE_QUERY_PARAM,
   AIR_JAM_PREVIEW_DEVICE_QUERY_PARAM,
   AIR_JAM_PREVIEW_FLAG_QUERY_PARAM,
   AIR_JAM_PREVIEW_PARENT_QUERY_PARAM,
@@ -106,7 +106,7 @@ export const buildPreviewControllerUrl = ({
     [AIR_JAM_PREVIEW_DEVICE_QUERY_PARAM]: previewDeviceId,
     [AIR_JAM_PREVIEW_PARENT_QUERY_PARAM]: normalizedParentOrigin,
     [AIR_JAM_LOCAL_SEAT_QUERY_PARAM]: localSeat,
-    [AIR_JAM_PREVIEW_CAPTURE_QUERY_PARAM]: capture ? "1" : null,
+    [AIR_JAM_STAGE_CAPTURE_QUERY_PARAM]: capture ? "1" : null,
   });
 };
 

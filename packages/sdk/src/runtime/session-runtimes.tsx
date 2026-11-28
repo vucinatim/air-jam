@@ -29,6 +29,7 @@ import {
 } from "./contracts/inspection";
 import { publishEmbeddedHostAgent } from "./host-agent-bridge";
 import { HostCaptureBoundary } from "./host-capture-boundary";
+import { readHostObservationCapture } from "./host-observation";
 import { HoldReveal, HostReveal } from "./host-reveal";
 import { LocalPlayersHost } from "./local-players";
 import { isAirJamInspectionDocument } from "./prefab-inspection-bridge";
@@ -41,6 +42,7 @@ import {
   fixedControllerOrientationContext,
   hostRuntimeContext,
 } from "./runtime-owner-contexts";
+import { publishEmbeddedStagePicture } from "./stage-picture-bridge";
 
 export type AirJamHostRuntimeProps = AirJamProviderProps &
   AirJamHostOptions & {
@@ -83,6 +85,25 @@ const NO_STORES: readonly AttachableStore[] = [];
 const HostRuntimeInspectionPublisher = (): null => {
   const inspection = useHostRuntimeInspectionContract();
   const { topology } = useAirJamConfig();
+  const { roomId } = inspection;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return publishEmbeddedStagePicture(topology, async (signal) => {
+      const capture = readHostObservationCapture(window, roomId);
+      const image = await capture?.({ maxEdge: 1280, quality: 0.8 });
+      signal.throwIfAborted();
+      if (!image) return null;
+      const bytes = Uint8Array.from(atob(image.data), (character) =>
+        character.charCodeAt(0),
+      );
+      return {
+        image: new Blob([bytes], { type: "image/jpeg" }),
+        width: image.width,
+        height: image.height,
+      };
+    });
+  }, [topology, roomId]);
 
   useEffect(() => {
     if (typeof window === "undefined") {

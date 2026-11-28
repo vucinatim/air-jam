@@ -61,9 +61,7 @@ export function publishEmbeddedControllerAgent(runtime: ControllerRuntime) {
           roomId: request.roomId,
           controllerId: request.controllerId,
           capture: { status: "unavailable", reason: "timeout" },
-          ...(request.operation === "press"
-            ? { press: { status: "missed", reason: "busy" } }
-            : {}),
+          press: { status: "missed", reason: "busy" },
         },
         parent.origin,
       );
@@ -73,20 +71,14 @@ export function publishEmbeddedControllerAgent(runtime: ControllerRuntime) {
     const controller = new AbortController();
     active = controller;
     let press: ControllerPressResult | undefined;
-    const work: Promise<ControllerFrameCapture> = (
-      request.operation === "capture"
-        ? import("./controller-capture").then((module) =>
-            module.captureControllerDocument(controller.signal),
-          )
-        : import("./controller-press")
-            .then((module) =>
-              module.pressControllerDocument(request.action, controller.signal),
-            )
-            .then((result) => {
-              press = result.press;
-              return result.capture;
-            })
-    )
+    const work: Promise<ControllerFrameCapture> = import("./controller-press")
+      .then((module) =>
+        module.pressControllerDocument(request.action, controller.signal),
+      )
+      .then((result) => {
+        press = result.press;
+        return result.capture;
+      })
       .then((capture): ControllerFrameCapture => {
         if (!controller.signal.aborted) return capture;
         if (capture.status === "captured") capture.bitmap.close();

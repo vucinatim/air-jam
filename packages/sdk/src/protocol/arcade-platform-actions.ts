@@ -12,6 +12,7 @@ export const airJamArcadePlatformActions = {
   showQr: "airjam.arcade.show_qr",
   hideQr: "airjam.arcade.hide_qr",
   exitGame: "airjam.arcade.exit_game",
+  reportPicture: "airjam.arcade.report_picture",
   updateRoomSettings: "airjam.arcade.update_room_settings",
 } as const;
 
@@ -31,3 +32,10 @@ export type ArcadeBrowserDirection = z.infer<
 
 export type AirJamArcadePlatformActionName =
   (typeof airJamArcadePlatformActions)[keyof typeof airJamArcadePlatformActions];
+
+/** A phone asks the Arcade screen to upload its picture for the phone's bug report under this key. */
+export const arcadeReportPicturePayloadSchema = z
+  .object({
+    key: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/),
+  })
+  .strict();

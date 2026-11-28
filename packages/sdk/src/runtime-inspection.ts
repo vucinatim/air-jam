@@ -19,3 +19,6 @@ export {
   readControllerAgentResult,
   requestControllerAgent,
 } from "./runtime/controller-agent-bridge";
+
+export { AIR_JAM_STAGE_CAPTURE_QUERY_PARAM } from "./runtime/stage-capture";
+export { requestStagePicture } from "./runtime/stage-picture-bridge";

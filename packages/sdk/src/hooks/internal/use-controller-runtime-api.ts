@@ -14,6 +14,7 @@ import {
 } from "../../runtime/browser-controller-environment";
 import { publishEmbeddedControllerAgent } from "../../runtime/controller-agent-bridge";
 import { listenForLocalSeatInput } from "../../runtime/local-seats";
+import { publishEmbeddedStagePicture } from "../../runtime/stage-picture-bridge";
 import type {
   AirJamControllerOptions,
   AirJamControllerRuntimeControls,
@@ -58,6 +59,15 @@ export const useControllerRuntimeApi = (
 
   useEffect(() => runtime.start(), [runtime]);
   useEffect(() => publishEmbeddedControllerAgent(runtime), [runtime]);
+  useEffect(
+    () =>
+      publishEmbeddedStagePicture(config.topology, (signal) =>
+        import("../../runtime/controller-capture").then((module) =>
+          module.captureControllerStagePicture(signal),
+        ),
+      ),
+    [config.topology],
+  );
 
   // A phone that loses focus can no longer release what it holds.
   useEffect(() => {
