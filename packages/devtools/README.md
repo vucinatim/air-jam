@@ -53,6 +53,12 @@ together; documented module exports and their types follow the
 Hosted clients are optional: local development, inspection and evaluation do
 not require an Air Jam platform account.
 
+Managed standalone development resolves pnpm from the caller's PATH before
+launching dev or topology commands. The executable is passed by absolute path
+so Windows package-manager shims locate their own installation even when the
+game uses a different working directory. Custom dev and topology scripts still
+run through pnpm.
+
 ## Dependency installation
 
 `installDependencies` from `@air-jam/devtools/dependencies` installs with frozen

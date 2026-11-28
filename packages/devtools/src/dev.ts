@@ -9,6 +9,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
+import which from "which";
 import { runCommandResult } from "./commands.js";
 import { detectProjectContext } from "./context.js";
 import { pathExists } from "./fs-utils.js";
@@ -399,7 +400,7 @@ const resolveStartCommand = async ({
   }
 
   return {
-    command: "pnpm",
+    command: path.resolve(which.sync("pnpm")),
     args,
     topologyMode: "standalone-dev",
     expectedLogPath: path.join(cwd, ".airjam", "logs", "dev-latest.ndjson"),
@@ -471,7 +472,7 @@ const resolveTopologyCommand = async ({
   appendArg(args, "--secure", secure);
 
   return {
-    command: "pnpm",
+    command: path.resolve(which.sync("pnpm")),
     args,
     topologyMode,
   };

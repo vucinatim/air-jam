@@ -10,12 +10,19 @@ import {
 import { loadServerEnv } from "@air-jam/server";
 import { createRoomServer } from "@air-jam/server/room-server";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, get as httpGet } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { detectProjectContext, inspectProject } from "../src/context.js";
 import {
   connectController,
@@ -766,6 +773,31 @@ describe("runCompleteEvaluation", () => {
 });
 
 describe("dev lifecycle and topology", () => {
+  it("runs a package-manager shim from its own directory when inspecting another working directory", async () => {
+    const { root, port } = await createStandaloneDevFixture();
+    const shimDirectory = path.join(root, "package manager");
+    await mkdir(shimDirectory);
+    const shimPath = path.join(
+      shimDirectory,
+      process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+    );
+    await writeFile(
+      shimPath,
+      process.platform === "win32"
+        ? `@"${process.execPath}" "%~dp0\\..\\topology.mjs" %*\r\n`
+        : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../topology.mjs" "$@"\n`,
+    );
+    await chmod(shimPath, 0o755);
+    vi.stubEnv("PATH", `${shimDirectory}${path.delimiter}${process.env.PATH}`);
+    try {
+      const topology = await getTopology({ cwd: root });
+      if (!topology.urls.hostUrl) throw new Error("Missing host surface URL.");
+      expect(new URL(topology.urls.hostUrl).port).toBe(String(port));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("resolves monorepo topology through the owning repo CLI", async () => {
     const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -951,6 +983,7 @@ if (command === "topology") {
       )
         throw new Error("Missing standalone surface URLs.");
       expect(started.reusedExistingProcess).toBe(false);
+      expect(path.isAbsolute(started.process.command)).toBe(true);
       expect(started.process.mode).toBe("standalone-dev");
       expect(new URL(started.topology.urls.hostUrl).origin).toBe(
         `http://127.0.0.1:${port}`,
