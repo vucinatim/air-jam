@@ -91,8 +91,12 @@ capture after ten seconds with `timeout`. A timed-out capture remains busy until
 its work settles; a late result is discarded. Unmount aborts pending capture.
 
 Hosts and controllers both picture their whole page as it looks, through the
-shared HTML-in-Canvas stage: bounded to a 1280-pixel maximum edge, encoded as
-JPEG at quality 0.8 in their own document, with the captured bitmap closed. A
+shared HTML-in-Canvas stage: bounded to a 1280-pixel maximum edge and encoded
+as JPEG at quality 0.8 in a short-lived blob worker, with the captured bitmap
+closed. A game that keeps its main thread busy makes the document itself defer
+canvas encoding by about a second; the worker encodes in tens of milliseconds.
+A page whose policy forbids blob workers (`worker-src`) answers
+`surface-unavailable` with that detail; Air Jam's hosted releases allow them. A
 host never substitutes its game's render surface, so the picture keeps the
 scores, overlays and layout around it; host-agent observation's `includeImage`
 behavior is unchanged. Hosts draw through the stage automatically wherever the

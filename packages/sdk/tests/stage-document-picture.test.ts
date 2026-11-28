@@ -8,7 +8,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+class FakeWorker {
+  static reply: (worker: FakeWorker) => void = () => {};
+  static created: FakeWorker[] = [];
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: { message: string }) => void) | null = null;
+  posted: unknown[] = [];
+  terminate = vi.fn();
+  constructor() {
+    FakeWorker.created.push(this);
+  }
+  postMessage(...message: unknown[]) {
+    this.posted = message;
+    queueMicrotask(() => FakeWorker.reply(this));
+  }
+}
+
+function fixture(reply: (worker: FakeWorker) => void) {
   const stage = document.createElement("canvas");
   stage.setAttribute("data-airjam-stage-capture", "");
   Object.assign(stage, {
@@ -17,26 +33,32 @@ function fixture() {
   document.body.append(stage);
   const bitmap = { width: 100, height: 200, close: vi.fn() };
   vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap));
-  const drawImage = vi.fn();
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    drawImage,
-  } as unknown as CanvasRenderingContext2D);
-  return { bitmap, drawImage };
+  FakeWorker.reply = reply;
+  FakeWorker.created = [];
+  vi.stubGlobal("Worker", FakeWorker);
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => "blob:encoder",
+      revokeObjectURL: revoke,
+    }),
+  );
+  return { bitmap, workers: FakeWorker.created, revoke };
 }
 
-it("encodes the stage bitmap as JPEG in its document and closes it", async () => {
-  const pageFixture = fixture();
+it("encodes the stage bitmap as JPEG in a worker and cleans up", async () => {
   const image = new Blob(["jpeg"], { type: "image/jpeg" });
-  const encode = vi
-    .spyOn(HTMLCanvasElement.prototype, "toBlob")
-    .mockImplementation((callback) => callback(image));
+  const pageFixture = fixture((worker) => worker.onmessage?.({ data: image }));
   expect(await captureStagePicture(new AbortController().signal)).toEqual({
     image,
     width: 100,
     height: 200,
   });
-  expect(pageFixture.drawImage).toHaveBeenCalledWith(pageFixture.bitmap, 0, 0);
-  expect(encode).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.8);
+  const [worker] = pageFixture.workers;
+  expect(worker.posted).toEqual([pageFixture.bitmap, [pageFixture.bitmap]]);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(pageFixture.revoke).toHaveBeenCalledWith("blob:encoder");
   expect(pageFixture.bitmap.close).toHaveBeenCalledOnce();
 });
 
@@ -49,22 +71,20 @@ it("preserves an unsupported surface's reason and detail", async () => {
   });
 });
 
-it.each(["failure", "abort"])(
-  "closes the bitmap on encoding %s",
-  async (mode) => {
-    const pageFixture = fixture();
-    const controller = new AbortController();
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      (callback) => {
-        if (mode === "abort") controller.abort(new Error("Cancelled"));
-        callback(
-          mode === "abort" ? new Blob([], { type: "image/jpeg" }) : null,
-        );
-      },
-    );
-    await expect(captureStagePicture(controller.signal)).rejects.toThrow(
-      mode === "abort" ? "Cancelled" : "could not be encoded",
-    );
-    expect(pageFixture.bitmap.close).toHaveBeenCalledOnce();
-  },
-);
+it.each([
+  ["an encoding failure", "could not be encoded"],
+  ["a refused worker", "could not start"],
+  ["an abort", "Cancelled"],
+] as const)("rejects and cleans up on %s", async (mode, message) => {
+  const controller = new AbortController();
+  const pageFixture = fixture((worker) => {
+    if (mode === "an encoding failure")
+      worker.onmessage?.({ data: "EncodingError" });
+    else if (mode === "a refused worker")
+      worker.onerror?.({ message: "worker-src" });
+    else controller.abort(new Error("Cancelled"));
+  });
+  await expect(captureStagePicture(controller.signal)).rejects.toThrow(message);
+  expect(pageFixture.workers[0].terminate).toHaveBeenCalledOnce();
+  expect(pageFixture.bitmap.close).toHaveBeenCalledOnce();
+});
