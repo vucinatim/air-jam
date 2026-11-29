@@ -63,8 +63,8 @@
     {
       "path": "docs/airjam/generated/assets-and-theme.md",
       "kind": "docs-generated",
-      "size": 7934,
-      "sha256": "9cdd3cf751589c1950a8948063de89d9cb61f0592efb2c711faafcf66071ab92"
+      "size": 8089,
+      "sha256": "b4088b6465255895dac33b4c77d85f7f1f7d7c738b5f31b59b4ac2591ddd8fff"
     },
     {
       "path": "docs/airjam/generated/controller-ui.md",
@@ -111,8 +111,8 @@
     {
       "path": "docs/airjam/generated/migrating-legacy-games.md",
       "kind": "docs-generated",
-      "size": 32563,
-      "sha256": "3978f5541184cf88d99cab95228cfda41a28b0fa9579b5707244f09a758967df"
+      "size": 32718,
+      "sha256": "1b623079dcae4114aff20e30dda31fbed4af96067cebd521b9947c91d62acd25"
     },
     {
       "path": "docs/airjam/generated/networked-state.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "f7eb6dcc9ff8f600e02647bbe91834f122f8c8008e9e5b4221d7c5440e13135b"
+  "contentDigest": "5e3d693cf3c2d9e8bdca2647899a058572c8123e1a814e2e524ad5dd4a7a85e4"
 }

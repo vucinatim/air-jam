@@ -538,6 +538,9 @@ buttons, stored mute preferences and the props, playback gates or
 `audio.mute(...)` calls driven by them. Air Jam's Settings dialog owns room
 volume, music, effects and mute.
 
+A game opened on its own, outside the Air Jam app, Arcade or Studio, has no
+in-game sound controls: it uses default sound levels and the device's volume.
+
 The binding's audio runtime applies those levels to `useAudio` and
 `MusicPlaylist` automatically. Keep a playlist's `playing` tied only to the
 game's playback lifecycle. For external music players such as YouTube, use

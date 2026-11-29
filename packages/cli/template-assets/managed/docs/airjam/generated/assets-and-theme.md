@@ -50,6 +50,9 @@ buttons or saved sound preferences. External music players use
 `useMusicVolume()` from `@air-jam/sdk` for the effective music level, including
 room volume and mute.
 
+A game opened on its own, outside the Air Jam app, Arcade or Studio, has no
+in-game sound controls: it uses default sound levels and the device's volume.
+
 Inspection checks every declared source exists and fails with
 `AJ_ASSET_MISSING`, naming the game, entry and missing path. This checks file
 presence, not whether code loads an undeclared URL. Arcade cover, thumbnail and

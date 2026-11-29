@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { PlatformSettingsRuntime, usePlatformSettings } from "@air-jam/sdk";
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { useYouTubePlayer } from "../../../src/host/youtube/use-youtube-player";
@@ -35,8 +35,8 @@ it("applies Settings volume, music and mute to an active clip independently of e
   let player: ReturnType<typeof useYouTubePlayer>;
   const skipRound = vi.fn();
   function Clip() {
-    settings = usePlatformSettings();
-    player = useYouTubePlayer({
+    const platformSettings = usePlatformSettings();
+    const youtubePlayer = useYouTubePlayer({
       phase: "round-active",
       embedUrl: "https://www.youtube.com/embed/test",
       currentRound: null,
@@ -44,7 +44,11 @@ it("applies Settings volume, music and mute to an active clip independently of e
       revealDurationSec: 10,
       skipRound,
     });
-    return <iframe ref={player.youtubePlayerRef} title="Music clip" />;
+    useEffect(() => {
+      settings = platformSettings;
+      player = youtubePlayer;
+    }, [platformSettings, youtubePlayer]);
+    return <iframe ref={youtubePlayer.youtubePlayerRef} title="Music clip" />;
   }
   const container = document.createElement("div");
   const root = createRoot(container);
