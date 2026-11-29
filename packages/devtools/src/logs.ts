@@ -1,5 +1,6 @@
 import { runCommandResult } from "./commands.js";
 import { detectProjectContext } from "./context.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 import type { CommandResult, ReadDevLogsOptions } from "./types.js";
 
 export type { CommandResult, ReadDevLogsOptions } from "./types.js";
@@ -34,7 +35,7 @@ export const readDevLogs = async (
   pushOption(args, "file", options.file);
 
   const result = runCommandResult({
-    command: "pnpm",
+    command: resolvePnpmExecutable(),
     args,
     cwd: context.rootDir,
   });

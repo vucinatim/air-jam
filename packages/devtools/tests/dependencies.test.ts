@@ -148,12 +148,16 @@ it.each([
   stderr.end();
   child.emit("close", 0, null);
   expect((await installation).importMethods).toEqual(["copy"]);
-  expect(crossSpawn).toHaveBeenLastCalledWith("pnpm", ["install", ...flags], {
-    cwd: "/not-used",
-    stdio: ["ignore", "pipe", "pipe"],
-    signal: undefined,
-    killSignal: "SIGKILL",
-  });
+  expect(crossSpawn).toHaveBeenLastCalledWith(
+    expect.any(String),
+    ["install", ...flags],
+    {
+      cwd: "/not-used",
+      stdio: ["ignore", "pipe", "pipe"],
+      signal: undefined,
+      killSignal: "SIGKILL",
+    },
+  );
 });
 
 it("waits for a real aborted installer to close before removing its writable tree", async () => {

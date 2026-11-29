@@ -18,7 +18,7 @@ import {
   listPlatformReleaseTargets,
   submitPlatformRelease,
   validateLocalRelease,
-} from "../src/release.js";
+} from "../dist/release.js";
 import { declarationSource } from "./game-declaration-fixture.js";
 
 const tempRoots: string[] = [];
@@ -543,11 +543,10 @@ describe("local release tooling", () => {
   });
 
   it("submits and publishes a hosted release through the agent API", async () => {
-    const root = await createReleaseFixture();
-    const bundled = await bundleLocalRelease({
-      cwd: root,
-      skipBuild: true,
-    });
+    const root = await createTempRoot();
+    const bundlePath = path.join(root, "release.zip");
+    const archive = Buffer.from("release upload fixture");
+    await writeFile(bundlePath, archive);
     const game = {
       id: "game_1",
       slug: "pong",
@@ -570,7 +569,7 @@ describe("local release tooling", () => {
       releaseId: "rel_1",
       sequence: 1,
       status,
-      originalFilename: path.basename(bundled.outputFile),
+      originalFilename: path.basename(bundlePath),
       contentType: "application/zip",
       declaredSizeBytes: 123,
       observedSizeBytes: status === "awaiting_upload" ? null : 123,
@@ -710,6 +709,7 @@ describe("local release tooling", () => {
       if (url === "https://uploads.airjam.test/release.zip") {
         expect(init?.method).toBe("PUT");
         expect(init?.body).toBeInstanceOf(Uint8Array);
+        expect(Buffer.from(init.body)).toEqual(archive);
         expect(init?.headers).toEqual({
           "content-type": "application/zip",
           "if-none-match": "*",
@@ -790,7 +790,7 @@ describe("local release tooling", () => {
       token: "agent-token",
       slugOrId: "pong",
       versionLabel: "v1",
-      bundlePath: bundled.outputFile,
+      bundlePath,
       processingPollIntervalMs: 1,
       publish: true,
     });

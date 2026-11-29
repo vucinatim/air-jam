@@ -8,6 +8,7 @@ module that owns their operation. There is no catch-all root import.
 
 | Import suffix         | Responsibility                                                    |
 | --------------------- | ----------------------------------------------------------------- |
+| `package-manager`     | Resolve the caller's pnpm executable for child processes          |
 | `context`             | Discover and inspect a game or declared workspace                 |
 | `games`               | Inspect games and their available capabilities                    |
 | `dev`                 | Start, inspect, reset and stop managed development                |
@@ -53,8 +54,9 @@ together; documented module exports and their types follow the
 Hosted clients are optional: local development, inspection and evaluation do
 not require an Air Jam platform account.
 
-Managed standalone development resolves pnpm from the caller's PATH before
-launching dev or topology commands. The executable is passed by absolute path
+`resolvePnpmExecutable` from `@air-jam/devtools/package-manager` resolves pnpm
+from the caller's PATH before launching child processes, including dev, topology
+and server commands. The executable is passed by absolute path
 so Windows package-manager shims locate their own installation even when the
 game uses a different working directory. Custom dev and topology scripts still
 run through pnpm.

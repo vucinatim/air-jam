@@ -7,6 +7,7 @@ import { detectProjectContext } from "../context.js";
 import { installDependencies } from "../dependencies.js";
 import { distributionFiles, materializeGameBuild } from "../game-build.js";
 import { resolveDevtoolsHelperScript } from "../helper-scripts.js";
+import { resolvePnpmExecutable } from "../package-manager.js";
 import { validateLocalRelease } from "../release.js";
 
 const input = z
@@ -63,7 +64,11 @@ try {
     ...input,
     toolchain: {
       node: process.version,
-      pnpm: await command("pnpm", ["--version"], input.projectDir),
+      pnpm: await command(
+        resolvePnpmExecutable(),
+        ["--version"],
+        input.projectDir,
+      ),
       devtools: z.string().parse(packageJson.version),
       platform: process.platform,
       architecture: process.arch,

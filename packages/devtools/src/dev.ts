@@ -9,7 +9,6 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
-import which from "which";
 import { runCommandResult } from "./commands.js";
 import { detectProjectContext } from "./context.js";
 import { pathExists } from "./fs-utils.js";
@@ -18,6 +17,7 @@ import {
   resolveDevtoolsHelperArgs,
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 import type {
   AirJamDevMode,
   AirJamDevStatus,
@@ -400,7 +400,7 @@ const resolveStartCommand = async ({
   }
 
   return {
-    command: path.resolve(which.sync("pnpm")),
+    command: resolvePnpmExecutable(),
     args,
     topologyMode: "standalone-dev",
     expectedLogPath: path.join(cwd, ".airjam", "logs", "dev-latest.ndjson"),
@@ -472,7 +472,7 @@ const resolveTopologyCommand = async ({
   appendArg(args, "--secure", secure);
 
   return {
-    command: path.resolve(which.sync("pnpm")),
+    command: resolvePnpmExecutable(),
     args,
     topologyMode,
   };

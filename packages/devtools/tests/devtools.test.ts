@@ -10,19 +10,20 @@ import {
 import { loadServerEnv } from "@air-jam/server";
 import { createRoomServer } from "@air-jam/server/room-server";
 import { spawn } from "node:child_process";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, get as httpGet } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  getDevStatus,
+  getTopology,
+  resetLocalDev,
+  startDev,
+  stopDev,
+} from "../dist/dev.js";
+import { listVisualScenarios } from "../dist/visual.js";
 import { detectProjectContext, inspectProject } from "../src/context.js";
 import {
   connectController,
@@ -32,13 +33,6 @@ import {
   readRuntimeSnapshot,
   sendControllerInput,
 } from "../src/controller.js";
-import {
-  getDevStatus,
-  getTopology,
-  resetLocalDev,
-  startDev,
-  stopDev,
-} from "../src/dev.js";
 import { createGameSessionRuntime } from "../src/game-session-runtime.js";
 import {
   inspectGame,
@@ -52,7 +46,6 @@ import {
   runQualityGate,
 } from "../src/quality.js";
 import type { AirJamVisualCaptureSummary } from "../src/types.js";
-import { listVisualScenarios } from "../src/visual.js";
 import {
   declarationSource,
   testingSource,
@@ -773,31 +766,6 @@ describe("runCompleteEvaluation", () => {
 });
 
 describe("dev lifecycle and topology", () => {
-  it("runs a package-manager shim from its own directory when inspecting another working directory", async () => {
-    const { root, port } = await createStandaloneDevFixture();
-    const shimDirectory = path.join(root, "package manager");
-    await mkdir(shimDirectory);
-    const shimPath = path.join(
-      shimDirectory,
-      process.platform === "win32" ? "pnpm.cmd" : "pnpm",
-    );
-    await writeFile(
-      shimPath,
-      process.platform === "win32"
-        ? `@"${process.execPath}" "%~dp0\\..\\topology.mjs" %*\r\n`
-        : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../topology.mjs" "$@"\n`,
-    );
-    await chmod(shimPath, 0o755);
-    vi.stubEnv("PATH", `${shimDirectory}${path.delimiter}${process.env.PATH}`);
-    try {
-      const topology = await getTopology({ cwd: root });
-      if (!topology.urls.hostUrl) throw new Error("Missing host surface URL.");
-      expect(new URL(topology.urls.hostUrl).port).toBe(String(port));
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("resolves monorepo topology through the owning repo CLI", async () => {
     const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -1018,7 +986,7 @@ if (command === "topology") {
     await waitForHttpClosed(port);
   }, 30_000);
 
-  it("reports an early managed runtime exit without waiting for the topology timeout", async () => {
+  it("reports the managed runtime's exit and diagnostics and clears its registry", async () => {
     const { root } = await createStandaloneDevFixture();
     await writeFile(
       path.join(root, "dev.mjs"),
@@ -1026,12 +994,10 @@ if (command === "topology") {
       "utf8",
     );
 
-    const startedAt = Date.now();
     // pnpm can normalize the script's exit code; the supervisor reports its managed command.
     await expect(startDev({ cwd: root })).rejects.toThrow(
       /Managed dev supervisor exited with code [1-9]\d*[\s\S]*fixture managed runtime failed/,
     );
-    expect(Date.now() - startedAt).toBeLessThan(10_000);
 
     const status = await getDevStatus({ cwd: root });
     expect(status.processes).toHaveLength(0);

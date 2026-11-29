@@ -114,6 +114,10 @@
     "./game-settings": {
       "types": "./dist/game-settings.d.ts",
       "import": "./dist/game-settings.js"
+    },
+    "./package-manager": {
+      "types": "./dist/package-manager.d.ts",
+      "import": "./dist/package-manager.js"
     }
   },
   "files": [

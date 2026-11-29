@@ -1,3 +1,4 @@
+import { resolvePnpmExecutable } from "@air-jam/devtools/package-manager";
 import crossSpawn from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -169,13 +170,18 @@ const startServerIfNeeded = async (processGroup, serverPort, env) => {
     return false;
   }
 
-  processGroup.run("server", "pnpm", ["exec", "air-jam-server"], {
-    env: {
-      ...process.env,
-      ...env,
-      PORT: String(serverPort),
+  processGroup.run(
+    "server",
+    resolvePnpmExecutable(),
+    ["exec", "air-jam-server"],
+    {
+      env: {
+        ...process.env,
+        ...env,
+        PORT: String(serverPort),
+      },
     },
-  });
+  );
   await waitForPort(serverPort, START_TIMEOUT_MS);
   return true;
 };
@@ -222,16 +228,20 @@ const ensurePreviewManagedServer = async ({ cwd, serverPort, env }) => {
   const logFile = path.join(cwd, PREVIEW_MANAGED_SERVER_LOG_RELATIVE_PATH);
   const stateFile = path.join(cwd, PREVIEW_MANAGED_SERVER_STATE_RELATIVE_PATH);
   const logFd = fs.openSync(logFile, "a");
-  const child = crossSpawn("pnpm", ["exec", "air-jam-server"], {
-    cwd,
-    env: {
-      ...process.env,
-      ...env,
-      PORT: String(serverPort),
+  const child = crossSpawn(
+    resolvePnpmExecutable(),
+    ["exec", "air-jam-server"],
+    {
+      cwd,
+      env: {
+        ...process.env,
+        ...env,
+        PORT: String(serverPort),
+      },
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
     },
-    detached: true,
-    stdio: ["ignore", logFd, logFd],
-  });
+  );
 
   child.unref();
   fs.closeSync(logFd);
