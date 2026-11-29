@@ -176,7 +176,7 @@ it with Air Jam so the runtime has a stable hosted identity.
     Register your game from the terminal after a one-time browser-assisted login:
 
     ```bash
-    pnpm exec airjam auth login
+    pnpm exec airjam auth login --environment production
     pnpm exec airjam game create --dir . --name "My Game" --slug my-game
     pnpm exec airjam game inspect --game my-game
     ```

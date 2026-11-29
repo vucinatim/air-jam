@@ -1,3 +1,4 @@
+import { writeStoredPlatformMachineSession } from "@air-jam/devtools/platform-auth";
 import { Command } from "commander";
 import assert from "node:assert/strict";
 import filesystem from "node:fs/promises";
@@ -16,31 +17,31 @@ const user = {
 };
 
 const originalStateDirectory = process.env.AIRJAM_STATE_DIR;
+const originalPlatformUrl = process.env.AIRJAM_PLATFORM_URL;
 let stateDirectory;
 beforeEach(async () => {
   stateDirectory = await filesystem.mkdtemp(
     path.join(os.tmpdir(), "airjam-cli-auth-"),
   );
   process.env.AIRJAM_STATE_DIR = stateDirectory;
-  mock.method(filesystem, "readFile", async (filePath) => {
-    assert.match(String(filePath), /[/\\]auth[/\\]platform-session\.json$/);
-    return JSON.stringify({
-      version: 2,
-      platformBaseUrl: platformUrl,
-      clientName: "profile-test",
-      storedAt: "2026-11-06T12:00:00.000Z",
-      user: { ...user, name: "Old Creator" },
-      session: {
-        id: "session-1",
-        token: "fake-profile-token",
-        expiresAt: "2099-01-01T00:00:00.000Z",
-        refreshToken: "fake-refresh-token",
-        refreshExpiresAt: "2099-01-01T00:00:00.000Z",
-        createdAt: "2026-11-06T12:00:00.000Z",
-        userAgent: "airjam-cli/profile-test",
-      },
-    });
+  delete process.env.AIRJAM_PLATFORM_URL;
+  await writeStoredPlatformMachineSession({
+    version: 2,
+    platformBaseUrl: platformUrl,
+    clientName: "profile-test",
+    storedAt: "2026-11-06T12:00:00.000Z",
+    user: { ...user, name: "Old Creator" },
+    session: {
+      id: "session-1",
+      token: "fake-profile-token",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      refreshToken: "fake-refresh-token",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: "2026-11-06T12:00:00.000Z",
+      userAgent: "airjam-cli/profile-test",
+    },
   });
+  mock.method(filesystem, "readFile");
   syncBuiltinESMExports();
   mock.method(globalThis, "fetch", async () => {
     assert.fail("Unexpected platform request");
@@ -52,6 +53,8 @@ afterEach(async () => {
   syncBuiltinESMExports();
   if (originalStateDirectory === undefined) delete process.env.AIRJAM_STATE_DIR;
   else process.env.AIRJAM_STATE_DIR = originalStateDirectory;
+  if (originalPlatformUrl === undefined) delete process.env.AIRJAM_PLATFORM_URL;
+  else process.env.AIRJAM_PLATFORM_URL = originalPlatformUrl;
   await filesystem.rm(stateDirectory, { recursive: true, force: true });
 });
 
@@ -123,7 +126,7 @@ test("no session fails before a request", async () => {
     throw Object.assign(new Error("Missing session"), { code: "ENOENT" });
   });
   await assert.rejects(
-    run(["--display-name", "New Creator"]),
+    run(["--display-name", "New Creator", "--platform-url", platformUrl]),
     /No stored Air Jam platform session/,
   );
   assert.equal(globalThis.fetch.mock.callCount(), 0);

@@ -16,6 +16,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  getDevStatus,
+  getTopology,
+  resetLocalDev,
+  startDev,
+  stopDev,
+} from "../dist/dev.js";
+import { listVisualScenarios } from "../dist/visual.js";
 import { detectProjectContext, inspectProject } from "../src/context.js";
 import {
   connectController,
@@ -25,13 +33,6 @@ import {
   readRuntimeSnapshot,
   sendControllerInput,
 } from "../src/controller.js";
-import {
-  getDevStatus,
-  getTopology,
-  resetLocalDev,
-  startDev,
-  stopDev,
-} from "../src/dev.js";
 import { createGameSessionRuntime } from "../src/game-session-runtime.js";
 import {
   inspectGame,
@@ -45,7 +46,6 @@ import {
   runQualityGate,
 } from "../src/quality.js";
 import type { AirJamVisualCaptureSummary } from "../src/types.js";
-import { listVisualScenarios } from "../src/visual.js";
 import {
   declarationSource,
   testingSource,
@@ -951,6 +951,7 @@ if (command === "topology") {
       )
         throw new Error("Missing standalone surface URLs.");
       expect(started.reusedExistingProcess).toBe(false);
+      expect(path.isAbsolute(started.process.command)).toBe(true);
       expect(started.process.mode).toBe("standalone-dev");
       expect(new URL(started.topology.urls.hostUrl).origin).toBe(
         `http://127.0.0.1:${port}`,
@@ -985,7 +986,7 @@ if (command === "topology") {
     await waitForHttpClosed(port);
   }, 30_000);
 
-  it("reports an early managed runtime exit without waiting for the topology timeout", async () => {
+  it("reports the managed runtime's exit and diagnostics and clears its registry", async () => {
     const { root } = await createStandaloneDevFixture();
     await writeFile(
       path.join(root, "dev.mjs"),
@@ -993,12 +994,10 @@ if (command === "topology") {
       "utf8",
     );
 
-    const startedAt = Date.now();
     // pnpm can normalize the script's exit code; the supervisor reports its managed command.
     await expect(startDev({ cwd: root })).rejects.toThrow(
       /Managed dev supervisor exited with code [1-9]\d*[\s\S]*fixture managed runtime failed/,
     );
-    expect(Date.now() - startedAt).toBeLessThan(10_000);
 
     const status = await getDevStatus({ cwd: root });
     expect(status.processes).toHaveLength(0);

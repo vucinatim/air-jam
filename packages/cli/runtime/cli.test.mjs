@@ -243,6 +243,8 @@ test("airjam exposes auth whoami help", () => {
   const output = runCliHelp("auth", "whoami");
 
   assert.match(output, /Usage: airjam auth whoami/);
+  assert.match(output, /--environment/);
+  assert.match(output, /--all/);
   assert.match(output, /--platform-url <url>/);
 });
 
@@ -422,24 +424,19 @@ test("hosted games distinguish the listing decision from the request in text and
     await writeFile(
       preload,
       `
-      import filesystem from "node:fs/promises";
-      import { syncBuiltinESMExports } from "node:module";
-      const readFile = filesystem.readFile;
-      filesystem.readFile = (file, ...options) => String(file).endsWith("platform-session.json")
-        ? Promise.resolve(JSON.stringify({
-            version: 2, platformBaseUrl: "https://platform.airjam.test", clientName: null,
+      import { writeStoredPlatformMachineSession } from ${JSON.stringify(new URL("../../devtools/dist/platform-auth.js", import.meta.url).href)};
+      await writeStoredPlatformMachineSession({
+            version: 2, platformBaseUrl: "https://beta.airjam.io", clientName: null,
             storedAt: "2026-11-17T00:00:00Z",
             user: { id: "creator", name: "Creator", email: "creator@airjam.test", role: "creator" },
             session: { id: "session", token: "token", refreshToken: "refresh",
               expiresAt: "2099-01-01T00:00:00Z", refreshExpiresAt: "2099-02-01T00:00:00Z",
               createdAt: "2026-11-17T00:00:00Z", userAgent: "airjam-cli" }
-          }))
-        : readFile(file, ...options);
-      syncBuiltinESMExports();
+          });
       const game = ${JSON.stringify(game)};
       globalThis.fetch = async (url) => {
-        if (String(url) === "https://platform.airjam.test/api/cli/games") return Response.json({ games: [game] });
-        if (String(url) === "https://platform.airjam.test/api/cli/games/pong") return Response.json({ game });
+        if (String(url) === "https://beta.airjam.io/api/cli/games") return Response.json({ games: [game] });
+        if (String(url) === "https://beta.airjam.io/api/cli/games/pong") return Response.json({ game });
         throw new Error("Unexpected request: " + url);
       };
     `,
@@ -447,13 +444,22 @@ test("hosted games distinguish the listing decision from the request in text and
     const run = (...args) =>
       execFileSync(
         process.execPath,
-        ["--import", preload, "dist/index.js", "game", ...args],
+        [
+          "--import",
+          preload,
+          "dist/index.js",
+          "game",
+          ...args,
+          "--environment",
+          "beta",
+        ],
         {
           cwd: packageRoot,
           encoding: "utf8",
           env: {
             ...process.env,
             AIRJAM_STATE_DIR: root,
+            AIRJAM_PLATFORM_URL: "https://other.airjam.test",
             NO_COLOR: "1",
             FORCE_COLOR: "0",
           },

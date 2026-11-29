@@ -17,6 +17,7 @@ import {
   resolveDevtoolsHelperArgs,
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 import type {
   AirJamDevMode,
   AirJamDevStatus,
@@ -399,7 +400,7 @@ const resolveStartCommand = async ({
   }
 
   return {
-    command: "pnpm",
+    command: resolvePnpmExecutable(),
     args,
     topologyMode: "standalone-dev",
     expectedLogPath: path.join(cwd, ".airjam", "logs", "dev-latest.ndjson"),
@@ -471,7 +472,7 @@ const resolveTopologyCommand = async ({
   appendArg(args, "--secure", secure);
 
   return {
-    command: "pnpm",
+    command: resolvePnpmExecutable(),
     args,
     topologyMode,
   };

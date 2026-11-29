@@ -4,6 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { dependencyInstallObservationSchema } from "./dependency-install-contract.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 
 const eventSchema = z.object({
   name: z.string().optional(),
@@ -111,7 +112,7 @@ export async function installDependencies(
   options.signal?.throwIfAborted();
   const observation = new DependencyInstallObservation();
   const child = crossSpawn(
-    "pnpm",
+    resolvePnpmExecutable(),
     [
       "install",
       options.lockfile === "update"
