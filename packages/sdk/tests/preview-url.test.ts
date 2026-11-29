@@ -83,12 +83,14 @@ describe("preview controller launch helpers", () => {
       joinUrl: "https://game.example/controller?room=ROOM2",
       parentOrigin: "https://studio.example/editor?project=1",
       localSeat: "Keyboard 1",
+      capture: true,
     });
     const params = new URL(launch!.url).searchParams;
     expect(params.get(AIR_JAM_PREVIEW_PARENT_QUERY_PARAM)).toBe(
       "https://studio.example",
     );
     expect(params.get(AIR_JAM_LOCAL_SEAT_QUERY_PARAM)).toBe("Keyboard 1");
+    expect(params.get("aj_stage_capture")).toBe("1");
 
     expect(
       buildPreviewControllerUrl({

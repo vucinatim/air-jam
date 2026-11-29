@@ -3,6 +3,7 @@ import {
   airJamArcadePlatformActions,
   arcadeBrowserConfirmPayloadSchema,
   arcadeBrowserNavigatePayloadSchema,
+  arcadeReportPicturePayloadSchema,
 } from "../src/protocol/arcade-platform-actions";
 
 describe("arcade platform action contract", () => {
@@ -44,4 +45,21 @@ describe("arcade platform action contract", () => {
       false,
     );
   });
+});
+
+it("accepts only bounded report picture keys on the Arcade shell", () => {
+  expect(airJamArcadePlatformActions.reportPicture).toBe(
+    "airjam.arcade.report_picture",
+  );
+  for (const key of ["Aa0_-".repeat(5), "a".repeat(22), "Z".repeat(64)])
+    expect(arcadeReportPicturePayloadSchema.parse({ key })).toEqual({ key });
+  for (const payload of [
+    { key: "a".repeat(21) },
+    { key: "a".repeat(65) },
+    { key: "/".repeat(22) },
+    { key: "a".repeat(22), extra: true },
+  ])
+    expect(arcadeReportPicturePayloadSchema.safeParse(payload).success).toBe(
+      false,
+    );
 });

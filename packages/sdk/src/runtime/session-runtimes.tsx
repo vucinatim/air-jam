@@ -41,6 +41,7 @@ import {
   fixedControllerOrientationContext,
   hostRuntimeContext,
 } from "./runtime-owner-contexts";
+import { publishEmbeddedStagePicture } from "./stage-picture-bridge";
 
 export type AirJamHostRuntimeProps = AirJamProviderProps &
   AirJamHostOptions & {
@@ -83,6 +84,15 @@ const NO_STORES: readonly AttachableStore[] = [];
 const HostRuntimeInspectionPublisher = (): null => {
   const inspection = useHostRuntimeInspectionContract();
   const { topology } = useAirJamConfig();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return publishEmbeddedStagePicture(topology, (signal) =>
+      import("./stage-document-capture").then((module) =>
+        module.captureStagePicture(signal),
+      ),
+    );
+  }, [topology]);
 
   useEffect(() => {
     if (typeof window === "undefined") {

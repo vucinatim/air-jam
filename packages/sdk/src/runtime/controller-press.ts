@@ -3,7 +3,7 @@ import type {
   ControllerPressAction,
   ControllerPressResult,
 } from "./contracts/controller-agent";
-import { captureControllerDocument } from "./controller-capture";
+import { captureStageDocument } from "./stage-document-capture";
 
 const pointerId = 2147483000;
 
@@ -262,7 +262,7 @@ export async function pressControllerDocument(
     }
     signal.addEventListener("abort", release, { once: true });
     await paint(signal);
-    return { press, capture: await captureControllerDocument(signal) };
+    return { press, capture: await captureStageDocument(signal) };
   } finally {
     signal.removeEventListener("abort", release);
     release();

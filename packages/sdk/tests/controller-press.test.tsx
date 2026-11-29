@@ -2,15 +2,15 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { captureControllerDocument } from "../src/runtime/controller-capture";
 import { pressControllerDocument } from "../src/runtime/controller-press";
+import { captureStageDocument } from "../src/runtime/stage-document-capture";
 
-vi.mock("../src/runtime/controller-capture", () => ({
-  captureControllerDocument: vi.fn(),
+vi.mock("../src/runtime/stage-document-capture", () => ({
+  captureStageDocument: vi.fn(),
 }));
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.mocked(captureControllerDocument).mockResolvedValue({
+  vi.mocked(captureStageDocument).mockResolvedValue({
     status: "unavailable",
     reason: "unsupported",
   });
@@ -77,7 +77,7 @@ it("captures a committed React reveal while held and always releases afterwards"
   pointAt(button);
   const click = vi.fn();
   button.addEventListener("click", click);
-  vi.mocked(captureControllerDocument).mockImplementation(async () => {
+  vi.mocked(captureStageDocument).mockImplementation(async () => {
     expect(button.textContent).toBe("secret");
     return { status: "unavailable", reason: "unsupported" };
   });

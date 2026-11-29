@@ -1,3 +1,5 @@
+export const AIR_JAM_STAGE_CAPTURE_QUERY_PARAM = "aj_stage_capture";
+
 export const stageCaptureCanvasSelector = "[data-airjam-stage-capture]";
 export type StageCaptureCanvas = HTMLCanvasElement & {
   content: string;

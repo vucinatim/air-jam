@@ -1,9 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
+import { readPreviewControllerParent } from "../preview/identity";
 import {
-  AIR_JAM_PREVIEW_CAPTURE_QUERY_PARAM,
-  readPreviewControllerParent,
-} from "../preview/identity";
-import {
+  AIR_JAM_STAGE_CAPTURE_QUERY_PARAM,
   supportsStageCapture,
   type StageCaptureCanvas,
 } from "../runtime/stage-capture";
@@ -25,7 +23,7 @@ export function StageCaptureSurface({
       (role === "host" ||
         (readPreviewControllerParent() !== null &&
           new URLSearchParams(window.location.search).get(
-            AIR_JAM_PREVIEW_CAPTURE_QUERY_PARAM,
+            AIR_JAM_STAGE_CAPTURE_QUERY_PARAM,
           ) === "1")) &&
       supportsStageCapture(),
   );

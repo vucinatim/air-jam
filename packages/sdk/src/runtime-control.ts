@@ -44,3 +44,10 @@ export * from "./runtime/browser-replay";
 export * from "./runtime/contracts/timeline";
 
 export * from "./runtime/contracts/controller-agent";
+
+export {
+  stagePictureRequestSchema,
+  stagePictureResultSchema,
+  type StagePictureRequest,
+  type StagePictureResult,
+} from "./runtime/contracts/stage-picture";

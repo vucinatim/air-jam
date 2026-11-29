@@ -11,14 +11,15 @@ const base = {
   roomId: "ABCD",
   controllerId: "phone",
 };
-describe("controller capture channel", () => {
-  it("names the exact room and phone and only permits capture", () => {
+describe("controller press channel", () => {
+  it("names the exact room and phone and only permits press", () => {
     expect(
       controllerAgentRequestMessageSchema.parse({
         type: "AIRJAM_CONTROLLER_AGENT",
         requestId: "request",
         request: {
-          operation: "capture",
+          operation: "press",
+          action: { kind: "tap", x: 0.5, y: 0.5 },
           roomId: "ABCD",
           controllerId: "phone",
         },
@@ -28,7 +29,11 @@ describe("controller capture channel", () => {
       controllerAgentRequestMessageSchema.safeParse({
         type: "AIRJAM_CONTROLLER_AGENT",
         requestId: "request",
-        request: { operation: "invoke", roomId: "ABCD", controllerId: "phone" },
+        request: {
+          operation: "capture",
+          roomId: "ABCD",
+          controllerId: "phone",
+        },
       }).success,
     ).toBe(false);
   });
