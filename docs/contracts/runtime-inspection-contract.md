@@ -100,12 +100,12 @@ A page whose policy forbids blob workers (`worker-src`) answers
 host never substitutes its game's render surface, so the picture keeps the
 scores, overlays and layout around it; host-agent observation's `includeImage`
 behavior is unchanged. Hosts draw through the stage automatically wherever the
-browser supports it. The embedding page opts any controller into this stage by
-setting `aj_stage_capture=1` (the `AIR_JAM_STAGE_CAPTURE_QUERY_PARAM` export in
-`@air-jam/sdk/runtime-inspection`). Preview launches can use
-`buildPreviewControllerUrl({ capture: true })`. Controllers without this exact
-opt-in, and browsers without stage capture support, retain their original DOM
-tree. A missing stage reports `unsupported` explicitly; thrown errors retain
+browser supports it. A preview controller, one launched with a preview parent,
+opts into this stage when its embedding page sets `aj_stage_capture=1` (the
+`AIR_JAM_STAGE_CAPTURE_QUERY_PARAM` export in `@air-jam/sdk/runtime-inspection`);
+`buildPreviewControllerUrl({ capture: true })` sets it. Real phones, controllers
+without this exact opt-in, and browsers without stage capture support retain
+their original DOM tree, because drawing through the stage slows every tap. A missing stage reports `unsupported` explicitly; thrown errors retain
 their message as bounded detail.
 
 ## Timeline and controller press

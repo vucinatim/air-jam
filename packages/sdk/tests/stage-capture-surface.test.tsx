@@ -4,8 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { StageCaptureSurface } from "../src/components/stage-capture-surface";
 import { HostSessionProvider } from "../src/context/session-providers";
+import { readPreviewControllerParent } from "../src/preview/identity";
 import { supportsStageCapture } from "../src/runtime/stage-capture";
 
+vi.mock("../src/preview/identity", () => ({
+  readPreviewControllerParent: vi.fn(),
+}));
 vi.mock("../src/runtime/stage-capture", () => ({
   AIR_JAM_STAGE_CAPTURE_QUERY_PARAM: "aj_stage_capture",
   supportsStageCapture: vi.fn(),
@@ -32,8 +36,21 @@ it("keeps composing hosts outside the capture canvas and captures game hosts by 
   expect(game).toContain(composition);
 });
 
-it("keeps phones without opt-in and unsupported browsers in their original DOM", () => {
+it("keeps real phones, previews without opt-in and unsupported browsers in their original DOM", () => {
   vi.mocked(supportsStageCapture).mockReturnValue(true);
+  window.history.replaceState(null, "", "/?aj_stage_capture=1");
+  vi.mocked(readPreviewControllerParent).mockReturnValue(null);
+  const real = render(
+    <StageCaptureSurface role="controller">
+      <button>Play</button>
+    </StageCaptureSurface>,
+  );
+  expect(real.container.firstElementChild?.tagName).toBe("BUTTON");
+  real.unmount();
+  vi.mocked(readPreviewControllerParent).mockReturnValue({
+    window,
+    origin: window.location.origin,
+  });
   for (const search of ["", "?aj_stage_capture=0", "?aj_stage_capture=true"]) {
     window.history.replaceState(null, "", `/${search}`);
     const phone = render(
@@ -54,8 +71,12 @@ it("keeps phones without opt-in and unsupported browsers in their original DOM",
   expect(preview.container.firstElementChild?.tagName).toBe("BUTTON");
 });
 
-it("mounts one opted-in real phone surface and preserves its controls across capability changes", () => {
+it("mounts one opted-in preview surface and preserves its controls across capability changes", () => {
   window.history.replaceState(null, "", "/?aj_stage_capture=1");
+  vi.mocked(readPreviewControllerParent).mockReturnValue({
+    window,
+    origin: window.location.origin,
+  });
   vi.mocked(supportsStageCapture).mockReturnValue(true);
   const reset = vi.fn();
   const drawElementImage = vi.fn();

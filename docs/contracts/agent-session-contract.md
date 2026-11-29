@@ -636,10 +636,10 @@ this channel does not depend on preview identity or dev agent availability.
 The [runtime inspection contract](./runtime-inspection-contract.md#embedded-stage-pictures)
 owns its schemas, parent/origin filtering and deadlines.
 
-The embedding page enables controller capture with `aj_stage_capture=1`;
-`buildPreviewControllerUrl({ capture: true })` sets that same parameter for previews.
-At mount, a supporting browser wraps the controller in the native HTML-in-Canvas
-stage used by hosts. Phones without the parameter retain their original DOM.
+A preview controller enables capture with `aj_stage_capture=1`, which
+`buildPreviewControllerUrl({ capture: true })` sets. At mount, a supporting
+browser wraps it in the native HTML-in-Canvas stage used by hosts. Real phones,
+which have no preview parent, retain their original DOM with or without the parameter.
 Chrome 157 enables this API by default. Capture paints that controller's visible
 page, including canvas pixels, at a maximum edge of 1280 px, then encodes a JPEG
 Blob at quality 0.8 in the controller document and closes the bitmap. Unsupported

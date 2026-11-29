@@ -1,11 +1,12 @@
 import { useCallback, useState, type ReactNode } from "react";
+import { readPreviewControllerParent } from "../preview/identity";
 import {
   AIR_JAM_STAGE_CAPTURE_QUERY_PARAM,
   supportsStageCapture,
   type StageCaptureCanvas,
 } from "../runtime/stage-capture";
 
-/** The choice is fixed at mount; phones opt in through their URL. */
+/** The choice is fixed at mount; real phones keep their original DOM tree. */
 export function StageCaptureSurface({
   children,
   role,
@@ -20,9 +21,10 @@ export function StageCaptureSurface({
       captureStage &&
       typeof window !== "undefined" &&
       (role === "host" ||
-        new URLSearchParams(window.location.search).get(
-          AIR_JAM_STAGE_CAPTURE_QUERY_PARAM,
-        ) === "1") &&
+        (readPreviewControllerParent() !== null &&
+          new URLSearchParams(window.location.search).get(
+            AIR_JAM_STAGE_CAPTURE_QUERY_PARAM,
+          ) === "1")) &&
       supportsStageCapture(),
   );
   const mount = useCallback((element: HTMLCanvasElement | null) => {
