@@ -43,12 +43,11 @@ export function useHostRoundVideoRuntime() {
 
   useHostPlayerSync(players, actions, connectionStatus === "connected");
 
-  const hostAudio = useHostAudioCues({ phase, roundReveal, secondsLeft });
+  useHostAudioCues({ phase, roundReveal, secondsLeft });
 
   const { youtubePlayerRef, onIframeLoad } = useYouTubePlayer({
     phase,
     embedUrl,
-    muted: hostAudio.muted,
     currentRound,
     roundReveal,
     revealDurationSec,
@@ -72,7 +71,6 @@ export function useHostRoundVideoRuntime() {
     phase,
     shellPhase,
     actions,
-    hostAudio,
     videoStage,
   };
 }

@@ -7,9 +7,8 @@
  * host is chrome over the networked `spaceStore` state and the declared
  * simulation (`game/engine/office-simulation.ts`), which plays the match.
  */
-import { useHostAudioMutePreference } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
-import { HostMuteButton, SurfaceViewport } from "@air-jam/sdk/ui";
+import { SurfaceViewport } from "@air-jam/sdk/ui";
 import { OfficeHostGameplaySurface } from "./components/host-gameplay-surface";
 import { OfficeHostOverlays } from "./components/host-overlays";
 import { OfficeHostPlayerStrip } from "./components/host-player-strip";
@@ -19,7 +18,6 @@ import { useOfficeTimeRemainingMs } from "./hooks/use-office-match-view";
 
 export function HostView() {
   const session = useOfficeHostSession();
-  const audioPreference = useHostAudioMutePreference("the-office");
   const timeRemainingMs = useOfficeTimeRemainingMs();
 
   return (
@@ -27,22 +25,12 @@ export function HostView() {
       <SurfaceViewport className="bg-[var(--airjam-color-paper-cream)]">
         <div className="relative flex h-full w-full flex-col overflow-hidden p-2">
           <OfficeHostTopHud timeRemainingMs={timeRemainingMs} />
-          <OfficeHostGameplaySurface
-            muted={audioPreference.muted}
-            session={session}
-          />
+          <OfficeHostGameplaySurface session={session} />
           <OfficeHostPlayerStrip />
           <OfficeHostOverlays session={session} />
         </div>
       </SurfaceViewport>
-      <HostPreviewControllerWorkspace
-        dockAccessory={
-          <HostMuteButton
-            muted={audioPreference.muted}
-            onToggle={audioPreference.toggleMuted}
-          />
-        }
-      />
+      <HostPreviewControllerWorkspace />
     </>
   );
 }

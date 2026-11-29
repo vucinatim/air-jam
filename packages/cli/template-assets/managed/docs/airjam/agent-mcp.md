@@ -169,7 +169,7 @@ Use `airjam.read_game_settings({ gameSessionId })` for live values and revision,
 then `airjam.update_game_settings({ gameSessionId, patch, expectedRevision })`
 under host authority. Only `live: true` values can change; non-live values go
 in `airjam.start_game_run({ settings, ... })` for a fresh room. Stale revisions
-require a fresh read. Input log version 2 records initial values and ordered
+require a fresh read. Input log version 3 records initial values and ordered
 settings updates for replay. See `docs/airjam/generated/settings.md`.
 
 Declared assets and theme are read through `airjam.inspect_game` in

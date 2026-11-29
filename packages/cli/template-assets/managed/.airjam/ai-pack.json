@@ -16,13 +16,13 @@
       "path": "docs/airjam/agent-gold-path.md",
       "kind": "docs-local",
       "size": 8394,
-      "sha256": "30cc7eb97cf1177dbb56fed6d5ab1b0723809236b65dfd531ed7bf7de2eaa185"
+      "sha256": "e9d4f8589e825f143230005d440c5d4dbd024bea98946bcb21ce4e2b9c776db4"
     },
     {
       "path": "docs/airjam/agent-mcp.md",
       "kind": "docs-local",
       "size": 9889,
-      "sha256": "1e712de9c1e758acf5c0d509726b87c39d18446ef22c718d117d6ff431b29e72"
+      "sha256": "fc5eedf972aab54d7c8c5a1f92fd070846fe5f5f0e5a71e175228128f65e4ae5"
     },
     {
       "path": "docs/airjam/canvas-2d-gameplay.md",
@@ -33,8 +33,8 @@
     {
       "path": "docs/airjam/composition-shell-contract.md",
       "kind": "docs-local",
-      "size": 2891,
-      "sha256": "b67412d3fb3563ea3b20fc32fceaaa25759752b611fe05864c1b938eec4d23cc"
+      "size": 2993,
+      "sha256": "9de6f2d53ab72e1dde3058645f141329784b4759de8bb0b5964c54451ddd0c17"
     },
     {
       "path": "docs/airjam/debug-and-testing.md",
@@ -63,8 +63,8 @@
     {
       "path": "docs/airjam/generated/assets-and-theme.md",
       "kind": "docs-generated",
-      "size": 7617,
-      "sha256": "472c18703bd9a085ba3b0cf5d2726579c7c729070e01894093e49f9f6a5c7e54"
+      "size": 8089,
+      "sha256": "b4088b6465255895dac33b4c77d85f7f1f7d7c738b5f31b59b4ac2591ddd8fff"
     },
     {
       "path": "docs/airjam/generated/controller-ui.md",
@@ -100,7 +100,7 @@
       "path": "docs/airjam/generated/input-system.md",
       "kind": "docs-generated",
       "size": 10486,
-      "sha256": "59076307117a834d830d2c1d7d06d9dd446a4117ccf38883ff9d08adb67e44c4"
+      "sha256": "70337cf2963afd010a837fc325b0afd2a53ed732252b83f57cd75e674db977e3"
     },
     {
       "path": "docs/airjam/generated/introduction.md",
@@ -111,8 +111,8 @@
     {
       "path": "docs/airjam/generated/migrating-legacy-games.md",
       "kind": "docs-generated",
-      "size": 31510,
-      "sha256": "372390766ea2b59606bbc1d727b2a115aaa9e3c3c232cf9d588b69e7abdfb7ed"
+      "size": 32718,
+      "sha256": "1b623079dcae4114aff20e30dda31fbed4af96067cebd521b9947c91d62acd25"
     },
     {
       "path": "docs/airjam/generated/networked-state.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "31f5c3cbf65cec5061bfbba27c7e65e841a7e2e221c2b6d39fd2df6ba7af39d7"
+  "contentDigest": "5e3d693cf3c2d9e8bdca2647899a058572c8123e1a814e2e524ad5dd4a7a85e4"
 }
