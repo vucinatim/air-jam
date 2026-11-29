@@ -2,8 +2,8 @@
  * Host surface for air-capture (the advanced reference game).
  *
  * Flow:
- *  1. `HostAudioProvider` + `HostView` mount the audio runtime and delegate
- *     to `HostScreen`.
+ *  1. `HostView` draws the host surface and plays its music through the SDK
+ *     audio runtime supplied by the game binding.
  *  2. The declared simulation (`game/simulation/air-capture-simulation.ts`)
  *     plays the whole match on the SDK clock: physics, ships, bots, pickups,
  *     flags, the countdown and scoring.
@@ -16,16 +16,16 @@
  * simulation, on the host only.
  */
 import {
+  MusicPlaylist,
   useAudioRuntimeControls,
   useAudioRuntimeStatus,
-  useHostAudioMutePreference,
 } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
-import { HostMuteButton, SurfaceViewport } from "@air-jam/sdk/ui";
+import { SurfaceViewport } from "@air-jam/sdk/ui";
 import type { JSX } from "react";
 import { Suspense, lazy, memo, useState } from "react";
 import type { PerspectiveCamera as ThreePerspectiveCamera } from "three";
-import { HostAudioProvider } from "../game/audio/host-audio";
+import { HOST_MUSIC_TRACKS } from "../game/assets";
 import {
   BotsSection,
   CTFDebugSection,
@@ -125,13 +125,7 @@ const GameplayStage = memo(function GameplayStage({
   );
 });
 
-const HostViewContent = ({
-  audioMuted,
-  toggleAudioMuted,
-}: {
-  audioMuted: boolean;
-  toggleAudioMuted: () => void;
-}): JSX.Element => {
+export const HostView = (): JSX.Element => {
   const audioRuntimeStatus = useAudioRuntimeStatus();
   const audioRuntimeControls = useAudioRuntimeControls();
   const hostRuntime = useAirCaptureHostRuntime();
@@ -139,6 +133,12 @@ const HostViewContent = ({
 
   return (
     <>
+      <MusicPlaylist
+        fadeMs={1200}
+        order="shuffle"
+        playing
+        tracks={HOST_MUSIC_TRACKS}
+      />
       <SurfaceViewport className="bg-background">
         <div className="bg-background relative h-full w-full overflow-hidden">
           {hostRuntime.shouldRenderGameplayStage ? (
@@ -220,24 +220,7 @@ const HostViewContent = ({
           )}
         </div>
       </SurfaceViewport>
-      <HostPreviewControllerWorkspace
-        dockAccessory={
-          <HostMuteButton muted={audioMuted} onToggle={toggleAudioMuted} />
-        }
-      />
+      <HostPreviewControllerWorkspace />
     </>
-  );
-};
-
-export const HostView = (): JSX.Element => {
-  const audioPreference = useHostAudioMutePreference("air-capture");
-
-  return (
-    <HostAudioProvider muted={audioPreference.muted}>
-      <HostViewContent
-        audioMuted={audioPreference.muted}
-        toggleAudioMuted={audioPreference.toggleMuted}
-      />
-    </HostAudioProvider>
   );
 };

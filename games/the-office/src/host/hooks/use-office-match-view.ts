@@ -23,7 +23,7 @@ const playerName = (playerId: string) =>
   "Igralec";
 
 /** Turns what happened in the match into toasts and sounds. */
-export function useOfficeFeedback(muted: boolean): void {
+export function useOfficeFeedback(): void {
   const settings = useAirJamSettings(officeSettings);
   const breakToasts: Record<string, { message: string; description: string }> =
     {
@@ -41,7 +41,7 @@ export function useOfficeFeedback(muted: boolean): void {
       },
     };
 
-  const sounds = useOfficeSounds(muted);
+  const sounds = useOfficeSounds();
 
   useSimulationEvents<OfficeSimulationEvent>((event) => {
     if (event.type === "task-started") {

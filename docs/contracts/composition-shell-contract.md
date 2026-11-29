@@ -46,7 +46,9 @@ For the default path, prefer composing from small SDK UI pieces:
 5. `JoinUrlActionButtons`
 6. `JoinUrlControls`
 7. `RoomQrCode`
-8. `HostMuteButton` where host audio mute is needed
+
+Air Jam Settings owns volume, music, effects and mute. Games use the SDK audio
+runtime’s resolved levels rather than drawing their own sound controls.
 
 `JoinUrlField`, `JoinUrlControls` and `JoinQrOverlay` take `status={host.joinUrlStatus}`.
 Loading keeps the neutral join-link placeholder; unavailable reach shows the short

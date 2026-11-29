@@ -52,7 +52,9 @@ If the game does not need a highly custom shell, prefer composing from:
 6. `JoinUrlControls`
 7. `JoinQrOverlay`
 8. `RoomQrCode` when a game truly needs inline QR presentation
-9. `HostMuteButton` where host audio mute is needed
+
+Air Jam Settings owns volume, music, effects and mute. Games use the SDK audio
+runtime’s resolved levels rather than drawing their own sound controls.
 
 When lifecycle action visibility or labels should stay shared, prefer `useLifecycleActionGroupModel` and render from its returned action descriptors.
 

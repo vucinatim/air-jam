@@ -14,17 +14,15 @@ import { TaskSidebar } from "./task-sidebar";
 
 /** Draws the match the simulation plays; it decides nothing itself. */
 export function OfficeHostGameplaySurface({
-  muted,
   session,
 }: {
-  muted: boolean;
   session: OfficeHostSession;
 }) {
   const matchPhase = useOfficeMatchPhase();
   const gameOver = useOfficeGameOver();
   const finalTotalMoney = useOfficeFinalTotalMoney();
   const pendingTasks = useOfficePendingTasks();
-  useOfficeFeedback(muted);
+  useOfficeFeedback();
 
   return (
     <div className="flex min-h-0 flex-1 gap-4">

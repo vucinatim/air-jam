@@ -20,7 +20,6 @@ import {
 interface UseYouTubePlayerInput {
   phase: GamePhase;
   embedUrl: string | null;
-  muted: boolean;
   currentRound: ActiveRound | null;
   roundReveal: RoundReveal | null;
   revealDurationSec: number;
@@ -36,7 +35,6 @@ interface UseYouTubePlayerResult {
 export const useYouTubePlayer = ({
   phase,
   embedUrl,
-  muted,
   currentRound,
   roundReveal,
   revealDurationSec,
@@ -48,6 +46,7 @@ export const useYouTubePlayer = ({
   const skippedRoundNumberRef = useRef<number | null>(null);
   const [loadedEmbedUrl, setLoadedEmbedUrl] = useState<string | null>(null);
   const musicVolume = useMusicVolume();
+  const muted = musicVolume === 0;
   const getYouTubeMusicVolume = useCallback(
     (volume: number) =>
       Math.round(clampNumber(volume * musicVolume, 0, YOUTUBE_MAX_VOLUME)),
@@ -148,7 +147,7 @@ export const useYouTubePlayer = ({
     getYouTubeMusicVolume,
   ]);
 
-  // Mute during lobby/game-over or when host toggle is muted
+  // Silence inactive phases and follow the platform music level.
   useEffect(() => {
     if (muted || phase === "lobby" || phase === "game-over") {
       sendYouTubeCommand(youtubePlayerRef.current, "mute");

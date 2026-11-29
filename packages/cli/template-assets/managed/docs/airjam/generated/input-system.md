@@ -180,7 +180,7 @@ declaration.
 
 ## Input Log And Replays
 
-Every host whose game declares a simulation keeps a version 2 input log,
+Every host whose game declares a simulation keeps a version 3 input log,
 from construction, in the browser as well as headless. It contains the real
 seed, resolved initial settings, players joining and leaving, room state,
 store actions applied between steps, controls when they change and accepted
@@ -192,7 +192,7 @@ loading or when the game declares none.
 The recorder retains the start of the match. It freezes before a step would
 exceed 30 minutes of played game time or 16 MiB (the sum of each entry's JSON
 length). A full log ends at the last whole step and excludes pending events.
-`runtime.inputLogFull` reports this without changing the version 2 format.
+`runtime.inputLogFull` reports this without changing the version 3 format.
 Reload the game to start a new recording.
 
 Agents use `readHostInputLog(request, observation.identity)` from

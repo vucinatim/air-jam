@@ -1,11 +1,7 @@
 import { quizSettings } from "@/game/contracts/settings";
 import { type GamePhase } from "@/game/domain/types";
 import { type RoundReveal } from "@/game/stores/types";
-import {
-  useAirJamSettings,
-  useAudio,
-  useHostAudioMutePreference,
-} from "@air-jam/sdk";
+import { useAirJamSettings, useAudio } from "@air-jam/sdk";
 import { useEffect, useRef } from "react";
 
 interface UseHostAudioCuesInput {
@@ -21,14 +17,9 @@ export const useHostAudioCues = ({
 }: UseHostAudioCuesInput) => {
   const { matchStartCountdownSec } = useAirJamSettings(quizSettings);
   const audio = useAudio();
-  const audioPreference = useHostAudioMutePreference("last-band-standing");
   const previousPhaseRef = useRef<string>(phase);
   const previousMatchCountdownRef = useRef<number | null>(null);
   const previousCountdownRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    audio.mute(audioPreference.muted);
-  }, [audio, audioPreference.muted]);
 
   useEffect(() => {
     const previousPhase = previousPhaseRef.current;
@@ -85,9 +76,4 @@ export const useHostAudioCues = ({
 
     previousCountdownRef.current = secondsLeft;
   }, [audio, phase, secondsLeft]);
-
-  return {
-    muted: audioPreference.muted,
-    toggleMuted: audioPreference.toggleMuted,
-  };
 };
