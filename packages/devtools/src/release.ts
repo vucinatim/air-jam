@@ -43,6 +43,7 @@ import {
   resolveCanonicalPath,
 } from "./fs-utils.js";
 import { AIRJAM_CONFIG_PATH, inspectGame } from "./games.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 import {
   requestPlatformMachineApi,
   resolvePlatformMachineAuth,
@@ -571,7 +572,8 @@ const resolveBuildCommand = (
   return packageManager === "unknown"
     ? null
     : {
-        command: packageManager,
+        command:
+          packageManager === "pnpm" ? resolvePnpmExecutable() : packageManager,
         args: [...buildArgsByPackageManager[packageManager]],
       };
 };

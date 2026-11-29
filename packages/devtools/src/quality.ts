@@ -1,5 +1,6 @@
 import { runCommandResult } from "./commands.js";
 import { detectProjectContext } from "./context.js";
+import { resolvePnpmExecutable } from "./package-manager.js";
 import type {
   AirJamCompleteEvaluationResult,
   AirJamQualityGate,
@@ -53,7 +54,7 @@ export const runQualityGate = async (
     : ["run", script];
 
   return runCommandResult({
-    command: "pnpm",
+    command: resolvePnpmExecutable(),
     args,
     cwd: context.rootDir,
   });

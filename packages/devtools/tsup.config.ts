@@ -24,6 +24,7 @@ export default defineConfig({
     visual: "src/visual.ts",
     testing: "src/testing.ts",
     dependencies: "src/dependencies.ts",
+    "package-manager": "src/package-manager.ts",
     "game-runs": "src/game-run-protocol.ts",
     "game-builds": "src/game-build-protocol.ts",
     "source-tree-contract": "src/source-tree-contract.ts",

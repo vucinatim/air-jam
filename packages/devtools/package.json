@@ -114,6 +114,10 @@
     "./game-settings": {
       "types": "./dist/game-settings.d.ts",
       "import": "./dist/game-settings.js"
+    },
+    "./package-manager": {
+      "types": "./dist/package-manager.d.ts",
+      "import": "./dist/package-manager.js"
     }
   },
   "files": [
@@ -136,6 +140,7 @@
     "playwright-core": "^1.58.2",
     "proper-lockfile": "4.1.2",
     "tsx": "4.20.6",
+    "which": "^4.0.0",
     "ws": "^8.18.3",
     "yauzl": "^3.2.1",
     "yazl": "^3.3.1",
@@ -145,6 +150,7 @@
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^24.10.1",
     "@types/proper-lockfile": "4.1.4",
+    "@types/which": "^3.0.4",
     "@types/ws": "^8.18.1",
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^2.4.5",
