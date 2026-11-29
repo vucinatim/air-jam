@@ -77,10 +77,6 @@ export {
   type UseControllerToastsOptions,
 } from "./hooks/use-controller-toasts";
 export { useHostAgentCapture } from "./hooks/use-host-agent-capture";
-export {
-  useHostAudioMutePreference,
-  type HostAudioMutePreference,
-} from "./hooks/use-host-audio-mute-preference";
 export { useRoom, type RoomState } from "./hooks/use-room";
 export { useSendSignal, type SendSignalFn } from "./hooks/use-send-signal";
 export {

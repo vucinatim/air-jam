@@ -520,11 +520,31 @@ Only settings declared `live: true` can change during a host's lifetime.
 Unknown, invalid, stale and non-live updates fail with `AJ_SETTING_UNKNOWN`,
 `AJ_SETTING_INVALID`, `AJ_SETTING_STALE` and `AJ_SETTING_NOT_LIVE` respectively.
 Start a new room through `airjam.start_game_run({ settings: { ... }, ... })`
-for a non-live value. Input logs now require version 2, resolved initial
-settings and the ordered settings events; version 1 logs must be recorded again.
+for a non-live value. Input logs require `version: 3`, resolved initial
+`settings` and ordered settings events. Version 3 replaces version 2’s
+Socket.IO event names with room events: `seat` (join, update or disconnect),
+`left` (seat freed), `input`, `runtime`, `action` and `settings`. Version 1
+and 2 logs must be recorded again; changing only the version field is not a
+conversion.
 
 See [Game Settings](./settings.md) for declarations, host hooks and CLI
 commands.
+
+### Sound controls belong to Air Jam Settings
+
+Remove `HostMuteButton` from `@air-jam/sdk/ui` and
+`useHostAudioMutePreference` (including `HostAudioMutePreference`) from
+`@air-jam/sdk`; these exports have been removed. Delete game-owned mute
+buttons, stored mute preferences and the props, playback gates or
+`audio.mute(...)` calls driven by them. Air Jam's Settings dialog owns room
+volume, music, effects and mute.
+
+The binding's audio runtime applies those levels to `useAudio` and
+`MusicPlaylist` automatically. Keep a playlist's `playing` tied only to the
+game's playback lifecycle. For external music players such as YouTube, use
+`useMusicVolume()` from `@air-jam/sdk`: it returns the effective music level,
+including room volume and mute. A zero level silences the player; do not keep
+a separate mute preference.
 
 ### Assets and theme are declared
 

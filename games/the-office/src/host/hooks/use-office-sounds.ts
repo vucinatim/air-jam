@@ -1,11 +1,11 @@
 /**
  * Sound manager hook for playing game sound effects.
- * Uses the Air Jam SDK audio runtime so host mute and arcade volume settings
+ * Uses the Air Jam SDK audio runtime so platform sound settings
  * apply consistently across first-party games.
  */
 
 import { useAudio } from "@air-jam/sdk";
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import type { OfficeSoundId } from "../../game/assets";
 
 /** Available sound effect types */
@@ -15,25 +15,17 @@ type SoundType = OfficeSoundId;
  * Hook for managing game sound effects.
  * Returns functions to play specific sound types.
  */
-export function useOfficeSounds(muted = false) {
+export function useOfficeSounds() {
   const audio = useAudio<SoundType>();
-
-  useEffect(() => {
-    audio.mute(muted);
-  }, [audio, muted]);
 
   /**
    * Play a sound effect by type.
    */
   const play = useCallback(
     (type: SoundType) => {
-      if (muted) {
-        return;
-      }
-
       audio.play(type);
     },
-    [audio, muted],
+    [audio],
   );
 
   /**

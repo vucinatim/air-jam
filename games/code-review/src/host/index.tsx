@@ -7,7 +7,7 @@
  */
 import { MusicPlaylist, useAirJamHost, useAirJamStore } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
-import { HostMuteButton, SurfaceViewport } from "@air-jam/sdk/ui";
+import { SurfaceViewport } from "@air-jam/sdk/ui";
 import { CODE_REVIEW_MUSIC_TRACKS } from "../game/assets";
 import { gameStore } from "../game/stores";
 import { EndedScreen } from "./components/ended-screen";
@@ -40,11 +40,7 @@ export function HostView() {
 
   return (
     <div className="host-view-shell">
-      <MusicPlaylist
-        fadeMs={800}
-        playing={!audio.audioMuted}
-        tracks={CODE_REVIEW_MUSIC_TRACKS}
-      />
+      <MusicPlaylist fadeMs={800} playing tracks={CODE_REVIEW_MUSIC_TRACKS} />
       <SurfaceViewport className="bg-(--ring-mat-color)">
         <div className="relative h-full w-full">
           <PlayingScreen
@@ -71,14 +67,7 @@ export function HostView() {
           ) : null}
         </div>
       </SurfaceViewport>
-      <HostPreviewControllerWorkspace
-        dockAccessory={
-          <HostMuteButton
-            muted={audio.audioMuted}
-            onToggle={audio.toggleAudioMuted}
-          />
-        }
-      />
+      <HostPreviewControllerWorkspace />
     </div>
   );
 }

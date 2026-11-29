@@ -8,7 +8,7 @@
  * the iframe API directly to the rest of the code.
  */
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
-import { HostMuteButton, SurfaceViewport } from "@air-jam/sdk/ui";
+import { SurfaceViewport } from "@air-jam/sdk/ui";
 import { AnimatePresence } from "framer-motion";
 import { FullscreenToggle } from "./components/fullscreen-toggle";
 import { HostGameOver } from "./components/host-game-over";
@@ -52,13 +52,7 @@ export const HostView = () => {
       </SurfaceViewport>
       <HostPreviewControllerWorkspace
         dockAccessory={
-          <div className="flex items-center gap-2">
-            <HostMuteButton
-              muted={runtime.hostAudio.muted}
-              onToggle={runtime.hostAudio.toggleMuted}
-            />
-            <FullscreenToggle className="border border-white/25 bg-black/35 text-white backdrop-blur-sm hover:bg-black/55" />
-          </div>
+          <FullscreenToggle className="border border-white/25 bg-black/35 text-white backdrop-blur-sm hover:bg-black/55" />
         }
       />
     </>
