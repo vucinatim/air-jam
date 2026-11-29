@@ -197,13 +197,13 @@ describe("room core", () => {
       ).toEqual({ c2: "full" });
     });
 
-    it("admits no new players while locked but lets seated ones return", () => {
+    it("distinguishes locked from full, lets seated players return and admits joins after unlocking", () => {
       const room = ready(1);
-      room.receive("host", frame({ type: "room", locked: true }), 0);
+      room.receive("host", frame({ type: "room", locked: true, seats: 1 }), 0);
       room.disconnect("c1", 0);
       expect(
         closes(room.connect("c2", "phone", phoneHello(key(2)), 0)),
-      ).toEqual({ c2: "full" });
+      ).toEqual({ c2: "locked" });
       const effects = room.connect(
         "c1b",
         "phone",
@@ -211,6 +211,14 @@ describe("room core", () => {
         SECOND,
       );
       expect(sent(effects, "c1b")[0]).toMatchObject({ seat: "p1" });
+      room.receive("host", frame({ type: "room", locked: false }), SECOND);
+      expect(
+        closes(room.connect("c2", "phone", phoneHello(key(2)), SECOND)),
+      ).toEqual({ c2: "full" });
+      room.receive("host", frame({ type: "room", seats: 2 }), SECOND);
+      expect(
+        sent(room.connect("c2", "phone", phoneHello(key(2)), SECOND), "c2")[0],
+      ).toMatchObject({ seat: "p2" });
     });
 
     it("never makes a seat on a resume, so a reused code is not walked into", () => {

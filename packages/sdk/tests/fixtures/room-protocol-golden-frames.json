@@ -227,6 +227,10 @@
       "code": 4008,
       "terminal": true
     },
+    "locked": {
+      "code": 4009,
+      "terminal": true
+    },
     "restarting": {
       "code": 4100,
       "terminal": false

@@ -13,6 +13,7 @@ export const roomCloseCodes = {
   unauthorised: { code: 4006, terminal: true },
   "unsupported-version": { code: 4007, terminal: true },
   "limits-broken": { code: 4008, terminal: true },
+  locked: { code: 4009, terminal: true },
   restarting: { code: 4100, terminal: false },
   "try-later": { code: 4101, terminal: false },
 } as const satisfies Record<string, { code: number; terminal: boolean }>;
