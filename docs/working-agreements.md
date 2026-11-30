@@ -1,6 +1,6 @@
 # Working Agreements
 
-Last updated: 2026-10-21
+Last updated: 2026-11-30
 Status: stable operating rules
 
 This file defines how humans and agents should use the Air Jam repo operating system.
@@ -90,10 +90,13 @@ and flips to `main` at launch.
    Real processes, sockets, browsers, subprocesses, durable filesystem fixtures,
    standalone package qualification and performance smoke run nightly and on
    `workflow_dispatch`. The full Linux/macOS/Windows × Node 22/24 install matrix
-   and its aggregate evidence run on those triggers and in the publication gate.
+   and its aggregate evidence run on those triggers and before publication to
+   `latest`. Prerelease publication under `next` or `beta` requires the four-cell
+   `publication` scope (Linux/Windows × Node 22/24), keeping macOS runner capacity
+   outside its critical path. Promotion to `latest` requires the full scope.
    Release sanity runs before scheduled candidate creation and before either
    creating or recovering a publication candidate. Archive creation alone is
-   not release qualification; the release-gate evidence contract is unchanged.
+   not release qualification.
 6. use batch validation for a new system or architectural boundary, a coherent
    multi-file behavioral refactor, or roughly `1,000+` meaningful changed
    lines. Do not invoke it between ordinary edits.

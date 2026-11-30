@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-11-24
+Last updated: 2026-11-30
 Status: room core switch in review for `release/1.0`: every room runs on the room core and socket.io is gone; earlier checkpoints retained below
 
 ## Public check tiers
@@ -10,8 +10,11 @@ and fast tests behind the single required `checks` verdict. Package-touching
 PRs keep the immutable candidate archive consumed by private development and
 enforce the install matrix's package-size budgets during archive creation.
 Process and fixture suites, standalone package qualification, performance smoke
-and the full OS/Node installation matrix remain in nightly/manual workflows and
-release gates. The PR budget is 15 machine-minutes total and five per job.
+and the full OS/Node installation matrix remain in nightly/manual workflows.
+Publication under `next` or `beta` requires Linux/Windows × Node 22/24; macOS
+runner capacity no longer blocks those prereleases. Publication or promotion to
+`latest` still requires all six OS/Node cells. The PR budget is 15 machine-minutes
+total and five per job.
 [Development Check Layers](./working-agreements.md#development-check-layers)
 owns the commands, suite markings and schedule activation requirement.
 

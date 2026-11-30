@@ -140,19 +140,76 @@ test("GitHub workflow executes the canonical support matrix", () => {
   );
 });
 
-test("release install-matrix spec is discoverable as stable JSON", () => {
-  const output = execFileSync(
-    process.execPath,
-    [cliPath, "release", "install-matrix", "spec", "--json"],
-    { cwd: repoRoot, encoding: "utf8" },
-  );
-  const result = JSON.parse(output);
-  assert.equal(result.contract, "air-jam-public-install-matrix/v1");
-  assert.equal(result.cells.length, 6);
+test("prerelease publication omits macOS while latest keeps the full scope", () => {
+  const manifest = readPublicInstallMatrix();
+  const publication = summarizePublicInstallMatrix(manifest, {
+    scope: "publication",
+  });
   assert.deepEqual(
-    result.scaffold.resourceBudgets,
-    readScaffoldResourceBudgets(),
+    publication.cells.map((cell) => cell.id),
+    ["linux-node-22", "linux-node-24", "windows-node-22", "windows-node-24"],
   );
+  assert.throws(
+    () => summarizePublicInstallMatrix(manifest, { scope: "unknown" }),
+    /Unknown install matrix scope/u,
+  );
+  const workflow = parseYaml(
+    fs.readFileSync(
+      path.join(repoRoot, ".github/workflows/publish-packages.yml"),
+      "utf8",
+    ),
+  );
+  assert.equal(
+    workflow.env.INSTALL_SCOPE,
+    "${{ inputs.channel == 'latest' && 'full' || 'publication' }}",
+  );
+  const matrixStep = workflow.jobs.candidate.steps.find(
+    (step) => step.id === "install-matrix",
+  );
+  assert.match(
+    matrixStep.run,
+    /release install-matrix spec --scope "\$INSTALL_SCOPE" --json/u,
+  );
+  assert.equal(
+    workflow.jobs.candidate.outputs.matrix,
+    "${{ steps.install-matrix.outputs.matrix }}",
+  );
+  assert.equal(
+    workflow.jobs.verify.strategy.matrix,
+    "${{ fromJSON(needs.candidate.outputs.matrix) }}",
+  );
+  const aggregateStep = workflow.jobs.aggregate.steps.find(
+    (step) => step.name === "Aggregate matrix",
+  );
+  assert.match(aggregateStep.run, /--scope "\$INSTALL_SCOPE"/u);
+});
+
+test("release install-matrix spec is discoverable as stable JSON", () => {
+  for (const [scope, count] of [
+    ["full", 6],
+    ["publication", 4],
+  ]) {
+    const output = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        "release",
+        "install-matrix",
+        "spec",
+        ...(scope === "full" ? [] : ["--scope", scope]),
+        "--json",
+      ],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    const result = JSON.parse(output);
+    assert.equal(result.contract, "air-jam-public-install-matrix/v1");
+    assert.equal(result.scope, scope);
+    assert.equal(result.cells.length, count);
+    assert.deepEqual(
+      result.scaffold.resourceBudgets,
+      readScaffoldResourceBudgets(),
+    );
+  }
 });
 
 test("matrix evidence reads package-manager commands through the portable launcher", () => {
@@ -219,33 +276,99 @@ const createCellEvidence = ({ cell, commit = "a".repeat(40) }) => ({
   },
 });
 
-test("matrix aggregation requires every cell at one exact commit", () => {
-  const temporaryRoot = fs.mkdtempSync(
-    path.join(os.tmpdir(), "airjam-public-install-matrix-test-"),
-  );
-  try {
-    const summary = summarizePublicInstallMatrix(readPublicInstallMatrix());
-    for (const cell of summary.cells) {
-      fs.writeFileSync(
-        path.join(temporaryRoot, `${cell.id}.json`),
-        JSON.stringify(createCellEvidence({ cell })),
-      );
-    }
-    const result = aggregatePublicInstallMatrixEvidence({
-      evidenceRoot: temporaryRoot,
-    });
-    assert.equal(result.ok, true);
-    assert.equal(result.cells.length, 6);
-
-    fs.rmSync(path.join(temporaryRoot, "windows-node-24.json"));
-    assert.throws(
-      () =>
-        aggregatePublicInstallMatrixEvidence({
-          evidenceRoot: temporaryRoot,
-        }),
-      /Missing: windows-node-24/u,
+for (const scope of ["full", "publication"]) {
+  test(`${scope} aggregation requires exactly its cells at one candidate`, () => {
+    const temporaryRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "airjam-public-install-matrix-test-"),
     );
-  } finally {
-    fs.rmSync(temporaryRoot, { recursive: true, force: true });
-  }
-});
+    try {
+      const manifest = readPublicInstallMatrix();
+      const summary = summarizePublicInstallMatrix(manifest, { scope });
+      for (const cell of summary.cells) {
+        fs.writeFileSync(
+          path.join(temporaryRoot, `${cell.id}.json`),
+          JSON.stringify(createCellEvidence({ cell })),
+        );
+      }
+      const result = aggregatePublicInstallMatrixEvidence({
+        evidenceRoot: temporaryRoot,
+        scope,
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.scope, scope);
+      assert.deepEqual(
+        result.cells.map((cell) => cell.id),
+        summary.cells.map((cell) => cell.id),
+      );
+
+      if (scope === "publication") {
+        assert.throws(
+          () =>
+            aggregatePublicInstallMatrixEvidence({
+              evidenceRoot: temporaryRoot,
+            }),
+          /Missing: macos-node-22, macos-node-24/u,
+        );
+        const cell = summarizePublicInstallMatrix(manifest).cells.find(
+          (cell) => cell.id === "macos-node-22",
+        );
+        const extraPath = path.join(temporaryRoot, `${cell.id}.json`);
+        fs.writeFileSync(
+          extraPath,
+          JSON.stringify(createCellEvidence({ cell })),
+        );
+        assert.throws(
+          () =>
+            aggregatePublicInstallMatrixEvidence({
+              evidenceRoot: temporaryRoot,
+              scope,
+            }),
+          /unexpected: macos-node-22/u,
+        );
+        fs.rmSync(extraPath);
+      }
+
+      const changedCell = summary.cells.find(
+        (cell) => cell.id === "windows-node-24",
+      );
+      const changedPath = path.join(temporaryRoot, `${changedCell.id}.json`);
+      fs.writeFileSync(
+        changedPath,
+        JSON.stringify(
+          createCellEvidence({ cell: changedCell, commit: "b".repeat(40) }),
+        ),
+      );
+      assert.throws(
+        () =>
+          aggregatePublicInstallMatrixEvidence({
+            evidenceRoot: temporaryRoot,
+            scope,
+          }),
+        /one exact commit/u,
+      );
+      const changedCandidate = createCellEvidence({ cell: changedCell });
+      changedCandidate.candidate.digest = "f".repeat(64);
+      fs.writeFileSync(changedPath, JSON.stringify(changedCandidate));
+      assert.throws(
+        () =>
+          aggregatePublicInstallMatrixEvidence({
+            evidenceRoot: temporaryRoot,
+            scope,
+          }),
+        /one immutable candidate/u,
+      );
+
+      fs.rmSync(path.join(temporaryRoot, "windows-node-24.json"));
+      assert.throws(
+        () =>
+          aggregatePublicInstallMatrixEvidence({
+            evidenceRoot: temporaryRoot,
+            scope,
+          }),
+        /Missing: windows-node-24/u,
+      );
+    } finally {
+      fs.rmSync(temporaryRoot, { recursive: true, force: true });
+    }
+  });
+}
