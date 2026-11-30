@@ -38,6 +38,8 @@ env:
   AIRJAM_RELEASE_NPM_VERSION: "12.2.0"
   CHANNEL: ${{ github.event_name == 'push' && 'beta' || inputs.channel }}
   PRERELEASE: ${{ github.event_name == 'push' || (inputs.channel == 'beta' && inputs.prerelease) }}
+  # Prereleases cannot wait on macOS capacity; latest still requires every OS.
+  INSTALL_SCOPE: ${{ inputs.channel == 'latest' && 'full' || 'publication' }}
 
 concurrency:
   group: publish-packages
@@ -55,6 +57,7 @@ jobs:
       commit: ${{ steps.identity.outputs.commit }}
       digest: ${{ steps.identity.outputs.digest }}
       version: ${{ steps.identity.outputs.version }}
+      matrix: ${{ steps.install-matrix.outputs.matrix }}
     steps:
       - name: Require a valid emergency reason
         env:
@@ -116,6 +119,15 @@ jobs:
           --output "$RUNNER_TEMP/public-release-candidate"
           --json
 
+      - name: Resolve installation proof matrix
+        id: install-matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          MATRIX=$(pnpm --silent run repo -- release install-matrix spec --scope "$INSTALL_SCOPE" --json |
+            jq -c '{include: [.cells[] | {system: {id: .operatingSystem, runner: .githubRunner}, node: .nodeMajor}]}')
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
       - name: Resolve candidate identity
         id: identity
         run: |
@@ -139,15 +151,7 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      matrix:
-        system:
-          - id: linux
-            runner: ubuntu-latest
-          - id: macos
-            runner: macos-latest
-          - id: windows
-            runner: windows-latest
-        node: [22, 24]
+      matrix: ${{ fromJSON(needs.candidate.outputs.matrix) }}
     steps:
       - name: Checkout exact candidate source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -231,6 +235,7 @@ jobs:
       - name: Aggregate matrix
         run: >-
           pnpm --silent run repo -- release install-matrix aggregate
+          --scope "$INSTALL_SCOPE"
           --evidence-root artifacts/cells
           --output artifacts/public-install-matrix.json
 
