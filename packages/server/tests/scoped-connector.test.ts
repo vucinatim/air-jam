@@ -118,6 +118,17 @@ describe("frames served as a view of the page's session", () => {
     expect(shell.status).toEqual({ phase: "open" });
   });
 
+  it("gives a seat the colour the embedded game sets for it", async () => {
+    const { clock, shell, game, join } = await openLauncher();
+    join("phone-key-000001");
+    await clock.advance(20);
+    game.setColor("p1", "#ef4444");
+    await clock.advance(20);
+    expect(shell.seats.find((seat) => seat.id === "p1")?.color).toBe(
+      "#ef4444",
+    );
+  });
+
   it("restarts a reloaded phone's controls in the game frame, so its first press counts once", async () => {
     const { clock, game, join } = await openLauncher();
     const presses: number[] = [];

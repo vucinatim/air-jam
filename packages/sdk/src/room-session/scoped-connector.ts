@@ -361,6 +361,8 @@ export const createScopedHostConnector = (
         });
       case "remove":
         return parent.remove(frame.seat);
+      case "color":
+        return parent.setColor(frame.seat, frame.color);
       case "drop":
         if (!scope(frame.channel)) return link.close(closeCode("unauthorised"));
         mirrors.get(link)?.drop(frame.channel);
