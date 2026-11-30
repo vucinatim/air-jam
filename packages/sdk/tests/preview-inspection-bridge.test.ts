@@ -53,7 +53,10 @@ describe("embedded host presentation inspection", () => {
       });
       const close = publishEmbeddedHostPreview(inspection, topology);
       expect(parent.postMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "AIRJAM_HOST_PREVIEW_SNAPSHOT" }),
+        expect.objectContaining({
+          type: "AIRJAM_HOST_PREVIEW_SNAPSHOT",
+          snapshot: expect.objectContaining({ hostReveal: true }),
+        }),
         "https://studio.example",
       );
       window.dispatchEvent(
