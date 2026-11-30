@@ -187,8 +187,22 @@ export const createProcessGroup = () => {
 
     isShuttingDown = true;
     for (const child of children) {
-      if (!child.killed) {
-        child.kill("SIGTERM");
+      if (!child.pid) {
+        continue;
+      }
+
+      try {
+        if (process.platform === "win32") {
+          execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+            stdio: "ignore",
+          });
+        } else {
+          process.kill(-child.pid, "SIGTERM");
+        }
+      } catch (error) {
+        if (error.code !== "ESRCH" && error.status !== 128) {
+          throw error;
+        }
       }
     }
 
@@ -200,6 +214,8 @@ export const createProcessGroup = () => {
     const child = crossSpawn(command, args, {
       stdio: ["inherit", "pipe", "pipe"],
       ...spawnOptions,
+      // Include descendants launched through package managers in shutdown.
+      detached: process.platform !== "win32",
     });
 
     child.stdout.on("data", (data) => logChunk(name, data));
@@ -228,6 +244,7 @@ export const createProcessGroup = () => {
   const registerSignalHandlers = () => {
     process.on("SIGINT", () => shutdown(0));
     process.on("SIGTERM", () => shutdown(0));
+    process.on("SIGHUP", () => shutdown(0));
   };
 
   return {

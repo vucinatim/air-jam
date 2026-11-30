@@ -41,6 +41,11 @@ Startup checks the requested ports and fails without killing their owners.
 Stopping this command shuts down only its own child processes. The SDK's first
 successful build must complete before the game starts.
 
+In generated projects, `pnpm run dev` (`airjam dev`) owns the server and game
+process groups it launches. Ctrl-C, terminal closure (SIGHUP), and SIGTERM stop
+those groups, including descendants started through pnpm, so their ports are
+available for the next run. A server reused from another session stays running.
+
 Workspace package builds record their process ID and hostname in the build lock.
 A later build immediately reclaims a lock whose process has died on this host
 and logs the recovery. A waiting build logs its holder once; the five-minute
