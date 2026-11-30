@@ -17,7 +17,7 @@ const server = await createServer({
 await server.listen();
 if (process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY) {
   const cleanup = registerLiveDevTopology({
-    cwd: server.config.root,
+    cwd: process.cwd(),
     serializedTopology: process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY,
   });
   process.once("exit", cleanup);
