@@ -124,9 +124,7 @@ describe("frames served as a view of the page's session", () => {
     await clock.advance(20);
     game.setColor("p1", "#ef4444");
     await clock.advance(20);
-    expect(shell.seats.find((seat) => seat.id === "p1")?.color).toBe(
-      "#ef4444",
-    );
+    expect(shell.seats.find((seat) => seat.id === "p1")?.color).toBe("#ef4444");
   });
 
   it("restarts a reloaded phone's controls in the game frame, so its first press counts once", async () => {
