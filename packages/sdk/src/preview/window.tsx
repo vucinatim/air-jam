@@ -2,7 +2,6 @@ import {
   Loader2,
   Minus,
   MonitorSmartphone,
-  SlidersHorizontal,
   TabletSmartphone,
   TriangleAlert,
   X,
@@ -11,7 +10,6 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { useRef, useState } from "react";
 import { shellPanelClassName } from "../components/shell-classes";
 import { Button } from "../components/ui/button";
-import { Slider } from "../components/ui/slider";
 import { cn } from "../utils/cn";
 import {
   PREVIEW_WINDOW_RESIZE_CORNER_HIT_SIZE,
@@ -21,8 +19,6 @@ import {
 } from "./layout";
 import type { PreviewControllerSession } from "./manager";
 import { requestPreviewControllerClose } from "./messages";
-
-const PREVIEW_WINDOW_SETTINGS_SHELF_HEIGHT = 52;
 
 export const previewControllerWindowStateLabel: Record<
   PreviewControllerSession["surfaceState"],
@@ -45,7 +41,6 @@ export interface PreviewControllerWindowProps {
   onMinimize: () => void;
   onRemove: () => void;
   onRotate: () => void;
-  onActiveOpacityChange?: (opacity: number) => void;
   onReady: () => void;
   onFailed: () => void;
   onTitlePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -160,7 +155,6 @@ export const PreviewControllerWindow = ({
   onMinimize,
   onRemove,
   onRotate,
-  onActiveOpacityChange,
   onReady,
   onFailed,
   onTitlePointerDown,
@@ -174,17 +168,12 @@ export const PreviewControllerWindow = ({
   resizing = false,
 }: PreviewControllerWindowProps) => {
   const [windowHovered, setWindowHovered] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const isVisible = dragging || resizing || windowHovered;
   const windowOpacity = isVisible
     ? activeOpacity
     : Math.min(activeOpacity, 0.62);
-  const settingsShelfHeight =
-    settingsOpen && onActiveOpacityChange
-      ? PREVIEW_WINDOW_SETTINGS_SHELF_HEIGHT
-      : 0;
   const contentHeight = Math.max(
     session.height - PREVIEW_WINDOW_TITLEBAR_HEIGHT,
     0,
@@ -206,7 +195,7 @@ export const PreviewControllerWindow = ({
         left: session.x,
         top: session.y,
         width: session.width,
-        height: session.height + settingsShelfHeight,
+        height: session.height,
         zIndex: session.zIndex,
         pointerEvents: "none",
       }}
@@ -273,24 +262,6 @@ export const PreviewControllerWindow = ({
                 <TabletSmartphone className="h-3.5 w-3.5" />
               </Button>
             )}
-            {onActiveOpacityChange ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  "h-6 w-6 rounded-full text-white/70 hover:bg-white/[0.08] hover:text-white",
-                  settingsOpen && "bg-white/[0.08] text-white",
-                )}
-                style={{ pointerEvents: "auto" }}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => setSettingsOpen((current) => !current)}
-                aria-label={`Adjust ${session.label} opacity`}
-                title={`Adjust opacity (${Math.round(activeOpacity * 100)}%)`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            ) : null}
             <Button
               type="button"
               variant="ghost"
@@ -326,30 +297,6 @@ export const PreviewControllerWindow = ({
             </Button>
           </div>
         </div>
-
-        {settingsOpen && onActiveOpacityChange ? (
-          <div
-            className="border-b border-white/8 bg-black/72 px-3 py-2.5 backdrop-blur-sm"
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <p className="text-[11px] font-semibold tracking-[0.16em] text-slate-300 uppercase">
-                Opacity
-              </p>
-              <span className="font-mono text-[11px] text-slate-400">
-                {Math.round(activeOpacity * 100)}%
-              </span>
-            </div>
-            <Slider
-              value={[activeOpacity * 100]}
-              onValueChange={(values) => onActiveOpacityChange(values[0] / 100)}
-              min={35}
-              max={100}
-              step={1}
-              aria-label="Preview controller opacity"
-            />
-          </div>
-        ) : null}
 
         <div
           className="relative"
