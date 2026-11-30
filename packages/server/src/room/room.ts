@@ -551,8 +551,8 @@ export class Room {
       // A resume proves a seat that no longer exists; it never makes one.
       if (hello.instance !== undefined)
         return this.closeConnection(connection, "not-found");
+      if (this.locked) return this.closeConnection(connection, "locked");
       if (
-        this.locked ||
         this.seats.size >= this.seatsWanted ||
         this.nextSeatNumber > MAXIMUM_SEAT_NUMBER
       )
