@@ -89,6 +89,15 @@ browser contexts and owned rooms remain required for isolated agent playtests.
 
 ## Failure Rule
 
+For a running local game, the CLI's Vite launcher writes the resolved topology
+to the game's ignored `.airjam/dev-topology.json`, owned by the Vite process.
+`airjam topology --mode=standalone-dev` (and agent game sessions using it) reads
+that record before the game's environment files. A workspace's root port
+overrides therefore reach inspection through the same topology the game uses.
+The launcher removes its record on exit; records with a dead owner are ignored.
+Without a running game, topology inspection continues to resolve the game's
+environment. Production topology never reads the development record.
+
 If runtime topology cannot be resolved cleanly, startup or tooling should fail
 explicitly rather than falling back to hidden heuristics.
 
