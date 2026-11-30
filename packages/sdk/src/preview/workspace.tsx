@@ -58,7 +58,6 @@ export interface PreviewControllerWorkspaceProps {
   onResetRoom?: () => Promise<unknown> | unknown;
   enabled?: boolean;
   highContrast?: boolean;
-  onActiveOpacityChange?: (opacity: number) => void;
   className?: string;
   dockAccessory?: ReactNode;
   maxControllers?: number;
@@ -136,7 +135,6 @@ export const PreviewControllerWorkspace = ({
   onResetRoom,
   enabled = false,
   highContrast = false,
-  onActiveOpacityChange,
   className,
   dockAccessory,
   maxControllers = 2,
@@ -335,7 +333,6 @@ export const PreviewControllerWorkspace = ({
           onMinimize={() => minimizePreviewController(session.id)}
           onRemove={() => removePreviewController(session.id)}
           onRotate={() => rotatePreviewController(session.id)}
-          onActiveOpacityChange={onActiveOpacityChange}
           onReady={() => markPreviewControllerReady(session.id)}
           onFailed={() => markPreviewControllerFailed(session.id)}
           onTitlePointerDown={(event) => {
