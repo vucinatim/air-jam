@@ -14,6 +14,11 @@ const requestType = "AIRJAM_HOST_PREVIEW_INSPECT";
 
 const snapshotSchema = z.object({
   hostAgentSupported: z.boolean().optional(),
+  /**
+   * The host posts `AIRJAM_HOST_REVEAL` once it is ready to be seen, so the
+   * page may keep its cover up until then. Hosts from before the reveal omit it.
+   */
+  hostReveal: z.boolean().optional(),
   controllerOrientation: controllerOrientationSchema.optional(),
   documentId: z.string().min(1).max(128).optional(),
   stateEpochs: z
@@ -111,6 +116,7 @@ export function publishEmbeddedHostPreview(
   const publish = () => {
     const snapshot: HostPreviewSnapshot = {
       hostAgentSupported,
+      hostReveal: true,
       controllerOrientation: inspection.controllerOrientation,
       documentId: inspection.documentId,
       stateEpochs: inspection.stateEpochs,
