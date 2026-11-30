@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildStandaloneGameTopology } from "./runtime-topology.mjs";
 
-test("the Vite launcher overrides a game's bind host only when requested", async () => {
+test("the Vite launcher honors bind host overrides and records topology in the game directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "airjam-vite-launcher-"));
   try {
     await writeFile(join(root, "package.json"), '{"private":true}');
@@ -19,12 +20,31 @@ test("the Vite launcher overrides a game's bind host only when requested", async
     await writeFile(
       join(vite, "index.js"),
       `
+      import fs from "node:fs";
+      import path from "node:path";
       export async function createServer(config) {
-        console.log(JSON.stringify(config.server ?? null));
-        return { async listen() {}, printUrls() {}, bindCLIShortcuts() {} };
+        const root = path.join(process.cwd(), "web");
+        return {
+          config: { root },
+          async listen() {},
+          printUrls() {
+            const record = JSON.parse(fs.readFileSync(".airjam/dev-topology.json", "utf8"));
+            console.log(JSON.stringify({
+              server: config.server ?? null,
+              topology: record.topology,
+              viteRootRecord: fs.existsSync(path.join(root, ".airjam/dev-topology.json")),
+            }));
+          },
+          bindCLIShortcuts() {},
+        };
       }
     `,
     );
+    const topology = buildStandaloneGameTopology({
+      surfaceRole: "host",
+      publicHost: "http://10.0.0.2:53417",
+      backendOrigin: "http://127.0.0.1:43400",
+    });
     for (const [input, expected] of [
       ["", null],
       [" 127.0.0.1 ", { host: "127.0.0.1" }],
@@ -34,11 +54,19 @@ test("the Vite launcher overrides a game's bind host only when requested", async
         [fileURLToPath(new URL("./vite-dev.mjs", import.meta.url))],
         {
           cwd: root,
-          env: { ...process.env, AIR_JAM_BIND_HOST: input },
+          env: {
+            ...process.env,
+            AIR_JAM_BIND_HOST: input,
+            VITE_AIR_JAM_RUNTIME_TOPOLOGY: JSON.stringify(topology),
+          },
           encoding: "utf8",
         },
       );
-      assert.deepEqual(JSON.parse(output), expected);
+      assert.deepEqual(JSON.parse(output), {
+        server: expected,
+        topology,
+        viteRootRecord: false,
+      });
     }
   } finally {
     await rm(root, { recursive: true, force: true });

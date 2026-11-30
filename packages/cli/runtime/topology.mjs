@@ -6,6 +6,7 @@ import {
   hasFlag,
   loadEnvFile,
 } from "./dev-utils.mjs";
+import { readLiveDevTopology } from "./live-dev-topology.mjs";
 import { resolveLocalBackendOrigin } from "./local-network.mjs";
 import { loadCreateAirJamRuntimeEnv } from "./runtime-env.mjs";
 import {
@@ -108,13 +109,6 @@ export const runProjectTopologyCli = async ({
     return;
   }
 
-  loadEnvFile(path.join(cwd, ".env"), env);
-  loadEnvFile(path.join(cwd, ".env.local"), env);
-  const runtimeEnv = loadCreateAirJamRuntimeEnv({
-    env,
-    boundary: "create-airjam.topology",
-  });
-
   const mode = getFlagValue(argv, "--mode")?.trim();
   if (!mode || !SUPPORTED_MODES.has(mode)) {
     throw new Error(
@@ -129,16 +123,37 @@ export const runProjectTopologyCli = async ({
     );
   }
 
+  const liveTopology =
+    mode === "standalone-dev" ? readLiveDevTopology(cwd) : null;
+  if (
+    liveTopology &&
+    (liveTopology.runtimeMode === "standalone-secure") !== secure
+  ) {
+    throw new Error(
+      "The running game uses a different secure mode. Match its --secure setting.",
+    );
+  }
+  let runtimeEnv;
+  if (!liveTopology) {
+    loadEnvFile(path.join(cwd, ".env"), env);
+    loadEnvFile(path.join(cwd, ".env.local"), env);
+    runtimeEnv = loadCreateAirJamRuntimeEnv({
+      env,
+      boundary: "create-airjam.topology",
+    });
+  }
   const surfaces = Object.fromEntries(
     ["host", "controller"].map((surfaceRole) => [
       surfaceRole,
-      resolveProjectSurfaceTopology({
-        runtimeMode: mode,
-        secure,
-        env: runtimeEnv,
-        surfaceRole,
-        cwd,
-      }),
+      liveTopology
+        ? { ...liveTopology, surfaceRole }
+        : resolveProjectSurfaceTopology({
+            runtimeMode: mode,
+            secure,
+            env: runtimeEnv,
+            surfaceRole,
+            cwd,
+          }),
     ]),
   );
 
