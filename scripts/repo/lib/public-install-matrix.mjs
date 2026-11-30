@@ -206,11 +206,20 @@ export const validatePublicInstallMatrix = (manifest) => {
   return manifest;
 };
 
-export const summarizePublicInstallMatrix = (manifest) => {
+export const summarizePublicInstallMatrix = (
+  manifest,
+  { scope = "full" } = {},
+) => {
+  if (!["full", "publication"].includes(scope)) {
+    throw new Error(
+      `Unknown install matrix scope "${scope}"; use full or publication.`,
+    );
+  }
   const scaffoldResourceBudgets = readScaffoldResourceBudgets();
   return {
     id: manifest.id,
     contract: manifest.contract,
+    scope,
     source: manifest.source,
     packages: manifest.packages,
     toolchain: manifest.toolchain,
@@ -219,15 +228,20 @@ export const summarizePublicInstallMatrix = (manifest) => {
       resourceBudgets: scaffoldResourceBudgets,
     },
     budgets: manifest.budgets,
-    cells: manifest.support.operatingSystems.flatMap((operatingSystem) =>
-      manifest.support.nodeMajors.map((nodeMajor) => ({
-        id: `${operatingSystem.id}-node-${nodeMajor}`,
-        operatingSystem: operatingSystem.id,
-        nodePlatform: operatingSystem.nodePlatform,
-        githubRunner: operatingSystem.githubRunner,
-        nodeMajor,
-      })),
-    ),
+    cells: manifest.support.operatingSystems
+      .filter(
+        (operatingSystem) =>
+          scope === "full" || ["linux", "windows"].includes(operatingSystem.id),
+      )
+      .flatMap((operatingSystem) =>
+        manifest.support.nodeMajors.map((nodeMajor) => ({
+          id: `${operatingSystem.id}-node-${nodeMajor}`,
+          operatingSystem: operatingSystem.id,
+          nodePlatform: operatingSystem.nodePlatform,
+          githubRunner: operatingSystem.githubRunner,
+          nodeMajor,
+        })),
+      ),
   };
 };
 
@@ -431,9 +445,10 @@ export const runPublicInstallMatrixCell = async ({
 export const aggregatePublicInstallMatrixEvidence = ({
   evidenceRoot,
   manifestPath = defaultPublicInstallMatrixPath,
+  scope = "full",
 }) => {
   const manifest = readPublicInstallMatrix(manifestPath);
-  const summary = summarizePublicInstallMatrix(manifest);
+  const summary = summarizePublicInstallMatrix(manifest, { scope });
   const evidenceFiles = [];
   const visit = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -511,6 +526,7 @@ export const aggregatePublicInstallMatrixEvidence = ({
     ok: true,
     contract: matrixAggregateContract,
     matrix: manifest.id,
+    scope: summary.scope,
     commit: [...commits][0],
     candidateDigest: [...candidateDigests][0],
     packageDigests: JSON.parse([...packageDigestSets][0]),

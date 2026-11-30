@@ -1,6 +1,6 @@
 # Public Package Release Trust Contract
 
-Last updated: 2026-10-10
+Last updated: 2026-11-30
 
 Status: canonical 1.0 release contract
 
@@ -80,15 +80,22 @@ apply flag or token-based alternate path.
 
 ## Validation And Publication
 
-The six-cell public installation matrix downloads the one candidate artifact.
-Each cell publishes those exact tarballs to its isolated registry and exercises
-the normal public bootstrap. No cell rebuilds or repacks the graph. Aggregate
-evidence fails unless every cell reports the same source commit, candidate
+The public installation matrix downloads the one candidate artifact. Publication
+under `next` or `beta` selects the four-cell `publication` scope: Linux and
+Windows on Node 22/24. This removes macOS hosted-runner acquisition from the
+prerelease's critical path. The default `full` scope still covers all six cells,
+including macOS on both Node versions, and remains required for nightly/manual
+installation checks and any publication or promotion to `latest`.
+
+Each selected cell publishes those exact tarballs to its isolated registry and
+exercises the normal public bootstrap. No cell rebuilds or repacks the graph.
+Aggregate evidence rejects missing or extra cells for the selected scope and
+fails unless every cell reports the same source commit, candidate
 digest, and package digests.
 
 The privileged npm job:
 
-1. starts only after the candidate gate and all matrix cells pass
+1. starts only after the candidate gate and all cells in the channel's scope pass
 2. checks out the reviewed workflow commit to obtain the publisher and installs
    no repository dependencies; retained candidates keep their original source identity
 3. downloads and validates the immutable candidate artifact
@@ -139,8 +146,10 @@ When the publisher itself needs repair, recover through the same workflow with
 `pnpm run repo -- release trigger --channel next --candidate-run-id <original-run>`.
 Recovery accepts only a completed failed main run of this first-party workflow
 whose source is an ancestor of the current reviewed checkout. It downloads and
-validates that run's original candidate and re-aggregates all six retained cell
-proofs. It neither rebuilds tarballs nor repeats their installation matrix.
+validates that run's original candidate and re-aggregates the retained cell
+proofs against the target channel's scope. Missing or extra cells fail recovery;
+four-cell prerelease proof cannot authorize `latest`. It neither rebuilds
+tarballs nor repeats their installation matrix.
 The current package graph must still match the candidate, and source tags remain
 bound to its original commit. Ordinary failed-job retries remain sufficient when
 no verifier/toolchain change is needed.

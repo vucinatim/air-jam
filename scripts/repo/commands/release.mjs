@@ -85,10 +85,16 @@ export const registerReleaseCommands = (program) => {
   installMatrixCommand
     .command("spec")
     .description("Inspect the canonical public installation support matrix")
+    .option(
+      "--scope <scope>",
+      "Proof scope: full or publication (Linux and Windows)",
+      "full",
+    )
     .option("--json", "Print stable JSON")
     .action((options) => {
       const result = summarizePublicInstallMatrix(
         readPublicInstallMatrix(defaultPublicInstallMatrixPath),
+        { scope: options.scope },
       );
       if (options.json) {
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -140,6 +146,11 @@ export const registerReleaseCommands = (program) => {
     .description(
       "Validate and combine one exact evidence document per support cell",
     )
+    .option(
+      "--scope <scope>",
+      "Proof scope: full or publication (Linux and Windows)",
+      "full",
+    )
     .requiredOption(
       "--evidence-root <path>",
       "Directory containing downloaded matrix-cell JSON evidence",
@@ -149,6 +160,7 @@ export const registerReleaseCommands = (program) => {
     .action((options) => {
       const result = aggregatePublicInstallMatrixEvidence({
         evidenceRoot: options.evidenceRoot,
+        scope: options.scope,
       });
       if (options.output) writeJsonAtomically(options.output, result);
       if (options.json) {

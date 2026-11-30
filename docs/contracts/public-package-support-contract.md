@@ -1,6 +1,6 @@
 # Public Package Support Contract
 
-Last updated: 2026-10-10
+Last updated: 2026-11-30
 
 Status: canonical 1.0 candidate contract
 
@@ -84,11 +84,19 @@ pnpm --silent run repo -- release install-matrix aggregate \
 ```
 
 The canonical matrix source is
-`scripts/repo/programs/public-install-matrix.json`. The GitHub workflow runs
-all six cells and retains one JSON document per cell plus one aggregate
+`scripts/repo/programs/public-install-matrix.json`. The default `full` scope
+requires all six cells. Nightly/manual installation checks and publication to
+`latest` require this full proof. Prerelease publication under `next` or `beta`
+uses `--scope publication` on both `spec` and `aggregate`, requiring Linux and
+Windows on Node 22/24. macOS remains supported and proven nightly, but its
+hosted-runner capacity cannot block a prerelease. A version must pass the full
+scope before promotion to `latest`.
+
+Each workflow retains one JSON document per selected cell plus one aggregate
 document. The candidate is built and packed once before the matrix begins;
-cells never rebuild it. Aggregation fails unless every cell proves the same
-exact commit, candidate digest, and package digest/integrity set.
+cells never rebuild it. Aggregation requires exactly the selected scope's cells
+and fails unless every cell proves the same exact commit, candidate digest,
+and package digest/integrity set.
 
 Each run retains exact environments, package integrity, timings and aggregate
 evidence. Earlier whole-product release audits belong to the private repository;
