@@ -361,6 +361,8 @@ export const createScopedHostConnector = (
         });
       case "remove":
         return parent.remove(frame.seat);
+      case "color":
+        return parent.setColor(frame.seat, frame.color);
       case "drop":
         if (!scope(frame.channel)) return link.close(closeCode("unauthorised"));
         mirrors.get(link)?.drop(frame.channel);
@@ -368,6 +370,9 @@ export const createScopedHostConnector = (
       case "activity":
       case "end":
         return link.close(closeCode("unauthorised"));
+      default:
+        // A new host frame must be relayed or refused here, never dropped.
+        return frame satisfies never;
     }
   };
 
@@ -545,6 +550,12 @@ export const createScopedPhoneConnector = (
       }
       case "leave":
         return parent.leave();
+      case "baseline":
+        // The page restarts the seat itself whenever a new frame takes it.
+        return;
+      default:
+        // A new phone frame must be relayed or refused here, never dropped.
+        return frame satisfies never;
     }
   };
 
