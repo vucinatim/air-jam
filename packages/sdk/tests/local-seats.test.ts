@@ -3,14 +3,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ControllerInput } from "../src/core/controller-input";
 import { button, defineAirJamInput, stick } from "../src/core/input";
-import { defineAirJamInputBindings, wasd } from "../src/core/input-bindings";
+import {
+  arrows,
+  defineAirJamInputBindings,
+  keyAxis,
+  wasd,
+} from "../src/core/input-bindings";
 import {
   LocalInputReceiver,
   type LocalInputOperation,
 } from "../src/core/local-input";
 import {
   connectParentSeats,
+  gamepadSeatLabel,
   isLocalSeatRelayedMessage,
+  keyboardSeatLabel,
   localSeatBindingsSchema,
   localSeatMessages,
   serveLocalSeats,
@@ -82,7 +89,7 @@ describe("local players' seats", () => {
     key("keydown", "KeyW");
     key("keydown", "KeyD");
     expect(asked.map((entry) => entry.seat)).toEqual([
-      { key: "keyboard-1", label: "Keyboard 1" },
+      { key: "keyboard-1", label: "WASD keys" },
     ]);
     const { sent } = open(0);
     await settle();
@@ -91,6 +98,40 @@ describe("local players' seats", () => {
       control: "move",
       value: { x: expect.closeTo(0.707, 3), y: expect.closeTo(-0.707, 3) },
     });
+  });
+
+  it("names each seat by its keys or its pad's maker, never by a number", () => {
+    expect(
+      [
+        { move: wasd(), jump: "Space" },
+        { move: arrows(), jump: "Enter" },
+        {
+          vertical: keyAxis("KeyW", "KeyS"),
+          horizontal: keyAxis("KeyA", "KeyD"),
+        },
+        { direction: keyAxis("KeyW", "KeyS") },
+        { jump: "Space" },
+      ].map(keyboardSeatLabel),
+    ).toEqual([
+      "WASD keys",
+      "Arrow keys",
+      "WASD keys",
+      "W/S keys",
+      "Space key",
+    ]);
+    expect(
+      [
+        "Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)",
+        "054c-0ce6-Wireless Controller",
+        "Pro Controller",
+        "USB Gamepad (STANDARD GAMEPAD Vendor: 0079 Product: 0011)",
+      ].map(gamepadSeatLabel),
+    ).toEqual([
+      "Xbox gamepad",
+      "PlayStation gamepad",
+      "Switch gamepad",
+      "Gamepad",
+    ]);
   });
 
   it("asks again once a seat's phone is removed or the seat was refused", async () => {

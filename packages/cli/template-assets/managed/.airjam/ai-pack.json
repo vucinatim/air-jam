@@ -99,8 +99,8 @@
     {
       "path": "docs/airjam/generated/input-system.md",
       "kind": "docs-generated",
-      "size": 10486,
-      "sha256": "70337cf2963afd010a837fc325b0afd2a53ed732252b83f57cd75e674db977e3"
+      "size": 10628,
+      "sha256": "17a2722f3185e4dc78d1ad2f068eeaaaaacef28b725c8b4a96f1870a65249cc3"
     },
     {
       "path": "docs/airjam/generated/introduction.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "5e3d693cf3c2d9e8bdca2647899a058572c8123e1a814e2e524ad5dd4a7a85e4"
+  "contentDigest": "424e4bcaa86a417dfe4ec8375afc0af3fbd04267c5e8c9e9042569c1550e66d0"
 }
