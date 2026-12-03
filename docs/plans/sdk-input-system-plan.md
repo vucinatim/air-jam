@@ -171,8 +171,8 @@ inputBindings })`. Keys are `KeyboardEvent.code` values. A button binds
    the page's own buttons and fields stay theirs, losing focus releases every
    local seat, and an unplugged gamepad releases its own.
 4. **Seats on first input.** The first bound key of a layout, or the first
-   button of a gamepad, asks for a seat named "Keyboard 1", "Keyboard 2" or
-   "Gamepad 1", queuing its operations until the seat is ready. The seat stays
+   button of a gamepad, asks for a seat named after its keys or pad ("WASD
+   keys", "Arrow keys", "Xbox gamepad"), never a number, queuing its operations until the seat is ready. The seat stays
    until its phone is removed; a refused or closed seat is asked for again on
    the next input.
    A local-seat launch sends its label separately from the controller's ordinary

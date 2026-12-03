@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { AirJamInput } from "../core/input";
-import type { AirJamInputBindings } from "../core/input-bindings";
+import type {
+  AirJamInputBindings,
+  AirJamKeyboardLayout,
+  AirJamKeyCode,
+} from "../core/input-bindings";
 import {
   GamepadSource,
   KeyboardSource,
@@ -451,6 +455,69 @@ const isInteractive = (target: EventTarget | null): boolean =>
       "input, select, textarea, button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=tab]",
     ) !== null);
 
+/** Single-character keys in reading order, so movement keys read as players say them. */
+const KEY_READING_ORDER = "1234567890QWERTYUIOPASDFGHJKLZXCVBNM";
+const keyName = (code: AirJamKeyCode) =>
+  /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? code;
+
+/**
+ * What a keyboard player is called: the keys they move with, or else press,
+ * such as "WASD keys", "Arrow keys", "W/S keys" or "Space key". It carries
+ * no number: the seat's number on screen is the player's one number.
+ */
+export const keyboardSeatLabel = (layout: AirJamKeyboardLayout): string => {
+  const bindings = Object.values(layout);
+  const moving = bindings.flatMap((binding) =>
+    binding === undefined || typeof binding === "string" || !("kind" in binding)
+      ? []
+      : binding.kind === "keys-stick"
+        ? [...binding.up, ...binding.left, ...binding.down, ...binding.right]
+        : [...binding.negative, ...binding.positive],
+  );
+  const pressed = bindings.find(
+    (binding): binding is AirJamKeyCode | readonly AirJamKeyCode[] =>
+      typeof binding === "string" || Array.isArray(binding),
+  );
+  const keys = [
+    ...new Set(
+      moving.length > 0
+        ? moving
+        : typeof pressed === "string"
+          ? [pressed]
+          : (pressed ?? []),
+    ),
+  ];
+  if (keys.length === 0) return "Keyboard";
+  if (keys.every((key) => key.startsWith("Arrow"))) return "Arrow keys";
+  if (keys.every((key) => key.startsWith("Numpad"))) return "Numpad keys";
+  const names = keys.map(keyName);
+  if (names.length === 1) return `${names[0]} key`;
+  if (!names.every((name) => KEY_READING_ORDER.includes(name)))
+    return "Keyboard";
+  names.sort(
+    (left, right) =>
+      KEY_READING_ORDER.indexOf(left) - KEY_READING_ORDER.indexOf(right),
+  );
+  return `${names.join(names.length === 2 ? "/" : "")} keys`;
+};
+
+/** Makers by what browsers report in a gamepad's id: its name, or its USB vendor. */
+const GAMEPAD_MAKERS = [
+  ["Xbox", /xbox|xinput|vendor: 045e|^0*45e-/i],
+  ["PlayStation", /playstation|dualsense|dualshock|vendor: 054c|^0*54c-/i],
+  ["Switch", /nintendo|pro controller|joy-con|vendor: 057e|^0*57e-/i],
+] as const;
+
+/**
+ * What a gamepad player is called: its maker when the browser says it, so
+ * an Xbox and a PlayStation pad read apart. Like a keyboard's, it carries no
+ * number; two pads of one kind are told apart by their seats.
+ */
+export const gamepadSeatLabel = (id: string): string => {
+  const maker = GAMEPAD_MAKERS.find(([, pattern]) => pattern.test(id));
+  return maker ? `${maker[0]} gamepad` : "Gamepad";
+};
+
 /**
  * The host page's local players: each declared keyboard layout and each
  * connected gamepad gets a seat on its first input and drives it while the
@@ -468,7 +535,7 @@ export const startLocalPlayers = (
         layout,
         seatOnFirstInput(provider, {
           key: `keyboard-${index + 1}`,
-          label: `Keyboard ${index + 1}`,
+          label: keyboardSeatLabel(layout),
         }),
       ),
   );
@@ -517,7 +584,7 @@ export const startLocalPlayers = (
           input,
           seatOnFirstInput(provider, {
             key: `gamepad-${pad.index + 1}`,
-            label: `Gamepad ${pad.index + 1}`,
+            label: gamepadSeatLabel(pad.id),
           }),
         );
         gamepads.set(pad.index, source);
