@@ -10,7 +10,8 @@ const recordSchema = z.object({
     .transform((value) => parseRuntimeTopology(JSON.stringify(value))),
 });
 
-const recordPath = (cwd) => path.join(cwd, ".airjam", "dev-topology.json");
+const recordPath = (cwd) =>
+  path.join(cwd, ".airjam", "devtools", "dev-topology.json");
 
 export const readLiveDevTopology = (cwd) => {
   let contents;
