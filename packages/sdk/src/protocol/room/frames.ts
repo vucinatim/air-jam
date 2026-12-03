@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MAXIMUM_ROOM_SEATS, roomLimitsWireSchema } from "./limits";
 import { isPlainObject, type StateDocument } from "./patch";
-import { seatIdSchema } from "./seat-id";
+import { MAXIMUM_SEAT_NUMBER, seatIdSchema } from "./seat-id";
 
 /**
  * Text frames are JSON objects with a `type`. Within a protocol version change
@@ -184,6 +184,8 @@ export type PhoneToRoomFrame = FramesOf<typeof phoneToRoomFrameSchemas>;
 
 export const seatViewSchema = z.object({
   id: seatIdSchema,
+  /** The player's number on every screen, kept while the room holds the seat. */
+  number: z.number().int().min(1).max(MAXIMUM_SEAT_NUMBER),
   label: z.string(),
   color: z.string(),
   avatarId: z.string().optional(),

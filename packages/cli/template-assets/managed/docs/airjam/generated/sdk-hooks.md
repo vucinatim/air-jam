@@ -378,8 +378,9 @@ const unsubscribe = onAirJamDiagnostic((diagnostic) => {
 
 ```typescript
 interface AirJamPlayer {
-  id: string; // The seat the room assigned ("p1", "p2", …)
-  label: string; // Display name (e.g., "Player 1")
+  id: string; // The seat the room assigned ("p1", "p2", …), never shown
+  number: number; // The player's number on screen, kept while their seat is held
+  label: string; // Display name: the name they chose, or "Player 2" by their number
   color: string; // Assigned color (e.g., "#FF5733")
   avatarId?: string; // Preset avatar id chosen by the player
   kind: "phone" | "preview" | "agent";

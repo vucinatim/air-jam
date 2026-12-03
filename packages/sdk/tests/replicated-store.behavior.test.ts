@@ -53,6 +53,7 @@ const createTable = () =>
 
 const seat = (id: string, connected = true): SeatView => ({
   id,
+  number: Number(id.slice(1)) || 1,
   label: id,
   color: "#fff",
   kind: "phone",

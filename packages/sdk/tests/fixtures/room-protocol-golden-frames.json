@@ -24,12 +24,12 @@
     {
       "name": "welcome to the host",
       "direction": "room-to-host",
-      "text": "{\"type\":\"welcome\",\"code\":\"ABCD\",\"instance\":\"r-7f3a\",\"seats\":[{\"id\":\"p1\",\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":true}],\"channels\":[{\"channel\":\"game\",\"revision\":4,\"document\":{\"phase\":\"lobby\",\"hands\":{\"p1\":[3,9]}},\"fingerprint\":\"f1\",\"private\":\"hands\"}],\"limits\":{\"seats\":16,\"channels\":8,\"inputIntervalMs\":16,\"inputBytes\":64,\"inputsPerSecond\":120,\"stateBytes\":65536,\"statesPerSecond\":60,\"frameBytes\":8192,\"framesPerSecond\":60,\"strikesPerSecond\":64,\"seatHoldMs\":120000,\"hostGraceMs\":60000,\"maximumAgeMs\":86400000},\"features\":[],\"seatsWanted\":8,\"locked\":false,\"activity\":\"bumper-brawl\"}"
+      "text": "{\"type\":\"welcome\",\"code\":\"ABCD\",\"instance\":\"r-7f3a\",\"seats\":[{\"id\":\"p1\",\"number\":1,\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":true}],\"channels\":[{\"channel\":\"game\",\"revision\":4,\"document\":{\"phase\":\"lobby\",\"hands\":{\"p1\":[3,9]}},\"fingerprint\":\"f1\",\"private\":\"hands\"}],\"limits\":{\"seats\":16,\"channels\":8,\"inputIntervalMs\":16,\"inputBytes\":64,\"inputsPerSecond\":120,\"stateBytes\":65536,\"statesPerSecond\":60,\"frameBytes\":8192,\"framesPerSecond\":60,\"strikesPerSecond\":64,\"seatHoldMs\":120000,\"hostGraceMs\":60000,\"maximumAgeMs\":86400000},\"features\":[],\"seatsWanted\":8,\"locked\":false,\"activity\":\"bumper-brawl\"}"
     },
     {
       "name": "welcome to a phone",
       "direction": "room-to-phone",
-      "text": "{\"type\":\"welcome\",\"code\":\"ABCD\",\"instance\":\"r-7f3a\",\"seats\":[{\"id\":\"p1\",\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":true}],\"channels\":[{\"channel\":\"game\",\"revision\":4,\"document\":{\"phase\":\"lobby\",\"hands\":{\"p1\":[3,9]}}}],\"limits\":{\"seats\":16,\"channels\":8,\"inputIntervalMs\":16,\"inputBytes\":64,\"inputsPerSecond\":120,\"stateBytes\":65536,\"statesPerSecond\":60,\"frameBytes\":8192,\"framesPerSecond\":60,\"strikesPerSecond\":64,\"seatHoldMs\":120000,\"hostGraceMs\":60000,\"maximumAgeMs\":86400000},\"features\":[],\"seat\":\"p1\",\"host\":true}"
+      "text": "{\"type\":\"welcome\",\"code\":\"ABCD\",\"instance\":\"r-7f3a\",\"seats\":[{\"id\":\"p1\",\"number\":1,\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":true}],\"channels\":[{\"channel\":\"game\",\"revision\":4,\"document\":{\"phase\":\"lobby\",\"hands\":{\"p1\":[3,9]}}}],\"limits\":{\"seats\":16,\"channels\":8,\"inputIntervalMs\":16,\"inputBytes\":64,\"inputsPerSecond\":120,\"stateBytes\":65536,\"statesPerSecond\":60,\"frameBytes\":8192,\"framesPerSecond\":60,\"strikesPerSecond\":64,\"seatHoldMs\":120000,\"hostGraceMs\":60000,\"maximumAgeMs\":86400000},\"features\":[],\"seat\":\"p1\",\"host\":true}"
     },
     {
       "name": "queued at admission",
@@ -39,7 +39,7 @@
     {
       "name": "a seat changed",
       "direction": "room-to-phone",
-      "text": "{\"type\":\"seat\",\"seat\":{\"id\":\"p1\",\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":false}}"
+      "text": "{\"type\":\"seat\",\"seat\":{\"id\":\"p1\",\"number\":1,\"label\":\"Ana\",\"color\":\"#38bdf8\",\"kind\":\"phone\",\"connected\":false}}"
     },
     {
       "name": "a seat was freed",

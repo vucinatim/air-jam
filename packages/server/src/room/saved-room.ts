@@ -7,7 +7,7 @@ import type { RoomLabels } from "./facts.js";
  * must read what an older one wrote: raise the schema with every change and
  * migrate older ones when restoring.
  */
-export const ROOM_SAVE_SCHEMA = 1;
+export const ROOM_SAVE_SCHEMA = 2;
 
 /** Chosen by the host that holds the connection; opaque to the room. */
 export type ConnectionId = string;
@@ -31,6 +31,8 @@ export interface SavedRoomRecord {
 
 export interface SavedSeat {
   readonly id: SeatId;
+  /** Absent in seats saved before schema 2; restoring gives them one. */
+  readonly number?: number;
   readonly key: string;
   readonly kind: SeatKind;
   /** The player's own label, shown whenever no local seat label covers it. */

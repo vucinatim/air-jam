@@ -789,7 +789,7 @@ export function createGameSessionRuntime(ownerInstanceId = randomUUID()) {
         ),
         control: (input) =>
           controlGameSessionParticipant({ ...input, gameSessionId }),
-        async addParticipant(nickname) {
+        async addParticipant() {
           if (delegation && seatsLeft <= 0)
             throw new Error(
               "current_room_scope: The creator's room granted no further seat.",
@@ -799,7 +799,6 @@ export function createGameSessionRuntime(ownerInstanceId = randomUUID()) {
             cwd: summary.cwd,
             gameId: summary.gameId ?? undefined,
             controllerJoinUrl: summary.controllerJoinUrl,
-            nickname,
           });
           if (delegation)
             await delegation

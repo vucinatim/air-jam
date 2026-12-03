@@ -88,9 +88,6 @@ type EndReason = NonNullable<AirJamGameRunRecord["end"]>["reason"];
 /** Answers below this confidence count as unsure; this many in a row is a stretch. */
 const LOW_CONFIDENCE = 0.6;
 const LOW_CONFIDENCE_STRETCH = 3;
-function agentNickname(index: number) {
-  return `Agent ${index + 1}`;
-}
 function failureReason(message: string): EndReason {
   return /trace_budget/.test(message)
     ? "trace_budget"
@@ -141,7 +138,7 @@ export type GameRunSession = Omit<
     timeoutMs: number,
   ) => Promise<HostAgentResponse>;
   readParticipants: () => Promise<{ roomId: string; controllerIds: string[] }>;
-  addParticipant: (nickname: string) => Promise<GameRunParticipant>;
+  addParticipant: () => Promise<GameRunParticipant>;
   invokeHost: (actionId: string, input: unknown) => Promise<unknown>;
   close: () => Promise<CloseGameSessionResult>;
   forceClose: () => Promise<CloseGameSessionResult>;
@@ -221,7 +218,6 @@ export class GameRunOwner {
         runId: string;
         gameId?: string;
         game?: AirJamGameInspection;
-        nickname: string;
         settings?: Record<string, number | boolean | string>;
         attachment?: CurrentRoomAttachment;
         build?: PinnedGameBuild;
@@ -889,7 +885,6 @@ export class GameRunOwner {
         runId: run.record.runId,
         gameId: game.id,
         game,
-        nickname: agentNickname(0),
         settings:
           run.record.request.kind === "test"
             ? run.record.request.settings
@@ -921,9 +916,7 @@ export class GameRunOwner {
       for (const [index, description] of players.seats.entries()) {
         if (index > 0 && run.abort.signal.aborted) return;
         const extra =
-          index === 0
-            ? undefined
-            : await run.session.addParticipant(agentNickname(index));
+          index === 0 ? undefined : await run.session.addParticipant();
         const controllerId =
           extra?.controllerId ?? run.session.summary.controllerId;
         run.seats.push({
