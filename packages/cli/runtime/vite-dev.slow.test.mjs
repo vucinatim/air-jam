@@ -28,11 +28,11 @@ test("the Vite launcher honors bind host overrides and records topology in the g
           config: { root },
           async listen() {},
           printUrls() {
-            const record = JSON.parse(fs.readFileSync(".airjam/dev-topology.json", "utf8"));
+            const record = JSON.parse(fs.readFileSync(".airjam/devtools/dev-topology.json", "utf8"));
             console.log(JSON.stringify({
               server: config.server ?? null,
               topology: record.topology,
-              viteRootRecord: fs.existsSync(path.join(root, ".airjam/dev-topology.json")),
+              viteRootRecord: fs.existsSync(path.join(root, ".airjam/devtools/dev-topology.json")),
             }));
           },
           bindCLIShortcuts() {},

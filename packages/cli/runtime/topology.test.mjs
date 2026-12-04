@@ -63,7 +63,7 @@ test("topology uses the running stack's ports instead of the game's env files", 
   assert.equal(stopped.surfaces.host.backendOrigin, "http://127.0.0.1:4000");
   cleanup();
   assert.equal(
-    fs.existsSync(path.join(cwd, ".airjam/dev-topology.json")),
+    fs.existsSync(path.join(cwd, ".airjam/devtools/dev-topology.json")),
     false,
   );
 });
