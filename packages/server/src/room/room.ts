@@ -297,6 +297,8 @@ export class Room {
           ? defaultLabel(seat.kind, number)
           : seat.label;
       room.addSeat({ ...seat, number, label });
+      // Saved now, so a later wake never numbers them again from fewer seats.
+      room.changedSeats.add(seat.id);
     }
     for (const channel of Object.values(saved.channels))
       room.channels.restore(channel);

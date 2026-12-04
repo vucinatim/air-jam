@@ -1258,7 +1258,7 @@ describe("room core", () => {
       });
     });
 
-    it("numbers the seats of a room saved before seats had numbers, in seat order", () => {
+    it("numbers the seats of a room saved before seats had numbers, in seat order, and saves them", () => {
       const room = ready(3);
       room.receive("c1", frame({ type: "leave" }), 0);
       room.receive("c2", frame({ type: "profile", label: "Ana" }), 0);
@@ -1271,13 +1271,23 @@ describe("room core", () => {
           ([id, { number: _number, ...seat }]) => [id, seat],
         ),
       );
-      const { room: restored } = Room.restore(
-        { ...saved, schema: 1, seats: unnumbered },
-        ["host", "c2", "c3"],
+      const legacy = { ...saved, schema: 1, seats: unnumbered };
+      const { room: restored } = Room.restore(legacy, ["host", "c2", "c3"], 0);
+      if (!restored) throw new Error("The room should come back.");
+      expect(restored.describe().seats).toEqual([
+        expect.objectContaining({ id: "p2", number: 1, label: "Ana" }),
+        expect.objectContaining({ id: "p3", number: 2, label: "Player 2" }),
+      ]);
+      // The numbers are saved, so Ana leaving never renumbers the next wake.
+      const unchanged = { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} };
+      const migrated = merge(legacy, restored.save() ?? unchanged);
+      restored.receive("c2", frame({ type: "leave" }), 0);
+      const { room: woken } = Room.restore(
+        merge(migrated, restored.save() ?? unchanged),
+        ["host", "c3"],
         0,
       );
-      expect(restored?.describe().seats).toEqual([
-        expect.objectContaining({ id: "p2", number: 1, label: "Ana" }),
+      expect(woken?.describe().seats).toEqual([
         expect.objectContaining({ id: "p3", number: 2, label: "Player 2" }),
       ]);
     });
