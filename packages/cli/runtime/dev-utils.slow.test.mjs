@@ -4,6 +4,7 @@ import { once } from "node:events";
 import net from "node:net";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const serverScript = `
   const server = require("node:net").createServer();
@@ -25,15 +26,40 @@ const runnerScript = `
   console.log(JSON.stringify({ launcherPid: child.pid }));
 `;
 
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+const isRunning = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+};
+
+const stops = [
+  ...["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => ({
+    name: `${signal} stops the runner's launcher and grandchild server`,
+    stop: (runner) => runner.kill(signal),
+    exit: [0, null],
+  })),
+  {
+    name: "a caller killing its process group also stops the grandchild server",
+    callerGroup: true,
+    stop: (runner) => process.kill(-runner.pid, "SIGKILL"),
+    exit: [null, "SIGKILL"],
+  },
+];
+
+for (const { name, callerGroup = false, stop, exit } of stops) {
   test(
-    `${signal} stops the runner's launcher and grandchild server`,
+    name,
     { skip: process.platform === "win32", timeout: 10_000 },
     async (context) => {
       const runner = spawn(
         process.execPath,
         ["--input-type=module", "-e", runnerScript],
         {
+          detached: callerGroup,
           stdio: ["ignore", "pipe", "inherit"],
         },
       );
@@ -44,13 +70,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       context.after(() => {
         lines.close();
         runner.kill("SIGKILL");
-        if (launcherPid) {
-          try {
-            process.kill(-launcherPid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
-        }
         for (const pid of [server?.pid, launcherPid]) {
           if (!pid) continue;
           try {
@@ -70,8 +89,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
         }
       }
       assert.ok(server, "grandchild server must be listening before shutdown");
-      runner.kill(signal);
-      assert.deepEqual(await exited, [0, null]);
+      stop(runner);
+      assert.deepEqual(await exited, exit);
+      while (isRunning(server.pid)) await delay(10);
 
       const replacement = net.createServer();
       context.after(() => replacement.close());

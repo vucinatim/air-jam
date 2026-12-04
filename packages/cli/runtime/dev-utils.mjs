@@ -176,6 +176,29 @@ const logChunk = (prefix, data) => {
   }
 };
 
+// Children stay in the caller's process group, so a caller that stops that group
+// (a terminal, Studio's workspace supervisor) stops them even if this runner is killed.
+// Package managers do not forward signals, so a graceful stop signals every descendant.
+const processTrees = (rootPids) => {
+  const childPids = new Map();
+  const table = execFileSync("ps", ["-A", "-o", "pid=,ppid="], {
+    encoding: "utf8",
+  });
+  for (const line of table.trim().split("\n")) {
+    const [pid, parentPid] = line.trim().split(/\s+/).map(Number);
+    childPids.set(parentPid, [...(childPids.get(parentPid) ?? []), pid]);
+  }
+
+  const pids = [];
+  const pending = [...rootPids];
+  while (pending.length > 0) {
+    const pid = pending.pop();
+    pids.push(pid);
+    pending.push(...(childPids.get(pid) ?? []));
+  }
+  return pids;
+};
+
 export const createProcessGroup = () => {
   const children = [];
   let isShuttingDown = false;
@@ -186,22 +209,29 @@ export const createProcessGroup = () => {
     }
 
     isShuttingDown = true;
-    for (const child of children) {
-      if (!child.pid) {
-        continue;
-      }
-
-      try {
-        if (process.platform === "win32") {
-          execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+    const runningPids = children
+      .filter((child) => child.exitCode === null && child.signalCode === null)
+      .map((child) => child.pid);
+    if (process.platform === "win32") {
+      for (const pid of runningPids) {
+        try {
+          execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
             stdio: "ignore",
           });
-        } else {
-          process.kill(-child.pid, "SIGTERM");
+        } catch (error) {
+          if (error.status !== 128) {
+            throw error;
+          }
         }
-      } catch (error) {
-        if (error.code !== "ESRCH" && error.status !== 128) {
-          throw error;
+      }
+    } else {
+      for (const pid of processTrees(runningPids)) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch (error) {
+          if (error.code !== "ESRCH") {
+            throw error;
+          }
         }
       }
     }
@@ -214,8 +244,6 @@ export const createProcessGroup = () => {
     const child = crossSpawn(command, args, {
       stdio: ["inherit", "pipe", "pipe"],
       ...spawnOptions,
-      // Include descendants launched through package managers in shutdown.
-      detached: process.platform !== "win32",
     });
 
     child.stdout.on("data", (data) => logChunk(name, data));
