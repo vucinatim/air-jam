@@ -254,7 +254,7 @@ export const PreviewControllerWorkspace = ({
   const launcherVisible =
     showLauncherWhenIdle || launcherOpen || sessions.length > 0;
   const sortedControllers = useMemo(
-    () => [...players].sort((left, right) => left.id.localeCompare(right.id)),
+    () => [...players].sort((left, right) => left.number - right.number),
     [players],
   );
   const controllerRoster = useMemo((): ControllerRosterItem[] => {
@@ -301,7 +301,10 @@ export const PreviewControllerWorkspace = ({
         };
         return weight[left.source] - weight[right.source];
       }
-      return left.label.localeCompare(right.label);
+      // Seated players by number; phones still joining keep their order, last.
+      if (!left.controller || !right.controller)
+        return left.controller ? -1 : right.controller ? 1 : 0;
+      return left.controller.number - right.controller.number;
     });
   }, [sortedControllers, sortedSessions]);
 
@@ -320,7 +323,13 @@ export const PreviewControllerWorkspace = ({
         <PreviewControllerWindow
           fixedControllerOrientation={fixedOrientation}
           key={session.id}
-          session={session}
+          session={{
+            ...session,
+            // Seated, a phone is called what the room calls its player.
+            label:
+              players.find((player) => player.id === session.seat)?.label ??
+              session.label,
+          }}
           frameRef={(frame) => {
             if (frame) frames.set(session.id, frame);
             else frames.delete(session.id);

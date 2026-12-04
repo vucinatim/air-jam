@@ -485,7 +485,7 @@ export const usePreviewControllerManager = ({
         nextSession = {
           id: sessionId,
           ordinal,
-          label: options?.localSeat?.label ?? `Preview ${ordinal}`,
+          label: options?.localSeat?.label ?? "Preview",
           localSeat: options?.localSeat ?? null,
           seat: null,
           deviceId: launch.deviceId,

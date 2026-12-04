@@ -88,9 +88,11 @@ export const createMemoryRoom = (code = "ROOM1", instance = "instance-1") => {
     responses,
     signals,
     seat: (
-      seat: Omit<SeatView, "color" | "kind" | "connected"> & Partial<SeatView>,
+      seat: Omit<SeatView, "number" | "color" | "kind" | "connected"> &
+        Partial<SeatView>,
     ) => {
       seats.set(seat.id, {
+        number: 1,
         color: "#ff0000",
         kind: "phone",
         connected: true,

@@ -78,7 +78,6 @@ it("joins the creator's room alongside humans and keeps access out of records an
     game: expect.objectContaining({ id: "test" }),
     room: undefined,
     settings: undefined,
-    nickname: "Agent 1",
     attachment: granted,
     build: undefined,
     onScope: expect.any(Function),
@@ -784,12 +783,11 @@ it("binds two actual players to one owned session and leaves extras before closi
     game: expect.objectContaining({ id: "test" }),
     room: undefined,
     settings: undefined,
-    nickname: "Agent 1",
     attachment: undefined,
     build: expect.objectContaining({ rootDir: "/sealed" }),
     onScope: expect.any(Function),
   });
-  expect(f.session.addParticipant).toHaveBeenCalledWith("Agent 2");
+  expect(f.session.addParticipant).toHaveBeenCalledOnce();
   expect(
     record.seats.map((seat) => [
       seat.seatId,

@@ -8,7 +8,11 @@ import {
   createOpenRoomGate,
 } from "../src/room/gate.js";
 import { Room, type RoomEffect, type RoomSetup } from "../src/room/room.js";
-import type { SavedRoom, SavedRoomChanges } from "../src/room/saved-room.js";
+import {
+  ROOM_SAVE_SCHEMA,
+  type SavedRoom,
+  type SavedRoomChanges,
+} from "../src/room/saved-room.js";
 
 const HOST_KEY = "host-key-00000001";
 const key = (seatNumber: number) =>
@@ -157,7 +161,7 @@ describe("room core", () => {
       ]);
     });
 
-    it("never reuses a seat id but does reuse a freed colour", () => {
+    it("never reuses a seat id but gives a newcomer the lowest free number and its colour", () => {
       const room = ready(2);
       room.receive("c1", frame({ type: "leave" }), 0);
       const [welcome] = sent(
@@ -165,9 +169,15 @@ describe("room core", () => {
         "c3",
       );
       expect(welcome?.seat).toBe("p3");
-      expect(welcome?.seats).toContainEqual(
-        expect.objectContaining({ id: "p3", color: "#38bdf8" }),
-      );
+      expect(welcome?.seats).toEqual([
+        expect.objectContaining({ id: "p2", number: 2, label: "Player 2" }),
+        expect.objectContaining({
+          id: "p3",
+          number: 1,
+          label: "Player 1",
+          color: "#38bdf8",
+        }),
+      ]);
     });
 
     it("answers a repeated join with the same seat, so a lost welcome creates no ghost", () => {
@@ -1192,7 +1202,7 @@ describe("room core", () => {
       expect(room.save()).toBeNull();
       room.receive("host", document(1, {}), 0);
       expect(room.save()).toEqual({
-        schema: 1,
+        schema: ROOM_SAVE_SCHEMA,
         seats: {},
         channels: { game: expect.objectContaining({ revision: 1 }) },
       });
@@ -1205,7 +1215,7 @@ describe("room core", () => {
       room.receive("host", document(1, { phase: "play" }), 0);
       const saved = merge(
         null,
-        room.save() ?? { schema: 1, seats: {}, channels: {} },
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
       );
       const { room: restored, effects } = Room.restore(
         saved,
@@ -1248,11 +1258,35 @@ describe("room core", () => {
       });
     });
 
+    it("numbers the seats of a room saved before seats had numbers, in seat order", () => {
+      const room = ready(3);
+      room.receive("c1", frame({ type: "leave" }), 0);
+      room.receive("c2", frame({ type: "profile", label: "Ana" }), 0);
+      const saved = merge(
+        null,
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
+      );
+      const unnumbered = Object.fromEntries(
+        Object.entries(saved.seats).map(
+          ([id, { number: _number, ...seat }]) => [id, seat],
+        ),
+      );
+      const { room: restored } = Room.restore(
+        { ...saved, schema: 1, seats: unnumbered },
+        ["host", "c2", "c3"],
+        0,
+      );
+      expect(restored?.describe().seats).toEqual([
+        expect.objectContaining({ id: "p2", number: 1, label: "Ana" }),
+        expect.objectContaining({ id: "p3", number: 2, label: "Player 2" }),
+      ]);
+    });
+
     it("starts the host's grace when the host's connection closed while the room slept", () => {
       const room = ready(1);
       const saved = merge(
         null,
-        room.save() ?? { schema: 1, seats: {}, channels: {} },
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
       );
       const { room: restored, effects } = Room.restore(
         saved,
@@ -1268,7 +1302,7 @@ describe("room core", () => {
       room.disconnect("c1", 0);
       const saved = merge(
         null,
-        room.save() ?? { schema: 1, seats: {}, channels: {} },
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
       );
       const { effects } = Room.restore(saved, ["host"], 5 * MINUTE);
       expect(sent(effects, "host")).toEqual([{ type: "left", seat: "p1" }]);
@@ -1278,10 +1312,10 @@ describe("room core", () => {
       const room = ready(1);
       const saved = merge(
         null,
-        room.save() ?? { schema: 1, seats: {}, channels: {} },
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
       );
       const { room: restored, effects } = Room.restore(
-        { ...saved, schema: 2 },
+        { ...saved, schema: ROOM_SAVE_SCHEMA + 1 },
         ["host", "c1"],
         0,
       );

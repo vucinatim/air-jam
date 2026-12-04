@@ -333,7 +333,6 @@ export async function runGameSessionBroker({
       runId,
       gameId,
       game,
-      nickname,
       attachment,
       build,
       room,
@@ -346,7 +345,6 @@ export async function runGameSessionBroker({
             {
               cwd: build?.rootDir ?? resolvedProjectDir,
               gameId,
-              nickname,
               ...(attachment
                 ? { controllerJoinUrl: attachment.controllerJoinUrl }
                 : {}),

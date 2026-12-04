@@ -79,7 +79,6 @@ it("reserves run-owned session termination for run control and internal expiry",
     active.add(runId);
     await owner.options.openSession({
       runId,
-      nickname: "Agent",
       onScope: () => {},
     });
     return { runId, gameSessionId };

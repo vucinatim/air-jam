@@ -19,8 +19,8 @@ test("Pong's scoring profile passes headless on game time, and its input log rep
   const owner = new GameRunOwner({
     projectDir: pongDir,
     ownerInstanceId: randomUUID(),
-    openSession: ({ gameId, nickname, room }) =>
-      sessions.openRunSession({ cwd: pongDir, gameId, nickname }, { room }),
+    openSession: ({ gameId, room }) =>
+      sessions.openRunSession({ cwd: pongDir, gameId }, { room }),
     sessionClosed: () => {},
   });
   const runId = randomUUID();

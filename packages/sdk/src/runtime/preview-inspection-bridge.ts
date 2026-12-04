@@ -47,6 +47,8 @@ const snapshotSchema = z.object({
       z.object({
         controllerId: z.string().min(1).max(128),
         connected: z.boolean(),
+        /** The room's number for the player; absent from games on older SDKs. */
+        number: z.number().int().min(1).optional(),
         /** The player's name and colour as the game shows them. */
         label: z.string().max(64).optional(),
         color: z.string().max(32).optional(),
@@ -126,8 +128,9 @@ export function publishEmbeddedHostPreview(
       joinUrlStatus: inspection.joinUrlStatus,
       connectionStatus: inspection.connectionStatus,
       controllers: inspection.players.map(
-        ({ id, connected, label, color }) => ({
+        ({ id, number, connected, label, color }) => ({
           controllerId: id,
+          number,
           connected,
           label,
           color,

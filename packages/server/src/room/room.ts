@@ -11,6 +11,7 @@ import {
   PONG_FRAME,
   roomLimitsSchema,
   seatIdFromNumber,
+  seatNumberFromId,
   utf8ByteLength,
   type HostHello,
   type HostToRoomFrame,
@@ -80,6 +81,7 @@ export interface RoomDescription {
   };
   readonly seats: ReadonlyArray<{
     readonly id: SeatId;
+    readonly number: number;
     readonly kind: SeatKind;
     readonly label: string;
     readonly connected: boolean;
@@ -104,8 +106,24 @@ interface RoomCounters {
   strikes: number;
 }
 
+/**
+ * A seat's number is the lowest no seat in the room holds, held seats
+ * included, and it keeps it for life; its id is never reused and never shown.
+ */
+const lowestFreeNumber = (taken: ReadonlySet<number | undefined>) => {
+  let number = 1;
+  while (taken.has(number)) number += 1;
+  return number;
+};
+
+/** What a seat is called until its player names it, by its number. */
+const defaultLabel = (kind: SeatKind, number: number) =>
+  `${kind === "agent" ? "Agent" : "Player"} ${number}`;
+
 interface Seat {
   readonly id: SeatId;
+  /** The player's number on every screen, chosen by `lowestFreeNumber`. */
+  readonly number: number;
   readonly key: string;
   readonly kind: SeatKind;
   label: string;
@@ -261,9 +279,24 @@ export class Room {
     room.nextSeatNumber = record.nextSeatNumber;
     room.hostAwayUntil = record.hostAwayUntil;
     room.hostConnection = record.hostConnection;
-    for (const seat of Object.values(saved.seats)) {
-      room.seats.set(seat.id, { ...seat });
-      room.seatsByKey.set(seat.key, seat.id);
+    const savedSeats = Object.values(saved.seats).sort(
+      (left, right) => seatNumberFromId(left.id) - seatNumberFromId(right.id),
+    );
+    const taken = new Set(savedSeats.map((seat) => seat.number));
+    for (const seat of savedSeats) {
+      if (seat.number !== undefined) {
+        room.addSeat({ ...seat, number: seat.number });
+        continue;
+      }
+      // Seats saved before schema 2 had no number; they take one in seat
+      // order, and a default label named after the seat id takes it too.
+      const number = lowestFreeNumber(taken);
+      taken.add(number);
+      const label =
+        seat.label === `Player ${seatNumberFromId(seat.id)}`
+          ? defaultLabel(seat.kind, number)
+          : seat.label;
+      room.addSeat({ ...seat, number, label });
     }
     for (const channel of Object.values(saved.channels))
       room.channels.restore(channel);
@@ -414,6 +447,7 @@ export class Room {
       },
       seats: [...this.seats.values()].map((seat) => ({
         id: seat.id,
+        number: seat.number,
         kind: seat.kind,
         label: seat.localSeatLabel ?? seat.label,
         connected: seat.connection !== null,
@@ -598,11 +632,15 @@ export class Room {
     const colorsInUse = new Set(
       [...this.seats.values()].map((seat) => seat.color),
     );
+    const number = lowestFreeNumber(
+      new Set([...this.seats.values()].map((seat) => seat.number)),
+    );
     const seat: Seat = {
       id: seatIdFromNumber(seatNumber),
+      number,
       key: hello.key,
       kind: hello.kind,
-      label: hello.profile?.label ?? `Player ${seatNumber}`,
+      label: hello.profile?.label ?? defaultLabel(hello.kind, number),
       localSeatLabel: hello.profile?.localSeatLabel,
       avatarId: hello.profile?.avatarId,
       color:
@@ -612,9 +650,13 @@ export class Room {
       connection: null,
       holdUntil: null,
     };
+    this.addSeat(seat);
+    return seat;
+  }
+
+  private addSeat(seat: Seat): void {
     this.seats.set(seat.id, seat);
     this.seatsByKey.set(seat.key, seat.id);
-    return seat;
   }
 
   private receiveHostText(
@@ -939,6 +981,7 @@ export class Room {
   private seatView(seat: Seat): SeatView {
     return {
       id: seat.id,
+      number: seat.number,
       label: seat.localSeatLabel ?? seat.label,
       color: seat.color,
       avatarId: seat.avatarId,
