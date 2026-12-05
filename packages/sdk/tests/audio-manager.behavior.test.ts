@@ -34,10 +34,9 @@ const mocked = vi.hoisted(() => {
   }
 
   const howler = {
-    ctx: {
+    ctx: Object.assign(new EventTarget(), {
       state: "suspended" as "suspended" | "running",
-      resume: vi.fn(),
-    },
+    }),
     stop: vi.fn(),
     volume: vi.fn(),
     mute: vi.fn(),
@@ -68,7 +67,6 @@ import { AudioManager } from "../src/audio/audio-manager";
 describe("AudioManager", () => {
   beforeEach(() => {
     mocked.howler.ctx.state = "suspended";
-    mocked.howler.ctx.resume.mockReset();
     mocked.howlPlay.mockReset();
     mocked.howlVolume.mockReset();
     mocked.howlLoop.mockReset();
@@ -77,16 +75,6 @@ describe("AudioManager", () => {
     mocked.howlFade.mockReset();
     mocked.instances.length = 0;
     vi.useRealTimers();
-  });
-
-  it("drops local playback while the audio context is still suspended", () => {
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"] },
-    });
-
-    expect(audio.play("hit")).toBeNull();
-    expect(mocked.howler.ctx.resume).toHaveBeenCalledTimes(1);
-    expect(mocked.howlPlay).not.toHaveBeenCalled();
   });
 
   it("recomputes loaded sound volume from platform settings", () => {

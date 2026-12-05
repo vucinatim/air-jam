@@ -8,6 +8,7 @@ import {
 } from "../settings/platform-settings";
 
 const howler = Howler as typeof Howler & {
+  _autoResume(): void;
   _mobileUnloaded?: boolean;
   _muted: boolean;
 };
@@ -63,10 +64,16 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     { soundId: string; category: SoundCategory }
   > = new Map();
   private audioSettings: AirJamAudioLevels = DEFAULT_SURFACE_SETTINGS.audio;
+  private context: AudioContext | null = null;
+  private onReadiness?: (ready: boolean) => void;
+  private readonly reportReadiness = () => this.onReadiness?.(this.isReady());
 
   constructor(private readonly manifest: SoundManifest) {}
 
   public unload() {
+    this.context?.removeEventListener("statechange", this.reportReadiness);
+    this.context = null;
+    this.onReadiness = undefined;
     this.sounds.forEach((sound) => sound.unload());
     this.sounds.clear();
     this.mutedSounds.clear();
@@ -79,36 +86,34 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     this.sendToControllers = send;
   }
 
-  public init(): Promise<boolean> {
-    this.loadSounds();
-    return this.resume();
-  }
-
-  public async resume(): Promise<boolean> {
-    if (!Howler.ctx) {
+  public async init(): Promise<boolean> {
+    this.start();
+    const context = Howler.ctx;
+    if (!context || context.state === "closed") {
       return false;
     }
 
-    if (Howler.ctx.state === "suspended") {
-      try {
-        await Howler.ctx.resume();
-      } catch {
-        return false;
-      }
+    if (context.state === "running") {
+      return true;
     }
 
-    return Howler.ctx.state === "running";
+    const ready = new Promise<boolean>((resolve) => {
+      context.addEventListener("statechange", () => resolve(this.isReady()), {
+        once: true,
+      });
+    });
+    howler._autoResume();
+    return ready;
   }
 
   public isReady(): boolean {
     return Howler.ctx !== null && Howler.ctx.state === "running";
   }
 
-  public preloadWhenIdle(onPreload: () => void): () => void {
-    const preload = () => {
-      this.loadSounds();
-      onPreload();
-    };
+  public preloadWhenIdle(onReadiness: (ready: boolean) => void): () => void {
+    this.onReadiness = onReadiness;
+    if (this.sounds.size > 0) this.reportReadiness();
+    const preload = () => this.start();
 
     if (typeof window.requestIdleCallback === "function") {
       const callback = window.requestIdleCallback(preload);
@@ -119,11 +124,14 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     return () => window.clearTimeout(timeout);
   }
 
-  private loadSounds() {
+  private start() {
     if (this.sounds.size > 0) return;
 
     const entries = Object.entries(this.manifest);
-    if (entries.length === 0) return;
+    if (entries.length === 0) {
+      this.reportReadiness();
+      return;
+    }
 
     // Keep Howler's sample-rate workaround on touch devices, including iPads in desktop mode.
     if (globalThis.navigator?.maxTouchPoints === 0) {
@@ -151,6 +159,9 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       this.sounds.set(key, sound);
     }
     this.mutedSounds.clear();
+    this.context = Howler.ctx;
+    this.context?.addEventListener("statechange", this.reportReadiness);
+    this.reportReadiness();
   }
 
   public applyAudioLevels(settings: AirJamAudioLevels) {
@@ -206,7 +217,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     fadeInMs?: number,
     onEnd?: (soundId: number) => void,
   ): number | null {
-    void this.init();
+    this.start();
 
     const sound = this.sounds.get(id);
     if (!sound) {
@@ -214,8 +225,10 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       return null;
     }
 
-    if (!this.isReady() && sound.state() === "loaded") {
-      return null;
+    // Howler waits for loading before resuming on play. Request its resume
+    // while the first gesture is still active, then let it queue the sound.
+    if (!this.isReady() && sound.state() !== "loaded") {
+      howler._autoResume();
     }
 
     const config = this.manifest[id];

@@ -112,28 +112,20 @@ function useAudioRuntimeState(manager: AudioManager): {
   const platformSettingsStatus = usePlatformSettingsRuntimeStatus();
   const platformSettingsReady = platformSettingsStatus === "ready";
   const [status, setStatus] = useState<AudioRuntimeStatus>(() =>
-    globalInitialized && platformSettingsReady ? "ready" : "idle",
+    globalInitialized ? "ready" : "idle",
   );
 
   const retry = useCallback(
-    async (start = true) => {
-      if (!platformSettingsReady) {
-        setStatus("idle");
-        return false;
-      }
-
-      const ready = await (start ? manager.init() : manager.resume());
-      if (ready) {
-        globalInitialized = true;
-        setStatus("ready");
-        return true;
-      }
-
-      setStatus((current) => (current === "ready" ? current : "blocked"));
-      return false;
-    },
+    async () => platformSettingsReady && manager.init(),
     [manager, platformSettingsReady],
   );
+
+  const reportReadiness = useCallback((ready: boolean) => {
+    if (ready) globalInitialized = true;
+    setStatus((current) =>
+      ready || current === "ready" ? "ready" : "blocked",
+    );
+  }, []);
 
   useEffect(() => {
     if (!platformSettingsReady) {
@@ -144,51 +136,20 @@ function useAudioRuntimeState(manager: AudioManager): {
   }, [manager, platformSettings.audio, platformSettingsReady]);
 
   useEffect(() => {
-    if (platformSettingsReady) {
-      return;
-    }
-
-    setStatus("idle");
-  }, [platformSettingsReady]);
-
-  useEffect(() => {
     manager.setControllerSounds(host?.playSoundOnControllers ?? null);
     return () => manager.setControllerSounds(null);
   }, [manager, host]);
 
-  useEffect(() => () => manager.unload(), [manager]);
-
-  useEffect(
-    () => manager.preloadWhenIdle(() => void retry(false)),
-    [manager, retry],
-  );
-
   useEffect(() => {
-    if (status === "ready") {
-      return;
-    }
-
-    const handleInteraction = () => {
-      void retry(false);
-    };
-
-    window.addEventListener("click", handleInteraction);
-    window.addEventListener("touchstart", handleInteraction);
-    window.addEventListener("keydown", handleInteraction);
-    window.addEventListener("pointerdown", handleInteraction);
-    window.addEventListener("mousedown", handleInteraction);
-
+    const cancelPreload = manager.preloadWhenIdle(reportReadiness);
     return () => {
-      window.removeEventListener("click", handleInteraction);
-      window.removeEventListener("touchstart", handleInteraction);
-      window.removeEventListener("keydown", handleInteraction);
-      window.removeEventListener("pointerdown", handleInteraction);
-      window.removeEventListener("mousedown", handleInteraction);
+      cancelPreload();
+      manager.unload();
     };
-  }, [retry, status]);
+  }, [manager, reportReadiness]);
 
   return {
-    status,
+    status: platformSettingsReady ? status : "idle",
     controls: {
       retry,
     },

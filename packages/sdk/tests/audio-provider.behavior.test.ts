@@ -8,15 +8,16 @@ import { resolveProjectRuntimeTopology } from "../src/runtime-topology";
 import { createBridgeHandshake } from "../src/runtime/iframe-bridge";
 import { DEFAULT_SURFACE_SETTINGS } from "../src/settings/platform-settings";
 
-const howlerCtx = {
+const howlerCtx = Object.assign(new EventTarget(), {
   state: "running" as "running" | "suspended",
-  resume: vi.fn(async () => {
-    howlerCtx.state = "running";
-  }),
-};
+});
 const createAudioContext = vi.fn(() => howlerCtx);
 const howler = {
   ctx: howlerCtx as typeof howlerCtx | null,
+  _autoResume: vi.fn(() => {
+    howlerCtx.state = "running";
+    howlerCtx.dispatchEvent(new Event("statechange"));
+  }),
   stop: vi.fn(),
   volume: vi.fn(),
   mute: vi.fn(),
@@ -134,7 +135,7 @@ describe("AudioRuntime", () => {
   it("starts audio only at first play or idle, even through StrictMode", async () => {
     howler.ctx = null;
     howlerCtx.state = "suspended";
-    howlerCtx.resume.mockImplementationOnce(async () => {});
+    howler._autoResume.mockImplementationOnce(() => {});
     const callbacks = new Map<number, () => void>();
     let callbackId = 0;
     vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
@@ -221,12 +222,7 @@ describe("AudioRuntime", () => {
     vi.stubGlobal("cancelIdleCallback", () => {});
     howler.ctx = null;
     howlerCtx.state = "suspended";
-    howlerCtx.resume.mockImplementationOnce(async () => {
-      throw new Error("blocked");
-    });
-    howlerCtx.resume.mockImplementationOnce(async () => {
-      howlerCtx.state = "running";
-    });
+    howler._autoResume.mockImplementationOnce(() => {});
 
     const { hooks, wrapper } = await createWrapper();
     const runtime = renderHook(
@@ -239,14 +235,16 @@ describe("AudioRuntime", () => {
       },
     );
 
-    await act(async () => {
-      expect(await runtime.result.current.controls.retry()).toBe(false);
+    let firstRetry: Promise<boolean> | undefined;
+    act(() => {
+      firstRetry = runtime.result.current.controls.retry();
     });
     expect(runtime.result.current.status).toBe("blocked");
     expect(createAudioContext).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       expect(await runtime.result.current.controls.retry()).toBe(true);
+      expect(await firstRetry).toBe(true);
     });
     expect(runtime.result.current.status).toBe("ready");
     runtime.unmount();
