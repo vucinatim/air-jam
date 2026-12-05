@@ -7,6 +7,11 @@ import {
   type AirJamAudioLevels,
 } from "../settings/platform-settings";
 
+const howler = Howler as typeof Howler & {
+  _mobileUnloaded?: boolean;
+  _muted: boolean;
+};
+
 export type SoundCategory = NonNullable<SoundConfig["category"]>;
 
 export type SoundManifest = Record<string, SoundConfig>;
@@ -47,8 +52,7 @@ export interface AudioHandle<T extends string = string> {
 
 export class AudioManager<T extends string = string> implements AudioHandle<T> {
   private sounds: Map<string, Howl> = new Map();
-  private categories: Map<string, SoundCategory> = new Map();
-  private manifest: SoundManifest = {};
+  private mutedSounds = new Set<string>();
   private _muted = false;
   /** Plays a sound on players' phones; set only on a host while its room runs. */
   private sendToControllers:
@@ -60,22 +64,13 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
   > = new Map();
   private audioSettings: AirJamAudioLevels = DEFAULT_SURFACE_SETTINGS.audio;
 
-  constructor(manifest?: SoundManifest) {
-    if (manifest) {
-      this.load(manifest);
-    }
-  }
+  constructor(private readonly manifest: SoundManifest) {}
 
-  public destroy() {
+  public unload() {
     this.sounds.forEach((sound) => sound.unload());
     this.sounds.clear();
-    this.categories.clear();
+    this.mutedSounds.clear();
     this.activeSoundIds.clear();
-    this.manifest = {};
-  }
-
-  public getCategory(soundId: string): SoundCategory {
-    return this.categories.get(soundId) ?? "sfx";
   }
 
   public setControllerSounds(
@@ -104,14 +99,32 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     return Howler.ctx !== null && Howler.ctx.state === "running";
   }
 
-  public load(manifest: SoundManifest) {
-    this.manifest = { ...this.manifest, ...manifest };
+  public preloadWhenIdle(onPreload: () => void): () => void {
+    const preload = () => {
+      this.loadSounds();
+      onPreload();
+    };
 
-    Object.entries(manifest).forEach(([key, config]) => {
-      if (this.sounds.has(key)) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const callback = window.requestIdleCallback(preload);
+      return () => window.cancelIdleCallback(callback);
+    }
 
+    const timeout = window.setTimeout(preload, 0);
+    return () => window.clearTimeout(timeout);
+  }
+
+  private loadSounds() {
+    if (this.sounds.size > 0) return;
+
+    const entries = Object.entries(this.manifest);
+    if (entries.length === 0) return;
+
+    // Howler's 44.1 kHz workaround recreates even a brand-new context.
+    // Keep its gesture unlock for Web Audio and HTML5 audio.
+    howler._mobileUnloaded = true;
+    for (const [key, config] of entries) {
       const category = detectSoundCategory(config);
-      this.categories.set(key, category);
 
       const baseVolume = config.volume ?? 1;
       const effectiveVolume = effectiveAudioVolume(
@@ -124,12 +137,14 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
         volume: baseVolume * effectiveVolume,
         loop: config.loop ?? false,
         html5: config.html5 ?? false,
+        mute: this.mutedSounds.has(key),
         sprite: config.sprite,
         preload: true,
       });
 
       this.sounds.set(key, sound);
-    });
+    }
+    this.mutedSounds.clear();
   }
 
   public applyAudioLevels(settings: AirJamAudioLevels) {
@@ -148,9 +163,9 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     });
 
     this.sounds.forEach((sound, soundId) => {
-      const category = this.categories.get(soundId) ?? "sfx";
       const config = this.manifest[soundId];
-      const baseVolume = config?.volume ?? 1;
+      const category = detectSoundCategory(config);
+      const baseVolume = config.volume ?? 1;
       const effectiveVolume = effectiveAudioVolume(settings, category);
       sound.volume(baseVolume * effectiveVolume);
     });
@@ -167,8 +182,6 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       fadeInMs,
       onEnd,
     } = options || {};
-
-    void this.init();
 
     if (remote) {
       this.playRemote(id, target, volume, loop);
@@ -187,9 +200,8 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     fadeInMs?: number,
     onEnd?: (soundId: number) => void,
   ): number | null {
-    if (!this.isReady()) {
-      return null;
-    }
+    this.loadSounds();
+    void this.init();
 
     const sound = this.sounds.get(id);
     if (!sound) {
@@ -197,9 +209,13 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       return null;
     }
 
-    const category = this.getCategory(id);
+    if (!this.isReady() && sound.state() === "loaded") {
+      return null;
+    }
+
     const config = this.manifest[id];
-    const baseVolume = config?.volume ?? 1;
+    const category = detectSoundCategory(config);
+    const baseVolume = config.volume ?? 1;
     const effectiveVolume = effectiveAudioVolume(this.audioSettings, category);
     const finalVolume =
       volume !== undefined
@@ -252,8 +268,6 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     pos: { x: number; y: number; z: number },
     sprite?: string,
   ): number | null {
-    void this.init();
-
     const soundId = this.playLocal(id, undefined, undefined, sprite);
     if (soundId !== null) {
       const sound = this.sounds.get(id);
@@ -308,10 +322,9 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     }
 
     const config = this.manifest[id];
-    const category = this.getCategory(id);
     const fromVolume =
-      (config?.volume ?? 1) *
-      effectiveAudioVolume(this.audioSettings, category);
+      (config.volume ?? 1) *
+      effectiveAudioVolume(this.audioSettings, detectSoundCategory(config));
 
     sound.fade(fromVolume, 0, durationMs, soundId);
     globalThis.setTimeout(() => {
@@ -340,12 +353,22 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
   public mute(muted: boolean, id?: T, soundId?: number) {
     if (id) {
       const sound = this.sounds.get(id);
-      sound?.mute(muted, soundId);
+      if (sound) {
+        sound.mute(muted, soundId);
+      } else if (soundId === undefined && Object.hasOwn(this.manifest, id)) {
+        if (muted) this.mutedSounds.add(id);
+        else this.mutedSounds.delete(id);
+      }
       return;
     }
 
     this._muted = muted;
-    Howler.mute(muted);
+    if (Howler.ctx || !Howler.usingWebAudio) {
+      Howler.mute(muted);
+    } else {
+      // Howler.mute() creates a context if there isn't one yet.
+      howler._muted = muted;
+    }
   }
 
   public isMuted(): boolean {

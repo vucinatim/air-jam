@@ -3,7 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -48,33 +48,10 @@ export function AudioRuntime<M extends SoundManifest>({
   manifest,
   children,
 }: AudioRuntimeProps<M>) {
-  const [manager, setManager] = useState<AudioManager<keyof M & string> | null>(
-    null,
+  const manager = useMemo(
+    () => new AudioManager<keyof M & string>(manifest),
+    [manifest],
   );
-
-  // Nested host drawing and capture hooks must mount within this layout commit.
-  useLayoutEffect(() => {
-    const manager = new AudioManager<keyof M & string>(manifest);
-    setManager(manager);
-    return () => manager.destroy();
-  }, [manifest]);
-
-  if (!manager) {
-    return null;
-  }
-
-  return (
-    <MountedAudioRuntime manifest={manifest} manager={manager}>
-      {children}
-    </MountedAudioRuntime>
-  );
-}
-
-function MountedAudioRuntime<M extends SoundManifest>({
-  manifest,
-  manager,
-  children,
-}: AudioRuntimeProps<M> & { manager: AudioManager<keyof M & string> }) {
   const { status, controls } = useAudioRuntimeState(manager);
 
   useRemoteSound(manifest, manager);
@@ -176,9 +153,12 @@ function useAudioRuntimeState(manager: AudioManager): {
     return () => manager.setControllerSounds(null);
   }, [manager, host]);
 
-  useEffect(() => {
-    void retry();
-  }, [retry]);
+  useEffect(() => () => manager.unload(), [manager]);
+
+  useEffect(
+    () => manager.preloadWhenIdle(() => void retry()),
+    [manager, retry],
+  );
 
   useEffect(() => {
     if (status === "ready") {
