@@ -374,6 +374,12 @@ const ControllerShell = () => (
 
 Host-side `sendSignal("TOAST", ...)` now pairs directly with `useControllerToasts()`.
 Mount `AudioRuntime` once per runtime surface, then call `useAudio()` only below that boundary.
+Sound preloading starts when the browser is idle after mount or when the game
+first plays a local sound. A sound requested while loading plays when it is ready,
+subject to the browser's audio playback policy. Embedded runtimes wait for the
+platform's volume settings before starting audio. An explicit `init()` can start
+audio from a user gesture before idle preloading and returns `false` when the
+browser rejects resume.
 
 ## Platform Settings
 

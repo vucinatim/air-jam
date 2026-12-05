@@ -3,7 +3,8 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -18,6 +19,7 @@ import {
   useAirJamSurfaceSettings,
   usePlatformSettingsRuntimeStatus,
 } from "../settings/platform-settings-runtime";
+import { readAirJamSurfaceSettings } from "../settings/surface-settings";
 import {
   AudioManager,
   type AudioHandle,
@@ -48,34 +50,9 @@ export function AudioRuntime<M extends SoundManifest>({
   manifest,
   children,
 }: AudioRuntimeProps<M>) {
-  const [manager, setManager] = useState<AudioManager<keyof M & string> | null>(
-    null,
+  const { manager, status, controls } = useAudioRuntimeState<keyof M & string>(
+    manifest,
   );
-
-  // Nested host drawing and capture hooks must mount within this layout commit.
-  useLayoutEffect(() => {
-    const manager = new AudioManager<keyof M & string>(manifest);
-    setManager(manager);
-    return () => manager.destroy();
-  }, [manifest]);
-
-  if (!manager) {
-    return null;
-  }
-
-  return (
-    <MountedAudioRuntime manifest={manifest} manager={manager}>
-      {children}
-    </MountedAudioRuntime>
-  );
-}
-
-function MountedAudioRuntime<M extends SoundManifest>({
-  manifest,
-  manager,
-  children,
-}: AudioRuntimeProps<M> & { manager: AudioManager<keyof M & string> }) {
-  const { status, controls } = useAudioRuntimeState(manager);
 
   useRemoteSound(manifest, manager);
 
@@ -124,7 +101,10 @@ export function useAudioRuntimeControls(): AudioRuntimeControls {
   return controls;
 }
 
-function useAudioRuntimeState(manager: AudioManager): {
+function useAudioRuntimeState<T extends string>(
+  manifest: SoundManifest,
+): {
+  manager: AudioManager<T>;
   status: AudioRuntimeStatus;
   controls: AudioRuntimeControls;
 } {
@@ -132,80 +112,52 @@ function useAudioRuntimeState(manager: AudioManager): {
     hostRuntimeContext,
   ) as AirJamHostRuntimeControls | null;
   const platformSettings = useAirJamSurfaceSettings();
-  const platformSettingsStatus = usePlatformSettingsRuntimeStatus();
-  const platformSettingsReady = platformSettingsStatus === "ready";
+  const platformSettingsReady = usePlatformSettingsRuntimeStatus() === "ready";
+  const canPlay = useRef(platformSettingsReady);
+  const manager = useMemo(
+    () =>
+      new AudioManager<T>(manifest, () =>
+        canPlay.current ? readAirJamSurfaceSettings().audio : null,
+      ),
+    [manifest],
+  );
   const [status, setStatus] = useState<AudioRuntimeStatus>(() =>
     globalInitialized && platformSettingsReady ? "ready" : "idle",
   );
 
-  const retry = useCallback(async () => {
-    if (!platformSettingsReady) {
-      setStatus("idle");
-      return false;
-    }
+  const retry = useCallback(() => manager.init(), [manager]);
 
-    const ready = await manager.init();
-    if (ready) {
-      globalInitialized = true;
-      setStatus("ready");
-      return true;
-    }
-
-    setStatus((current) => (current === "ready" ? current : "blocked"));
-    return false;
-  }, [manager, platformSettingsReady]);
+  const reportReadiness = useCallback((ready: boolean) => {
+    if (ready) globalInitialized = true;
+    setStatus((current) =>
+      ready || current === "ready" ? "ready" : "blocked",
+    );
+  }, []);
 
   useEffect(() => {
-    if (!platformSettingsReady) {
-      return;
-    }
-
-    manager.applyAudioLevels(platformSettings.audio);
-  }, [manager, platformSettings.audio, platformSettingsReady]);
-
-  useEffect(() => {
+    canPlay.current = platformSettingsReady;
     if (platformSettingsReady) {
-      return;
+      manager.applyAudioLevels();
+      if (globalInitialized) setStatus("ready");
+    } else {
+      setStatus("idle");
     }
-
-    setStatus("idle");
-  }, [platformSettingsReady]);
+  }, [manager, platformSettings.audio, platformSettingsReady]);
 
   useEffect(() => {
     manager.setControllerSounds(host?.playSoundOnControllers ?? null);
     return () => manager.setControllerSounds(null);
   }, [manager, host]);
 
-  useEffect(() => {
-    void retry();
-  }, [retry]);
+  useEffect(() => () => manager.unload(), [manager]);
 
   useEffect(() => {
-    if (status === "ready") {
-      return;
-    }
-
-    const handleInteraction = () => {
-      void retry();
-    };
-
-    window.addEventListener("click", handleInteraction);
-    window.addEventListener("touchstart", handleInteraction);
-    window.addEventListener("keydown", handleInteraction);
-    window.addEventListener("pointerdown", handleInteraction);
-    window.addEventListener("mousedown", handleInteraction);
-
-    return () => {
-      window.removeEventListener("click", handleInteraction);
-      window.removeEventListener("touchstart", handleInteraction);
-      window.removeEventListener("keydown", handleInteraction);
-      window.removeEventListener("pointerdown", handleInteraction);
-      window.removeEventListener("mousedown", handleInteraction);
-    };
-  }, [retry, status]);
+    if (platformSettingsReady) return manager.preloadWhenIdle(reportReadiness);
+  }, [manager, platformSettingsReady, reportReadiness]);
 
   return {
-    status,
+    manager,
+    status: platformSettingsReady ? status : "idle",
     controls: {
       retry,
     },

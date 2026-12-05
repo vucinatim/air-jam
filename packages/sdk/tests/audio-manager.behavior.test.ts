@@ -26,6 +26,7 @@ const mocked = vi.hoisted(() => {
     pos = howlPos;
     pannerAttr = howlPannerAttr;
     mute = howlMute;
+    state = () => "loaded";
 
     constructor(_config: unknown) {
       instances.push(this);
@@ -33,10 +34,9 @@ const mocked = vi.hoisted(() => {
   }
 
   const howler = {
-    ctx: {
+    ctx: Object.assign(new EventTarget(), {
       state: "suspended" as "suspended" | "running",
-      resume: vi.fn(),
-    },
+    }),
     stop: vi.fn(),
     volume: vi.fn(),
     mute: vi.fn(),
@@ -67,7 +67,6 @@ import { AudioManager } from "../src/audio/audio-manager";
 describe("AudioManager", () => {
   beforeEach(() => {
     mocked.howler.ctx.state = "suspended";
-    mocked.howler.ctx.resume.mockReset();
     mocked.howlPlay.mockReset();
     mocked.howlVolume.mockReset();
     mocked.howlLoop.mockReset();
@@ -78,90 +77,69 @@ describe("AudioManager", () => {
     vi.useRealTimers();
   });
 
-  it("drops local playback while the audio context is still suspended", () => {
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"] },
-    });
-
-    expect(audio.play("hit")).toBeNull();
-    expect(mocked.howler.ctx.resume).toHaveBeenCalledTimes(1);
-    expect(mocked.howlPlay).not.toHaveBeenCalled();
-  });
-
-  it("plays normally once the audio context is running", () => {
-    mocked.howler.ctx.state = "running";
-
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"], volume: 0.5 },
-    });
-
-    expect(audio.play("hit")).toBe(101);
-    expect(mocked.howlPlay).toHaveBeenCalledTimes(1);
-    expect(mocked.howlVolume).toHaveBeenCalled();
-  });
-
   it("recomputes loaded sound volume from platform settings", () => {
     mocked.howler.ctx.state = "running";
 
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"], volume: 0.5 },
-      music: {
-        src: ["/sounds/music.mp3"],
-        volume: 0.75,
-        category: "music",
+    let audioLevels = { volume: 1, music: 1, effects: 1 };
+    const audio = new AudioManager(
+      {
+        hit: { src: ["/sounds/hit.wav"], volume: 0.5 },
+        music: {
+          src: ["/sounds/music.mp3"],
+          volume: 0.75,
+          category: "music",
+        },
       },
-    });
+      () => audioLevels,
+    );
 
-    audio.applyAudioLevels({
+    audio.play("hit");
+    mocked.howlVolume.mockClear();
+    audioLevels = {
       volume: 0.4,
       music: 0.5,
       effects: 0.25,
-    });
+    };
+    audio.applyAudioLevels();
 
-    expect(mocked.howlVolume).toHaveBeenNthCalledWith(1, 0.05);
-    expect(mocked.howlVolume).toHaveBeenNthCalledWith(
-      2,
-      expect.closeTo(0.15, 5),
-    );
+    expect(mocked.howlVolume).toHaveBeenCalledWith(0.05, 101);
+    expect(mocked.howlVolume).toHaveBeenCalledWith(0.05);
+    expect(mocked.howlVolume).toHaveBeenCalledWith(expect.closeTo(0.15, 5));
   });
 
-  it("unloads every owned sound and clears playback and manifest bookkeeping", () => {
+  it("unloads only owned sounds and clears active playback", () => {
     mocked.howler.ctx.state = "running";
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"], volume: 0.5, category: "music" },
-    });
-    audio.load({ score: { src: ["/sounds/score.wav"] } });
+    const audio = new AudioManager(
+      {
+        hit: { src: ["/sounds/hit.wav"], volume: 0.5, category: "music" },
+        score: { src: ["/sounds/score.wav"] },
+      },
+      () => ({ volume: 1, music: 1, effects: 1 }),
+    );
     audio.play("hit");
     const ownedSounds = [...mocked.instances];
     const otherAudio = new AudioManager({
       ambient: { src: ["/sounds/ambient.wav"] },
     });
+    otherAudio.play("ambient");
     const otherSound = mocked.instances[2];
 
-    audio.destroy();
-    audio.destroy();
+    audio.unload();
+    audio.unload();
 
     for (const sound of ownedSounds) {
       expect(sound.unload).toHaveBeenCalledTimes(1);
     }
     expect(otherSound.unload).not.toHaveBeenCalled();
-    expect(audio.getCategory("hit")).toBe("sfx");
 
     mocked.howlVolume.mockClear();
-    audio.applyAudioLevels({
-      volume: 1,
-      music: 1,
-      effects: 1,
-    });
+    audio.applyAudioLevels();
     expect(mocked.howlVolume).not.toHaveBeenCalled();
 
-    audio.load({ hit: { src: ["/sounds/new-hit.wav"] } });
-    expect(mocked.instances).toHaveLength(4);
-    mocked.howlVolume.mockClear();
     expect(audio.play("hit")).toBe(101);
-    expect(mocked.howlVolume).toHaveBeenCalledExactlyOnceWith(1, 101);
-    audio.destroy();
-    otherAudio.destroy();
+    expect(mocked.howlVolume).toHaveBeenCalledExactlyOnceWith(0.5, 101);
+    audio.unload();
+    otherAudio.unload();
   });
 
   it("fades in local playback when requested", () => {

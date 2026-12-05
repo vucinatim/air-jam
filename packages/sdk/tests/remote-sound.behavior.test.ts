@@ -40,10 +40,7 @@ const mocked = vi.hoisted(() => {
 vi.mock("howler", () => ({
   Howl: mocked.MockHowl,
   Howler: {
-    ctx: {
-      state: "running",
-      resume: vi.fn(),
-    },
+    ctx: Object.assign(new EventTarget(), { state: "running" }),
     stop: vi.fn(),
     volume: vi.fn(),
     mute: vi.fn(),

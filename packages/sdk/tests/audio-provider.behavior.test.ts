@@ -1,30 +1,46 @@
 // @vitest-environment jsdom
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { createElement, useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, useEffect, useState, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostSessionProvider } from "../src/context/session-providers";
 import { resolveProjectRuntimeTopology } from "../src/runtime-topology";
 import { createBridgeHandshake } from "../src/runtime/iframe-bridge";
 import { DEFAULT_SURFACE_SETTINGS } from "../src/settings/platform-settings";
 
-const howlerCtx = {
+const howlerCtx = Object.assign(new EventTarget(), {
   state: "running" as "running" | "suspended",
   resume: vi.fn(async () => {
     howlerCtx.state = "running";
+    howlerCtx.dispatchEvent(new Event("statechange"));
   }),
+});
+const createAudioContext = vi.fn(() => howlerCtx);
+const howler = {
+  ctx: howlerCtx as typeof howlerCtx | null,
+  _autoResume: vi.fn(() => {
+    howlerCtx.state = "running";
+    howlerCtx.dispatchEvent(new Event("statechange"));
+  }),
+  stop: vi.fn(),
+  volume: vi.fn(),
+  mute: vi.fn(),
+  pos: vi.fn(),
+  orientation: vi.fn(),
 };
 
 const sounds = vi.hoisted(() => ({
   instances: [] as {
     play: ReturnType<typeof vi.fn>;
     unload: ReturnType<typeof vi.fn>;
+    volume: ReturnType<typeof vi.fn>;
   }[],
 }));
 
 vi.mock("howler", () => ({
   Howl: class MockHowl {
     constructor() {
+      howler.ctx ??= createAudioContext();
       sounds.instances.push(this);
     }
 
@@ -33,6 +49,7 @@ vi.mock("howler", () => ({
     });
     private loaded = true;
     play = vi.fn(() => (this.loaded ? 1 : null));
+    state = () => "loading";
     volume = vi.fn();
     loop = vi.fn();
     rate = vi.fn();
@@ -42,14 +59,7 @@ vi.mock("howler", () => ({
     pannerAttr = vi.fn();
     mute = vi.fn();
   },
-  Howler: {
-    ctx: howlerCtx,
-    stop: vi.fn(),
-    volume: vi.fn(),
-    mute: vi.fn(),
-    pos: vi.fn(),
-    orientation: vi.fn(),
-  },
+  Howler: howler,
 }));
 
 const mocked = vi.hoisted(() => ({
@@ -87,6 +97,7 @@ describe("AudioRuntime", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sounds.instances.length = 0;
+    howler.ctx = howlerCtx;
     howlerCtx.state = "running";
     mocked.useAirJamContext.mockReturnValue({
       getSocket: () => null,
@@ -95,6 +106,10 @@ describe("AudioRuntime", () => {
         subscribe: () => () => {},
       },
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("unloads the old runtime before a remount plays each sound once", async () => {
@@ -122,31 +137,50 @@ describe("AudioRuntime", () => {
     expect(sounds.instances[1].unload).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps one live sound through StrictMode effect replay", async () => {
-    const { hooks, wrapper } = await createWrapper();
-    const runtime = renderHook(
-      () => ({
-        audio: hooks.useAudio<"hit">(),
-        status: hooks.useAudioRuntimeStatus(),
-      }),
-      { wrapper, reactStrictMode: true },
-    );
-    await act(async () => {});
-    expect(runtime.result.current.status).toBe("ready");
-    act(() => {
-      expect(runtime.result.current.audio.play("hit")).toBe(1);
+  it("starts audio only at first play or idle, even through StrictMode", async () => {
+    howler.ctx = null;
+    howlerCtx.state = "suspended";
+    howler._autoResume.mockImplementationOnce(() => {});
+    const callbacks = new Map<number, () => void>();
+    let callbackId = 0;
+    vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+      callbacks.set(++callbackId, callback);
+      return callbackId;
     });
-    expect(sounds.instances).toHaveLength(2);
-    expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
-    expect(sounds.instances[0].play).not.toHaveBeenCalled();
-    expect(sounds.instances[1].play).toHaveBeenCalledTimes(1);
-    expect(
-      sounds.instances.filter((sound) => sound.unload.mock.calls.length === 0),
-    ).toHaveLength(1);
+    vi.stubGlobal("cancelIdleCallback", (id: number) => callbacks.delete(id));
+
+    const { hooks, wrapper } = await createWrapper();
+    const mount = () =>
+      renderHook(() => hooks.useAudio<"hit">(), {
+        wrapper,
+        reactStrictMode: true,
+      });
+
+    const runtime = mount();
+    expect(sounds.instances).toHaveLength(0);
+    expect(createAudioContext).not.toHaveBeenCalled();
+    expect(callbacks.size).toBe(1);
+
+    await act(async () => window.dispatchEvent(new MouseEvent("click")));
+    expect(sounds.instances).toHaveLength(0);
+
+    act(() => {
+      expect(runtime.result.current.play("hit")).toBe(1);
+    });
+    expect(createAudioContext).toHaveBeenCalledTimes(1);
+    expect(sounds.instances).toHaveLength(1);
     runtime.unmount();
-    expect(
-      sounds.instances.every((sound) => sound.unload.mock.calls.length === 1),
-    ).toBe(true);
+    expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
+    expect(callbacks.size).toBe(0);
+
+    howler.ctx = null;
+    const idleRuntime = mount();
+    expect(sounds.instances).toHaveLength(1);
+    expect(createAudioContext).toHaveBeenCalledTimes(1);
+    await act(async () => callbacks.forEach((callback) => callback()));
+    expect(sounds.instances).toHaveLength(2);
+    expect(createAudioContext).toHaveBeenCalledTimes(2);
+    idleRuntime.unmount();
   });
 
   it("replaces the manifest's sounds without remounting consumers", async () => {
@@ -165,17 +199,16 @@ describe("AudioRuntime", () => {
       () => ({ audio: hooks.useAudio<"hit">(), identity: useState({})[0] }),
       { wrapper },
     );
-    await act(async () => {});
+    expect(runtime.result.current.audio.play("hit")).toBe(1);
     const identity = runtime.result.current.identity;
 
     currentManifest = { hit: { src: ["/sounds/new-hit.wav"] } };
     runtime.rerender();
-    await act(async () => {});
 
     expect(runtime.result.current.identity).toBe(identity);
-    expect(sounds.instances).toHaveLength(2);
     expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
     expect(runtime.result.current.audio.play("hit")).toBe(1);
+    expect(sounds.instances).toHaveLength(2);
     expect(sounds.instances[1].play).toHaveBeenCalledTimes(1);
     runtime.unmount();
     expect(sounds.instances[1].unload).toHaveBeenCalledTimes(1);
@@ -190,13 +223,11 @@ describe("AudioRuntime", () => {
 
   it("exposes blocked and ready runtime states with an explicit retry path", async () => {
     vi.resetModules();
+    vi.stubGlobal("requestIdleCallback", () => 1);
+    vi.stubGlobal("cancelIdleCallback", () => {});
+    howler.ctx = null;
     howlerCtx.state = "suspended";
-    howlerCtx.resume.mockImplementationOnce(async () => {
-      throw new Error("blocked");
-    });
-    howlerCtx.resume.mockImplementationOnce(async () => {
-      howlerCtx.state = "running";
-    });
+    howlerCtx.resume.mockRejectedValueOnce(new DOMException("Resume failed"));
 
     const { hooks, wrapper } = await createWrapper();
     const runtime = renderHook(
@@ -209,22 +240,37 @@ describe("AudioRuntime", () => {
       },
     );
 
-    await waitFor(() => {
-      expect(runtime.result.current.status).toBe("blocked");
+    await act(async () => {
+      expect(await runtime.result.current.controls.retry()).toBe(false);
     });
+    expect(runtime.result.current.status).toBe("blocked");
+    expect(createAudioContext).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await runtime.result.current.controls.retry();
+      expect(await runtime.result.current.controls.retry()).toBe(true);
     });
-
-    await waitFor(() => {
-      expect(runtime.result.current.status).toBe("ready");
-    });
+    expect(runtime.result.current.status).toBe("ready");
+    runtime.unmount();
   });
 
   // A frame that reloads itself (an edit, a restart) has no referrer; the
   // platform it answers is the one its topology declares.
   it("plays nothing in an embedded runtime until its declared platform's settings arrive", async () => {
+    const { hooks, wrapper: standalone } = await createWrapper();
+    const first = renderHook(
+      () => ({
+        audio: hooks.useAudio<"hit">(),
+        status: hooks.useAudioRuntimeStatus(),
+      }),
+      { wrapper: standalone },
+    );
+    act(() => {
+      first.result.current.audio.play("hit");
+    });
+    expect(first.result.current.status).toBe("ready");
+    first.unmount();
+    sounds.instances.length = 0;
+
     const originalParent = window.parent;
     const mockParent = {
       postMessage: vi.fn(),
@@ -234,7 +280,6 @@ describe("AudioRuntime", () => {
       value: mockParent,
     });
 
-    const hooks = await import("../src/audio/hooks");
     const { PlatformSettingsBoundary } =
       await import("../src/settings/platform-settings-runtime");
     const topology = resolveProjectRuntimeTopology({
@@ -254,11 +299,17 @@ describe("AudioRuntime", () => {
       });
 
     try {
+      const playOnReady = vi.fn();
       const runtime = renderHook(
-        () => ({
-          status: hooks.useAudioRuntimeStatus(),
-          controls: hooks.useAudioRuntimeControls(),
-        }),
+        () => {
+          const audio = hooks.useAudio<"hit">();
+          const status = hooks.useAudioRuntimeStatus();
+          const controls = hooks.useAudioRuntimeControls();
+          useEffect(() => {
+            if (status === "ready") playOnReady(audio.play("hit"));
+          }, [audio, status]);
+          return { audio, status, controls };
+        },
         {
           wrapper,
         },
@@ -267,8 +318,10 @@ describe("AudioRuntime", () => {
       expect(runtime.result.current.status).toBe("idle");
 
       await act(async () => {
-        await runtime.result.current.controls.retry();
+        expect(await runtime.result.current.controls.retry()).toBe(false);
+        expect(runtime.result.current.audio.play("hit")).toBeNull();
       });
+      expect(sounds.instances).toHaveLength(0);
 
       expect(runtime.result.current.status).toBe("idle");
       expect(mockParent.postMessage).toHaveBeenCalledWith(
@@ -308,6 +361,11 @@ describe("AudioRuntime", () => {
       await waitFor(() => {
         expect(runtime.result.current.status).toBe("ready");
       });
+      expect(playOnReady).toHaveBeenCalledExactlyOnceWith(1);
+      expect(sounds.instances[0].volume).toHaveBeenCalledWith(
+        expect.closeTo(0.18),
+        1,
+      );
     } finally {
       Object.defineProperty(window, "parent", {
         configurable: true,
