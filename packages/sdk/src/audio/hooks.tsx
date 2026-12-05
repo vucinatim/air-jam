@@ -115,22 +115,25 @@ function useAudioRuntimeState(manager: AudioManager): {
     globalInitialized && platformSettingsReady ? "ready" : "idle",
   );
 
-  const retry = useCallback(async () => {
-    if (!platformSettingsReady) {
-      setStatus("idle");
+  const retry = useCallback(
+    async (start = true) => {
+      if (!platformSettingsReady) {
+        setStatus("idle");
+        return false;
+      }
+
+      const ready = await (start ? manager.init() : manager.resume());
+      if (ready) {
+        globalInitialized = true;
+        setStatus("ready");
+        return true;
+      }
+
+      setStatus((current) => (current === "ready" ? current : "blocked"));
       return false;
-    }
-
-    const ready = await manager.init();
-    if (ready) {
-      globalInitialized = true;
-      setStatus("ready");
-      return true;
-    }
-
-    setStatus((current) => (current === "ready" ? current : "blocked"));
-    return false;
-  }, [manager, platformSettingsReady]);
+    },
+    [manager, platformSettingsReady],
+  );
 
   useEffect(() => {
     if (!platformSettingsReady) {
@@ -156,7 +159,7 @@ function useAudioRuntimeState(manager: AudioManager): {
   useEffect(() => () => manager.unload(), [manager]);
 
   useEffect(
-    () => manager.preloadWhenIdle(() => void retry()),
+    () => manager.preloadWhenIdle(() => void retry(false)),
     [manager, retry],
   );
 
@@ -166,7 +169,7 @@ function useAudioRuntimeState(manager: AudioManager): {
     }
 
     const handleInteraction = () => {
-      void retry();
+      void retry(false);
     };
 
     window.addEventListener("click", handleInteraction);

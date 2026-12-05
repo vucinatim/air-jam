@@ -155,6 +155,9 @@ describe("AudioRuntime", () => {
     expect(createAudioContext).not.toHaveBeenCalled();
     expect(callbacks.size).toBe(1);
 
+    await act(async () => window.dispatchEvent(new MouseEvent("click")));
+    expect(sounds.instances).toHaveLength(0);
+
     act(() => {
       expect(runtime.result.current.play("hit")).toBe(1);
     });
@@ -164,11 +167,13 @@ describe("AudioRuntime", () => {
     expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
     expect(callbacks.size).toBe(0);
 
+    howler.ctx = null;
     const idleRuntime = mount();
     expect(sounds.instances).toHaveLength(1);
+    expect(createAudioContext).toHaveBeenCalledTimes(1);
     await act(async () => callbacks.forEach((callback) => callback()));
     expect(sounds.instances).toHaveLength(2);
-    expect(createAudioContext).toHaveBeenCalledTimes(1);
+    expect(createAudioContext).toHaveBeenCalledTimes(2);
     idleRuntime.unmount();
   });
 
@@ -212,6 +217,9 @@ describe("AudioRuntime", () => {
 
   it("exposes blocked and ready runtime states with an explicit retry path", async () => {
     vi.resetModules();
+    vi.stubGlobal("requestIdleCallback", () => 1);
+    vi.stubGlobal("cancelIdleCallback", () => {});
+    howler.ctx = null;
     howlerCtx.state = "suspended";
     howlerCtx.resume.mockImplementationOnce(async () => {
       throw new Error("blocked");
@@ -231,17 +239,17 @@ describe("AudioRuntime", () => {
       },
     );
 
-    await waitFor(() => {
-      expect(runtime.result.current.status).toBe("blocked");
+    await act(async () => {
+      expect(await runtime.result.current.controls.retry()).toBe(false);
     });
+    expect(runtime.result.current.status).toBe("blocked");
+    expect(createAudioContext).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await runtime.result.current.controls.retry();
+      expect(await runtime.result.current.controls.retry()).toBe(true);
     });
-
-    await waitFor(() => {
-      expect(runtime.result.current.status).toBe("ready");
-    });
+    expect(runtime.result.current.status).toBe("ready");
+    runtime.unmount();
   });
 
   // A frame that reloads itself (an edit, a restart) has no referrer; the

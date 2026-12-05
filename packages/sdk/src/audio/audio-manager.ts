@@ -79,7 +79,12 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     this.sendToControllers = send;
   }
 
-  public async init(): Promise<boolean> {
+  public init(): Promise<boolean> {
+    this.loadSounds();
+    return this.resume();
+  }
+
+  public async resume(): Promise<boolean> {
     if (!Howler.ctx) {
       return false;
     }
@@ -120,9 +125,10 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     const entries = Object.entries(this.manifest);
     if (entries.length === 0) return;
 
-    // Howler's 44.1 kHz workaround recreates even a brand-new context.
-    // Keep its gesture unlock for Web Audio and HTML5 audio.
-    howler._mobileUnloaded = true;
+    // Keep Howler's sample-rate workaround on touch devices, including iPads in desktop mode.
+    if (globalThis.navigator?.maxTouchPoints === 0) {
+      howler._mobileUnloaded = true;
+    }
     for (const [key, config] of entries) {
       const category = detectSoundCategory(config);
 
@@ -200,7 +206,6 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     fadeInMs?: number,
     onEnd?: (soundId: number) => void,
   ): number | null {
-    this.loadSounds();
     void this.init();
 
     const sound = this.sounds.get(id);
