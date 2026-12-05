@@ -59,6 +59,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     { soundId: string; category: SoundCategory }
   > = new Map();
   private audioSettings: AirJamAudioLevels = DEFAULT_SURFACE_SETTINGS.audio;
+  private started = false;
 
   constructor(manifest?: SoundManifest) {
     if (manifest) {
@@ -85,6 +86,11 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
   }
 
   public async init(): Promise<boolean> {
+    if (!this.started) {
+      this.started = true;
+      this.createSounds();
+    }
+
     if (!Howler.ctx) {
       return false;
     }
@@ -104,19 +110,26 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     return Howler.ctx !== null && Howler.ctx.state === "running";
   }
 
+  /** Registers sounds; they load once audio starts, which creates the page's shared audio context. */
   public load(manifest: SoundManifest) {
     this.manifest = { ...this.manifest, ...manifest };
 
     Object.entries(manifest).forEach(([key, config]) => {
-      if (this.sounds.has(key)) return;
+      if (!this.sounds.has(key))
+        this.categories.set(key, detectSoundCategory(config));
+    });
 
-      const category = detectSoundCategory(config);
-      this.categories.set(key, category);
+    if (this.started) this.createSounds();
+  }
+
+  private createSounds() {
+    Object.entries(this.manifest).forEach(([key, config]) => {
+      if (this.sounds.has(key)) return;
 
       const baseVolume = config.volume ?? 1;
       const effectiveVolume = effectiveAudioVolume(
         this.audioSettings,
-        category,
+        this.getCategory(key),
       );
 
       const sound = new Howl({

@@ -176,9 +176,7 @@ function useAudioRuntimeState(manager: AudioManager): {
     return () => manager.setControllerSounds(null);
   }, [manager, host]);
 
-  useEffect(() => {
-    void retry();
-  }, [retry]);
+  useEffect(() => afterPaint(() => void retry()), [retry]);
 
   useEffect(() => {
     if (status === "ready") {
@@ -189,13 +187,16 @@ function useAudioRuntimeState(manager: AudioManager): {
       void retry();
     };
 
-    window.addEventListener("click", handleInteraction);
-    window.addEventListener("touchstart", handleInteraction);
-    window.addEventListener("keydown", handleInteraction);
-    window.addEventListener("pointerdown", handleInteraction);
-    window.addEventListener("mousedown", handleInteraction);
+    const cancel = afterPaint(() => {
+      window.addEventListener("click", handleInteraction);
+      window.addEventListener("touchstart", handleInteraction);
+      window.addEventListener("keydown", handleInteraction);
+      window.addEventListener("pointerdown", handleInteraction);
+      window.addEventListener("mousedown", handleInteraction);
+    });
 
     return () => {
+      cancel();
       window.removeEventListener("click", handleInteraction);
       window.removeEventListener("touchstart", handleInteraction);
       window.removeEventListener("keydown", handleInteraction);
@@ -209,6 +210,22 @@ function useAudioRuntimeState(manager: AudioManager): {
     controls: {
       retry,
     },
+  };
+}
+
+/**
+ * Starting audio creates the page's audio context, a long synchronous task. A runtime starts only after its first
+ * paint: the input that mounted it, even one still bubbling to `window`, must not hold that frame. A sound played
+ * sooner starts audio itself.
+ */
+function afterPaint(run: () => void): () => void {
+  let task: ReturnType<typeof setTimeout> | undefined;
+  const frame = requestAnimationFrame(() => {
+    task = setTimeout(run);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(task);
   };
 }
 

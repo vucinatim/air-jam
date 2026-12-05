@@ -100,7 +100,18 @@ describe("AudioManager", () => {
     expect(mocked.howlVolume).toHaveBeenCalled();
   });
 
-  it("recomputes loaded sound volume from platform settings", () => {
+  it("creates no sound, and so no audio context, until audio starts", async () => {
+    const audio = new AudioManager({
+      hit: { src: ["/sounds/hit.wav"] },
+    });
+    audio.load({ score: { src: ["/sounds/score.wav"] } });
+    expect(mocked.instances).toHaveLength(0);
+
+    await audio.init();
+    expect(mocked.instances).toHaveLength(2);
+  });
+
+  it("recomputes loaded sound volume from platform settings", async () => {
     mocked.howler.ctx.state = "running";
 
     const audio = new AudioManager({
@@ -111,6 +122,7 @@ describe("AudioManager", () => {
         category: "music",
       },
     });
+    await audio.init();
 
     audio.applyAudioLevels({
       volume: 0.4,
@@ -125,7 +137,7 @@ describe("AudioManager", () => {
     );
   });
 
-  it("unloads every owned sound and clears playback and manifest bookkeeping", () => {
+  it("unloads every owned sound and clears playback and manifest bookkeeping", async () => {
     mocked.howler.ctx.state = "running";
     const audio = new AudioManager({
       hit: { src: ["/sounds/hit.wav"], volume: 0.5, category: "music" },
@@ -136,6 +148,7 @@ describe("AudioManager", () => {
     const otherAudio = new AudioManager({
       ambient: { src: ["/sounds/ambient.wav"] },
     });
+    await otherAudio.init();
     const otherSound = mocked.instances[2];
 
     audio.destroy();

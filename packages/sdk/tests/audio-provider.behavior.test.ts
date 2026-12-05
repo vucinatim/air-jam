@@ -131,22 +131,16 @@ describe("AudioRuntime", () => {
       }),
       { wrapper, reactStrictMode: true },
     );
-    await act(async () => {});
-    expect(runtime.result.current.status).toBe("ready");
+    // The mounting frame loads nothing; audio starts after it paints.
+    expect(sounds.instances).toHaveLength(0);
+    await waitFor(() => expect(runtime.result.current.status).toBe("ready"));
     act(() => {
       expect(runtime.result.current.audio.play("hit")).toBe(1);
     });
-    expect(sounds.instances).toHaveLength(2);
-    expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
-    expect(sounds.instances[0].play).not.toHaveBeenCalled();
-    expect(sounds.instances[1].play).toHaveBeenCalledTimes(1);
-    expect(
-      sounds.instances.filter((sound) => sound.unload.mock.calls.length === 0),
-    ).toHaveLength(1);
+    expect(sounds.instances).toHaveLength(1);
+    expect(sounds.instances[0].play).toHaveBeenCalledTimes(1);
     runtime.unmount();
-    expect(
-      sounds.instances.every((sound) => sound.unload.mock.calls.length === 1),
-    ).toBe(true);
+    expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
   });
 
   it("replaces the manifest's sounds without remounting consumers", async () => {
@@ -165,15 +159,14 @@ describe("AudioRuntime", () => {
       () => ({ audio: hooks.useAudio<"hit">(), identity: useState({})[0] }),
       { wrapper },
     );
-    await act(async () => {});
+    await waitFor(() => expect(sounds.instances).toHaveLength(1));
     const identity = runtime.result.current.identity;
 
     currentManifest = { hit: { src: ["/sounds/new-hit.wav"] } };
     runtime.rerender();
-    await act(async () => {});
+    await waitFor(() => expect(sounds.instances).toHaveLength(2));
 
     expect(runtime.result.current.identity).toBe(identity);
-    expect(sounds.instances).toHaveLength(2);
     expect(sounds.instances[0].unload).toHaveBeenCalledTimes(1);
     expect(runtime.result.current.audio.play("hit")).toBe(1);
     expect(sounds.instances[1].play).toHaveBeenCalledTimes(1);
