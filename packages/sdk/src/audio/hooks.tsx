@@ -122,7 +122,7 @@ function useAudioRuntimeState<T extends string>(
     [manifest],
   );
   const [status, setStatus] = useState<AudioRuntimeStatus>(() =>
-    globalInitialized ? "ready" : "idle",
+    globalInitialized && platformSettingsReady ? "ready" : "idle",
   );
 
   const retry = useCallback(() => manager.init(), [manager]);
@@ -136,11 +136,12 @@ function useAudioRuntimeState<T extends string>(
 
   useEffect(() => {
     canPlay.current = platformSettingsReady;
-    if (!platformSettingsReady) {
-      return;
+    if (platformSettingsReady) {
+      manager.applyAudioLevels();
+      if (globalInitialized) setStatus("ready");
+    } else {
+      setStatus("idle");
     }
-
-    manager.applyAudioLevels();
   }, [manager, platformSettings.audio, platformSettingsReady]);
 
   useEffect(() => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostSessionProvider } from "../src/context/session-providers";
 import { resolveProjectRuntimeTopology } from "../src/runtime-topology";
@@ -256,6 +256,21 @@ describe("AudioRuntime", () => {
   // A frame that reloads itself (an edit, a restart) has no referrer; the
   // platform it answers is the one its topology declares.
   it("plays nothing in an embedded runtime until its declared platform's settings arrive", async () => {
+    const { hooks, wrapper: standalone } = await createWrapper();
+    const first = renderHook(
+      () => ({
+        audio: hooks.useAudio<"hit">(),
+        status: hooks.useAudioRuntimeStatus(),
+      }),
+      { wrapper: standalone },
+    );
+    act(() => {
+      first.result.current.audio.play("hit");
+    });
+    expect(first.result.current.status).toBe("ready");
+    first.unmount();
+    sounds.instances.length = 0;
+
     const originalParent = window.parent;
     const mockParent = {
       postMessage: vi.fn(),
@@ -265,7 +280,6 @@ describe("AudioRuntime", () => {
       value: mockParent,
     });
 
-    const hooks = await import("../src/audio/hooks");
     const { PlatformSettingsBoundary } =
       await import("../src/settings/platform-settings-runtime");
     const topology = resolveProjectRuntimeTopology({
@@ -285,12 +299,17 @@ describe("AudioRuntime", () => {
       });
 
     try {
+      const playOnReady = vi.fn();
       const runtime = renderHook(
-        () => ({
-          audio: hooks.useAudio<"hit">(),
-          status: hooks.useAudioRuntimeStatus(),
-          controls: hooks.useAudioRuntimeControls(),
-        }),
+        () => {
+          const audio = hooks.useAudio<"hit">();
+          const status = hooks.useAudioRuntimeStatus();
+          const controls = hooks.useAudioRuntimeControls();
+          useEffect(() => {
+            if (status === "ready") playOnReady(audio.play("hit"));
+          }, [audio, status]);
+          return { audio, status, controls };
+        },
         {
           wrapper,
         },
@@ -342,9 +361,7 @@ describe("AudioRuntime", () => {
       await waitFor(() => {
         expect(runtime.result.current.status).toBe("ready");
       });
-      act(() => {
-        expect(runtime.result.current.audio.play("hit")).toBe(1);
-      });
+      expect(playOnReady).toHaveBeenCalledExactlyOnceWith(1);
       expect(sounds.instances[0].volume).toHaveBeenCalledWith(
         expect.closeTo(0.18),
         1,
