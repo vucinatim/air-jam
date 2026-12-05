@@ -63,12 +63,15 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     number,
     { soundId: string; category: SoundCategory }
   > = new Map();
-  private audioSettings: AirJamAudioLevels = DEFAULT_SURFACE_SETTINGS.audio;
   private context: AudioContext | null = null;
   private onReadiness?: (ready: boolean) => void;
   private readonly reportReadiness = () => this.onReadiness?.(this.isReady());
 
-  constructor(private readonly manifest: SoundManifest) {}
+  constructor(
+    private readonly manifest: SoundManifest,
+    private readonly readAudioLevels: () => AirJamAudioLevels | null = () =>
+      DEFAULT_SURFACE_SETTINGS.audio,
+  ) {}
 
   public unload() {
     this.context?.removeEventListener("statechange", this.reportReadiness);
@@ -87,7 +90,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
   }
 
   public async init(): Promise<boolean> {
-    this.start();
+    if (!this.start()) return false;
     const context = Howler.ctx;
     if (!context || context.state === "closed") {
       return false;
@@ -97,13 +100,14 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       return true;
     }
 
-    const ready = new Promise<boolean>((resolve) => {
-      context.addEventListener("statechange", () => resolve(this.isReady()), {
-        once: true,
-      });
-    });
-    howler._autoResume();
-    return ready;
+    // Explicit retry needs the browser's result. Howler's automatic resume
+    // does not expose a failed request to its caller.
+    try {
+      await context.resume();
+      return this.isReady();
+    } catch {
+      return false;
+    }
   }
 
   public isReady(): boolean {
@@ -124,13 +128,14 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     return () => window.clearTimeout(timeout);
   }
 
-  private start() {
-    if (this.sounds.size > 0) return;
+  private start(): AirJamAudioLevels | null {
+    const audioLevels = this.readAudioLevels();
+    if (!audioLevels || this.sounds.size > 0) return audioLevels;
 
     const entries = Object.entries(this.manifest);
     if (entries.length === 0) {
       this.reportReadiness();
-      return;
+      return audioLevels;
     }
 
     // Keep Howler's sample-rate workaround on touch devices, including iPads in desktop mode.
@@ -141,10 +146,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       const category = detectSoundCategory(config);
 
       const baseVolume = config.volume ?? 1;
-      const effectiveVolume = effectiveAudioVolume(
-        this.audioSettings,
-        category,
-      );
+      const effectiveVolume = effectiveAudioVolume(audioLevels, category);
 
       const sound = new Howl({
         src: config.src,
@@ -162,11 +164,12 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     this.context = Howler.ctx;
     this.context?.addEventListener("statechange", this.reportReadiness);
     this.reportReadiness();
+    return audioLevels;
   }
 
-  public applyAudioLevels(settings: AirJamAudioLevels) {
-    this.audioSettings = settings;
-
+  public applyAudioLevels() {
+    const settings = this.readAudioLevels();
+    if (!settings) return;
     this.activeSoundIds.forEach((info, howlSoundId) => {
       const sound = this.sounds.get(info.soundId);
       if (!sound) {
@@ -217,7 +220,8 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     fadeInMs?: number,
     onEnd?: (soundId: number) => void,
   ): number | null {
-    this.start();
+    const audioLevels = this.start();
+    if (!audioLevels) return null;
 
     const sound = this.sounds.get(id);
     if (!sound) {
@@ -234,7 +238,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     const config = this.manifest[id];
     const category = detectSoundCategory(config);
     const baseVolume = config.volume ?? 1;
-    const effectiveVolume = effectiveAudioVolume(this.audioSettings, category);
+    const effectiveVolume = effectiveAudioVolume(audioLevels, category);
     const finalVolume =
       volume !== undefined
         ? volume * effectiveVolume
@@ -333,7 +337,8 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
       return;
     }
 
-    if (durationMs <= 0) {
+    const audioLevels = this.readAudioLevels();
+    if (!audioLevels || durationMs <= 0) {
       sound.stop(soundId);
       this.activeSoundIds.delete(soundId);
       return;
@@ -342,7 +347,7 @@ export class AudioManager<T extends string = string> implements AudioHandle<T> {
     const config = this.manifest[id];
     const fromVolume =
       (config.volume ?? 1) *
-      effectiveAudioVolume(this.audioSettings, detectSoundCategory(config));
+      effectiveAudioVolume(audioLevels, detectSoundCategory(config));
 
     sound.fade(fromVolume, 0, durationMs, soundId);
     globalThis.setTimeout(() => {

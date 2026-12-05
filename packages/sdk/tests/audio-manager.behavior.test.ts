@@ -80,22 +80,27 @@ describe("AudioManager", () => {
   it("recomputes loaded sound volume from platform settings", () => {
     mocked.howler.ctx.state = "running";
 
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"], volume: 0.5 },
-      music: {
-        src: ["/sounds/music.mp3"],
-        volume: 0.75,
-        category: "music",
+    let audioLevels = { volume: 1, music: 1, effects: 1 };
+    const audio = new AudioManager(
+      {
+        hit: { src: ["/sounds/hit.wav"], volume: 0.5 },
+        music: {
+          src: ["/sounds/music.mp3"],
+          volume: 0.75,
+          category: "music",
+        },
       },
-    });
+      () => audioLevels,
+    );
 
     audio.play("hit");
     mocked.howlVolume.mockClear();
-    audio.applyAudioLevels({
+    audioLevels = {
       volume: 0.4,
       music: 0.5,
       effects: 0.25,
-    });
+    };
+    audio.applyAudioLevels();
 
     expect(mocked.howlVolume).toHaveBeenCalledWith(0.05, 101);
     expect(mocked.howlVolume).toHaveBeenCalledWith(0.05);
@@ -104,10 +109,13 @@ describe("AudioManager", () => {
 
   it("unloads only owned sounds and clears active playback", () => {
     mocked.howler.ctx.state = "running";
-    const audio = new AudioManager({
-      hit: { src: ["/sounds/hit.wav"], volume: 0.5, category: "music" },
-      score: { src: ["/sounds/score.wav"] },
-    });
+    const audio = new AudioManager(
+      {
+        hit: { src: ["/sounds/hit.wav"], volume: 0.5, category: "music" },
+        score: { src: ["/sounds/score.wav"] },
+      },
+      () => ({ volume: 1, music: 1, effects: 1 }),
+    );
     audio.play("hit");
     const ownedSounds = [...mocked.instances];
     const otherAudio = new AudioManager({
@@ -125,11 +133,7 @@ describe("AudioManager", () => {
     expect(otherSound.unload).not.toHaveBeenCalled();
 
     mocked.howlVolume.mockClear();
-    audio.applyAudioLevels({
-      volume: 1,
-      music: 1,
-      effects: 1,
-    });
+    audio.applyAudioLevels();
     expect(mocked.howlVolume).not.toHaveBeenCalled();
 
     expect(audio.play("hit")).toBe(101);
