@@ -48,13 +48,6 @@ export const RoomQrCode = ({
     }
   }, [trimmed, errorCorrectionLevel]);
 
-  if (!trimmed)
-    return (
-      <p className="max-w-xs text-center text-sm">
-        {PHONE_JOIN_UNAVAILABLE_MESSAGE}
-      </p>
-    );
-
   return (
     <div
       className={className}
@@ -86,8 +79,11 @@ export const RoomQrCode = ({
           <path d={qr.path} fill={foregroundColor} />
         </svg>
       ) : (
-        <div className="flex h-full w-full items-center justify-center rounded-md bg-black/15 text-xs text-white/70">
-          QR unavailable
+        <div
+          className="flex h-full w-full items-center justify-center rounded-md p-2 text-center text-xs leading-tight"
+          style={{ backgroundColor, color: foregroundColor }}
+        >
+          {trimmed ? "QR unavailable" : PHONE_JOIN_UNAVAILABLE_MESSAGE}
         </div>
       )}
     </div>

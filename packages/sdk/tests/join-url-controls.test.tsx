@@ -6,6 +6,7 @@ import { buildArcadeGameIframeSrc } from "../src/arcade/url";
 import { JoinUrlActionButtons } from "../src/components/join-url-action-buttons";
 import { JoinUrlControls } from "../src/components/join-url-controls";
 import { JoinUrlField } from "../src/components/join-url-field";
+import { PHONE_JOIN_UNAVAILABLE_MESSAGE } from "../src/core/phone-join-url";
 
 describe("join url controls", () => {
   afterEach(() => {
@@ -41,10 +42,10 @@ describe("join url controls", () => {
       expect(
         screen.getByPlaceholderText("Generating join link..."),
       ).toBeTruthy();
-      expect(screen.queryByText(/Phones cannot join/)).toBeNull();
+      expect(screen.queryByText(PHONE_JOIN_UNAVAILABLE_MESSAGE)).toBeNull();
 
       rerender(<Component value="" status="unavailable" />);
-      expect(screen.getByText(/Phones cannot join/)).toBeTruthy();
+      expect(screen.getByText(PHONE_JOIN_UNAVAILABLE_MESSAGE)).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
     },
   );

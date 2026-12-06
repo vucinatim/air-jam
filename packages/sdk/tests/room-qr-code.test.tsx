@@ -27,11 +27,21 @@ it("shows QR unavailable when a value exceeds QR capacity", () => {
   expect(markup).not.toContain("<svg");
 });
 
-it("never renders a QR for a loopback URL supplied directly by a game", () => {
+it("keeps the game's QR size and colours when a loopback URL prevents phone join", () => {
   const markup = renderToStaticMarkup(
-    <RoomQrCode value="http://127.0.0.1:3000/controller?room=ABCD" />,
+    <RoomQrCode
+      value="http://127.0.0.1:3000/controller?room=ABCD"
+      size={120}
+      backgroundColor="#303a4d"
+      foregroundColor="#eff3ff"
+      className="game-qr"
+      style={{ margin: 8 }}
+    />,
   );
   expect(markup).not.toContain("<svg");
   expect(markup).not.toContain("127.0.0.1");
-  expect(markup).toContain("only this computer can open");
+  expect(markup).toContain("Play it in the Air Jam app");
+  expect(markup).toContain('class="game-qr"');
+  expect(markup).toContain('style="width:120px;height:120px;margin:8px"');
+  expect(markup).toContain('style="background-color:#303a4d;color:#eff3ff"');
 });
