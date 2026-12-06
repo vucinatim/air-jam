@@ -54,6 +54,9 @@ runtime’s resolved levels rather than drawing their own sound controls.
 Loading keeps the neutral join-link placeholder; unavailable reach shows the short
 explanation without an address or QR.
 
+`RoomQrCode` keeps its square and QR colours when it shows a message for an
+unreachable address or an encoding failure.
+
 For shared behavior, prefer the headless hooks:
 
 1. `useHostJoinControls`

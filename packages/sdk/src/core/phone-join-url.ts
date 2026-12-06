@@ -1,5 +1,5 @@
 export const PHONE_JOIN_UNAVAILABLE_MESSAGE =
-  "Phones cannot join from an address only this computer can open.";
+  "Phones can't reach this address. Play it in the Air Jam app, or open it at a public address, to join by phone.";
 
 export const resolvePhoneJoinUrl = (
   value: string | null | undefined,
