@@ -17,12 +17,12 @@ export const TEAMS: Record<
 > = {
   team1: {
     id: "team1",
-    label: "Sołaris",
+    label: "Solaris",
     color: pongTheme.colors.team1,
   },
   team2: {
     id: "team2",
-    label: "Nebułon",
+    label: "Nebulon",
     color: pongTheme.colors.team2,
   },
 };
