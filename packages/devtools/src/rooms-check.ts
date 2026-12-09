@@ -204,36 +204,67 @@ const wait = (milliseconds: number) =>
 const sameCount = (left: number, right: number) =>
   left % PRESS_COUNTER_SIZE === right % PRESS_COUNTER_SIZE;
 
+/** How long presses and state may still arrive after a scenario's window closes. */
+const DRAIN_DEADLINE_MS = 15_000;
+
+/** Waits until `settled` holds or the drain deadline passes, and returns its last answer. */
+const drain = async <Outcome>(
+  read: () => Outcome,
+  settled: (outcome: Outcome) => boolean,
+) => {
+  const deadline = Date.now() + DRAIN_DEADLINE_MS;
+  let outcome = read();
+  while (!settled(outcome) && Date.now() < deadline) {
+    await wait(50);
+    outcome = read();
+  }
+  return outcome;
+};
+
 /**
  * Tap-to-host times for presses made between `from` and `to`. A host counts
  * presses from the first state it saw, so counts are matched within the
- * counter's wrap; a press is lost when no host saw it within a second.
+ * counter's wrap, in order; a press still travelling when the window closes
+ * counts by its latency, and only one that never arrives is lost.
  */
-const measureInput = (
+const measureInput = async (
   host: Device,
   phones: readonly Phone[],
   from: number,
   to: number,
 ) => {
-  const latencies: number[] = [];
-  let pressed = 0;
-  let lost = 0;
-  for (const phone of phones) {
-    const received = host
-      .since("received", from)
-      .filter((event) => event.seat === phone.seat);
-    for (const press of phone.device.since("pressed", from, to)) {
-      pressed += 1;
-      const arrival = received.find(
-        (event) =>
-          event.at >= press.at &&
-          event.at - press.at < 1_000 &&
-          sameCount(event.presses, press.presses),
-      );
-      if (arrival) latencies.push(arrival.at - press.at);
-      else lost += 1;
+  const match = () => {
+    const latencies: number[] = [];
+    let pressed = 0;
+    let lost = 0;
+    for (const phone of phones) {
+      const received = host
+        .since("received", from)
+        .filter((event) => event.seat === phone.seat);
+      let next = 0;
+      for (const press of phone.device.since("pressed", from, to)) {
+        pressed += 1;
+        const index = received.findIndex(
+          (event, position) =>
+            position >= next &&
+            event.at >= press.at &&
+            sameCount(event.presses, press.presses),
+        );
+        const arrival = received[index];
+        if (!arrival) {
+          lost += 1;
+          continue;
+        }
+        latencies.push(arrival.at - press.at);
+        next = index + 1;
+      }
     }
-  }
+    return { pressed, lost, latencies };
+  };
+  const { pressed, lost, latencies } = await drain(
+    match,
+    (outcome) => outcome.lost === 0,
+  );
   return { pressed, lost, latency: summarizeLatency(latencies) };
 };
 
@@ -253,9 +284,10 @@ const measureState = (host: Device, phones: readonly Phone[], from: number) => {
 
 /**
  * Fails unless every phone saw the match facts of the last tick the host
- * published before `to`, as each player's screen must.
+ * published before `to`, as each player's screen must; state still
+ * travelling when the window closes may arrive.
  */
-const requireState = (
+const requireState = async (
   host: Device,
   phones: readonly Phone[],
   from: number,
@@ -266,12 +298,16 @@ const requireState = (
     .filter((event) => event.at <= to)
     .at(-1);
   if (!settled) throw new ScenarioFailure("The host published no state.");
-  const behind = phones.filter(
-    (phone) =>
-      !phone.device
-        .since("state", from)
-        .some((event) => event.tick >= settled.tick),
-  ).length;
+  const behind = await drain(
+    () =>
+      phones.filter(
+        (phone) =>
+          !phone.device
+            .since("state", from)
+            .some((event) => event.tick >= settled.tick),
+      ).length,
+    (count) => count === 0,
+  );
   if (behind > 0)
     throw new ScenarioFailure(
       `${behind} of ${phones.length} phones never saw the host's state.`,
@@ -316,13 +352,13 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     const room = await openRoom(fleet, { phones: 1, statesPerSecond: 20 });
     const from = sharedNow();
     await wait(2_000);
-    const to = sharedNow() - 500;
-    const input = measureInput(room.host, room.phones, from, to);
+    const to = sharedNow();
+    const input = await measureInput(room.host, room.phones, from, to);
     if (input.pressed === 0 || input.lost > 0)
       throw new ScenarioFailure(
         `${input.lost} of ${input.pressed} presses never reached the host.`,
       );
-    requireState(room.host, room.phones, from, to);
+    await requireState(room.host, room.phones, from, to);
     return {
       roomOpenMs: room.openMs,
       phoneJoinMs: room.joinMs[0],
@@ -449,11 +485,11 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       );
     if (seatDropped(room.host, phone.seat, stalledAt))
       throw new ScenarioFailure("The host saw the seat drop during the stall.");
-    const input = measureInput(
+    const input = await measureInput(
       room.host,
       [phone],
       resumedAt + 1_500,
-      sharedNow() - 500,
+      sharedNow(),
     );
     if (input.pressed === 0 || input.lost > 0)
       throw new ScenarioFailure(
@@ -604,13 +640,13 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     const room = await openRoom(fleet, { phones: 16, statesPerSecond: 20 });
     const from = sharedNow();
     await wait(options.crowdDurationMs);
-    const to = sharedNow() - 500;
-    const input = measureInput(room.host, room.phones, from, to);
+    const to = sharedNow();
+    const input = await measureInput(room.host, room.phones, from, to);
     if (input.lost > 0)
       throw new ScenarioFailure(
         `${input.lost} of ${input.pressed} presses never reached the host.`,
       );
-    requireState(room.host, room.phones, from, to);
+    await requireState(room.host, room.phones, from, to);
     return {
       phoneJoinMs: summarizeLatency(room.joinMs),
       input: input.latency,

@@ -34,9 +34,9 @@ things in the public packages are its executable form and win over this text:
    window that starts once every admitted room has its phones, reports
    latency by minute, and counts how each host was answered: a host queued
    or refused above the cap is reported, one left without an answer fails
-   the check. A press still travelling when the window closes counts by its
-   latency; only one that never arrives is lost. A failed load still
-   reports what it measured.
+   the check. In every scenario, a press or state still travelling when the
+   window closes counts by its latency; only one that never arrives is lost.
+   A failed load still reports what it measured.
 
 ## Addressing
 
