@@ -56,8 +56,12 @@ export const deviceCommandSchema = z.discriminatedUnion("type", [
     phonesPerRoom: z.number().int().min(1).max(16),
     inputsPerSecond: z.number().positive(),
     statesPerSecond: z.number().nonnegative(),
-    durationMs: z.number().int().positive(),
   }),
+  /**
+   * Every load worker has its rooms: measure them together from `from` until
+   * `until` on the shared clock, counting minutes from `from`.
+   */
+  z.object({ type: z.literal("measure"), from: z.number(), until: z.number() }),
 ]);
 export type DeviceCommand = z.infer<typeof deviceCommandSchema>;
 
@@ -69,6 +73,7 @@ const statusSchema = z.object({
 export const latencySummarySchema = z.object({
   count: z.number(),
   medianMs: z.number().nullable(),
+  p95Ms: z.number().nullable(),
   p99Ms: z.number().nullable(),
   maximumMs: z.number().nullable(),
 });
@@ -84,16 +89,51 @@ const trafficSchema = z.object({
 });
 export type RoomTraffic = z.infer<typeof trafficSchema>;
 
-export const loadResultSchema = z.object({
-  roomsOpened: z.number(),
+/**
+ * How many samples fell on each whole millisecond, as `[ms, count]` pairs:
+ * exact to the millisecond and mergeable across workers, however long the run.
+ */
+const latencyHistogramSchema = z.array(z.tuple([z.number(), z.number()]));
+export type LatencyHistogram = z.infer<typeof latencyHistogramSchema>;
+
+/** One minute of the measured window, counted from its start. */
+const loadMinuteSchema = z.object({
+  /** Tap to host, by when the press was made. */
+  input: latencyHistogramSchema,
+  /** Host's publish to each phone, by when the phone received it. */
+  state: latencyHistogramSchema,
+  pressesSent: z.number(),
+  pressesLost: z.number(),
+});
+export type LoadMinute = z.infer<typeof loadMinuteSchema>;
+
+/** A load host's first answer from the room server. */
+export const admissionSchema = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("opened") }),
+  z.object({ outcome: z.literal("queued"), position: z.number() }),
+  /** Closed or told to come back later, with the room's reason when it gave one. */
+  z.object({ outcome: z.literal("refused"), reason: z.string().nullable() }),
+  /** No answer within the open deadline: a stall, not a decision. */
+  z.object({ outcome: z.literal("unanswered") }),
+]);
+export type Admission = z.infer<typeof admissionSchema>;
+
+/** A load worker has opened what it could and waits for the shared window. */
+export const loadReadySchema = z.object({
+  admissions: z.array(admissionSchema),
   phonesJoined: z.number(),
   roomOpenMs: z.array(z.number()),
   phoneJoinMs: z.array(z.number()),
-  /** Tap to host, per press, measured within the worker on one clock. */
-  inputLatencyMs: z.array(z.number()),
-  pressesSent: z.number(),
-  pressesLost: z.number(),
-  stateLatencyMs: z.array(z.number()),
+});
+export type LoadReady = z.infer<typeof loadReadySchema>;
+
+export const loadResultSchema = z.object({
+  /** When this worker began and stopped measuring, on the shared clock. */
+  measuredFrom: z.number(),
+  measuredTo: z.number(),
+  /** Sessions of admitted rooms that left `open` while measuring. */
+  interruptions: z.number(),
+  minutes: z.array(loadMinuteSchema),
   /** Joined phones whose copy did not end equal to what their host last published. */
   phonesWithoutState: z.number(),
   traffic: trafficSchema,
@@ -154,6 +194,11 @@ export const deviceEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("published"), at: z.number(), tick: z.number() }),
   z.object({ type: z.literal("state"), at: z.number(), tick: z.number() }),
+  z.object({
+    type: z.literal("ready"),
+    at: z.number(),
+    ready: loadReadySchema,
+  }),
   z.object({
     type: z.literal("load"),
     at: z.number(),
@@ -221,23 +266,38 @@ export interface RoomsCheckReport {
 export const sharedNow = (): number =>
   performance.timeOrigin + performance.now();
 
-export const summarizeLatency = (
-  samples: readonly number[],
+export const summarizeLatency = (samples: readonly number[]): LatencySummary =>
+  summarizeHistogram(samples.map((sample) => [sample, 1]));
+
+/** Median, p95, p99 and maximum of samples counted as `[ms, count]` pairs. */
+export const summarizeHistogram = (
+  histogram: LatencyHistogram,
 ): LatencySummary => {
-  if (samples.length === 0)
-    return { count: 0, medianMs: null, p99Ms: null, maximumMs: null };
-  const sorted = [...samples].sort((left, right) => left - right);
-  const at = (fraction: number) =>
-    round(
-      sorted[
-        Math.min(sorted.length - 1, Math.floor(fraction * sorted.length))
-      ] ?? 0,
-    );
+  const sorted = [...histogram].sort(([left], [right]) => left - right);
+  const count = sorted.reduce((sum, [, times]) => sum + times, 0);
+  if (count === 0)
+    return {
+      count: 0,
+      medianMs: null,
+      p95Ms: null,
+      p99Ms: null,
+      maximumMs: null,
+    };
+  const at = (fraction: number) => {
+    const rank = Math.min(count - 1, Math.floor(fraction * count));
+    let seen = 0;
+    for (const [value, times] of sorted) {
+      seen += times;
+      if (seen > rank) return round(value);
+    }
+    return round(sorted.at(-1)?.[0] ?? 0);
+  };
   return {
-    count: sorted.length,
+    count,
     medianMs: at(0.5),
+    p95Ms: at(0.95),
     p99Ms: at(0.99),
-    maximumMs: round(sorted.at(-1) ?? 0),
+    maximumMs: round(sorted.at(-1)?.[0] ?? 0),
   };
 };
 

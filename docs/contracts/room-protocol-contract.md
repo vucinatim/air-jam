@@ -27,10 +27,16 @@ things in the public packages are its executable form and win over this text:
    owns the client rules below.
 5. `airjam rooms check <url>`: the acceptance scenarios any rooms origin
    must pass. A gated origin takes the page's `--origin`, a
-   `--host-credential-command` run once for each host that opens a room,
-   and `--connections-per-minute` under its per-address limit; every
-   connection that fails to open or closes unasked is reported with its
-   HTTP status, error or close code.
+   `--host-credential-command` run for each host connection, since a grant
+   opens one, and `--connections-per-minute` under its per-address limit;
+   every connection that fails to open or closes unasked is reported with
+   its HTTP status, error or close code. Its load scenario measures one
+   window that starts once every admitted room has its phones, reports
+   latency by minute, and counts how each host was answered: a host queued
+   or refused above the cap is reported, one left without an answer fails
+   the check. In every scenario, a press or state still travelling when the
+   window closes counts by its latency; only one that never arrives is lost.
+   A failed load still reports what it measured.
 
 ## Addressing
 

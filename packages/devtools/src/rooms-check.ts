@@ -10,7 +10,10 @@ import {
 import {
   DEFAULT_ROOMS_CHECK_SCENARIOS,
   sharedNow,
+  summarizeHistogram,
   summarizeLatency,
+  type Admission,
+  type LoadReady,
   type LoadResult,
   type RoomsCheckReport,
   type RoomsCheckScenario,
@@ -66,6 +69,10 @@ const PRESS_COUNTER_SIZE = 128;
 const OPEN_DEADLINE_MS = 15_000;
 /** Long enough for any connection to get its grant, however slowly the check paces opens. */
 const GRANT_DEADLINE_MS = 30 * 60_000;
+/** A load worker's settle, comparison and report after its window ends. */
+const SETTLE_DEADLINE_MS = 30_000;
+/** How far ahead the shared load window opens, so every worker has it before it starts. */
+const MEASURE_LEAD_MS = 2_000;
 /** Bytes of TLS, WebSocket and TCP/IP framing around each message, as the hosting plan measured. */
 const WIRE_FRAMING_BYTES = 78;
 const HOUR_MS = 3_600_000;
@@ -199,42 +206,79 @@ const wait = (milliseconds: number) =>
 const sameCount = (left: number, right: number) =>
   left % PRESS_COUNTER_SIZE === right % PRESS_COUNTER_SIZE;
 
+/** How long presses and state may still arrive after a scenario's window closes. */
+const DRAIN_DEADLINE_MS = 15_000;
+
+/** Waits until `settled` holds or the drain deadline passes, and returns its last answer. */
+const drain = async <Outcome>(
+  read: () => Outcome,
+  settled: (outcome: Outcome) => boolean,
+) => {
+  const deadline = Date.now() + DRAIN_DEADLINE_MS;
+  let outcome = read();
+  while (!settled(outcome) && Date.now() < deadline) {
+    await wait(50);
+    outcome = read();
+  }
+  return outcome;
+};
+
 /**
  * Tap-to-host times for presses made between `from` and `to`. A host counts
  * presses from the first state it saw, so counts are matched within the
- * counter's wrap; a press is lost when no host saw it within a second.
+ * counter's wrap, in order; a press still travelling when the window closes
+ * counts by its latency, and only one that never arrives is lost.
  */
-const measureInput = (
+const measureInput = async (
   host: Device,
   phones: readonly Phone[],
   from: number,
   to: number,
 ) => {
-  const latencies: number[] = [];
-  let pressed = 0;
-  let lost = 0;
-  for (const phone of phones) {
-    const received = host
-      .since("received", from)
-      .filter((event) => event.seat === phone.seat);
-    for (const press of phone.device.since("pressed", from, to)) {
-      pressed += 1;
-      const arrival = received.find(
-        (event) =>
-          event.at >= press.at &&
-          event.at - press.at < 1_000 &&
-          sameCount(event.presses, press.presses),
-      );
-      if (arrival) latencies.push(arrival.at - press.at);
-      else lost += 1;
+  const match = () => {
+    const latencies: number[] = [];
+    let pressed = 0;
+    let lost = 0;
+    for (const phone of phones) {
+      const received = host
+        .since("received", from)
+        .filter((event) => event.seat === phone.seat);
+      let next = 0;
+      for (const press of phone.device.since("pressed", from, to)) {
+        pressed += 1;
+        const index = received.findIndex(
+          (event, position) =>
+            position >= next &&
+            event.at >= press.at &&
+            sameCount(event.presses, press.presses),
+        );
+        const arrival = received[index];
+        if (!arrival) {
+          lost += 1;
+          continue;
+        }
+        latencies.push(arrival.at - press.at);
+        next = index + 1;
+      }
     }
-  }
+    return { pressed, lost, latencies };
+  };
+  const { pressed, lost, latencies } = await drain(
+    match,
+    (outcome) => outcome.lost === 0,
+  );
   return { pressed, lost, latency: summarizeLatency(latencies) };
 };
 
-const measureState = (host: Device, phones: readonly Phone[], from: number) => {
+/** Latency of every state the host published inside the window, however late it arrived. */
+const measureState = (
+  host: Device,
+  phones: readonly Phone[],
+  from: number,
+  to: number,
+) => {
   const published = new Map(
-    host.since("published", from).map((event) => [event.tick, event.at]),
+    host.since("published", from, to).map((event) => [event.tick, event.at]),
   );
   return summarizeLatency(
     phones.flatMap((phone) =>
@@ -248,9 +292,10 @@ const measureState = (host: Device, phones: readonly Phone[], from: number) => {
 
 /**
  * Fails unless every phone saw the match facts of the last tick the host
- * published before `to`, as each player's screen must.
+ * published before `to`, as each player's screen must; state still
+ * travelling when the window closes may arrive.
  */
-const requireState = (
+const requireState = async (
   host: Device,
   phones: readonly Phone[],
   from: number,
@@ -261,12 +306,16 @@ const requireState = (
     .filter((event) => event.at <= to)
     .at(-1);
   if (!settled) throw new ScenarioFailure("The host published no state.");
-  const behind = phones.filter(
-    (phone) =>
-      !phone.device
-        .since("state", from)
-        .some((event) => event.tick >= settled.tick),
-  ).length;
+  const behind = await drain(
+    () =>
+      phones.filter(
+        (phone) =>
+          !phone.device
+            .since("state", from)
+            .some((event) => event.tick >= settled.tick),
+      ).length,
+    (count) => count === 0,
+  );
   if (behind > 0)
     throw new ScenarioFailure(
       `${behind} of ${phones.length} phones never saw the host's state.`,
@@ -311,18 +360,18 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     const room = await openRoom(fleet, { phones: 1, statesPerSecond: 20 });
     const from = sharedNow();
     await wait(2_000);
-    const to = sharedNow() - 500;
-    const input = measureInput(room.host, room.phones, from, to);
+    const to = sharedNow();
+    const input = await measureInput(room.host, room.phones, from, to);
     if (input.pressed === 0 || input.lost > 0)
       throw new ScenarioFailure(
         `${input.lost} of ${input.pressed} presses never reached the host.`,
       );
-    requireState(room.host, room.phones, from, to);
+    await requireState(room.host, room.phones, from, to);
     return {
       roomOpenMs: room.openMs,
       phoneJoinMs: room.joinMs[0],
       input: input.latency,
-      state: measureState(room.host, room.phones, from),
+      state: measureState(room.host, room.phones, from, to),
     };
   },
 
@@ -444,11 +493,11 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       );
     if (seatDropped(room.host, phone.seat, stalledAt))
       throw new ScenarioFailure("The host saw the seat drop during the stall.");
-    const input = measureInput(
+    const input = await measureInput(
       room.host,
       [phone],
       resumedAt + 1_500,
-      sharedNow() - 500,
+      sharedNow(),
     );
     if (input.pressed === 0 || input.lost > 0)
       throw new ScenarioFailure(
@@ -599,21 +648,28 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     const room = await openRoom(fleet, { phones: 16, statesPerSecond: 20 });
     const from = sharedNow();
     await wait(options.crowdDurationMs);
-    const to = sharedNow() - 500;
-    const input = measureInput(room.host, room.phones, from, to);
+    const to = sharedNow();
+    const input = await measureInput(room.host, room.phones, from, to);
     if (input.lost > 0)
       throw new ScenarioFailure(
         `${input.lost} of ${input.pressed} presses never reached the host.`,
       );
-    requireState(room.host, room.phones, from, to);
+    await requireState(room.host, room.phones, from, to);
     return {
       phoneJoinMs: summarizeLatency(room.joinMs),
       input: input.latency,
-      state: measureState(room.host, room.phones, from),
+      state: measureState(room.host, room.phones, from, to),
     };
   },
 
-  /** Many rooms at once: the numbers a hosting decision needs. */
+  /**
+   * Many rooms at once: the numbers a hosting decision needs. Every worker
+   * opens its rooms first; the measured window starts once all have, so it
+   * is time with every admitted room and phone active together. Hosts the
+   * server queues or turns away are counted, not failed: a deliberate answer
+   * above the cap is the behaviour under check. Silence fails, and so does an
+   * admitted room or phone that is not open throughout the whole window.
+   */
   load: async ({ fleet, options }) => {
     const { rooms, phonesPerRoom, durationMs, workers } = options.load;
     const shares = Array.from(
@@ -621,40 +677,49 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       (_, index) =>
         Math.floor(rooms / workers) + (index < rooms % workers ? 1 : 0),
     ).filter((share) => share > 0);
+    const loadWorkers = shares.map((share, index) => {
+      const worker = fleet.device(`load worker ${index + 1}`);
+      worker.send({
+        type: "load",
+        link: fleet.link,
+        credentialCommand: fleet.hostCredentialCommand,
+        rooms: share,
+        phonesPerRoom,
+        inputsPerSecond: 30,
+        statesPerSecond: 20,
+      });
+      return worker;
+    });
+    const ready = await Promise.all(
+      loadWorkers.map((worker) =>
+        worker.until(
+          (event) => (event.type === "ready" ? event.ready : undefined),
+          "opening its rooms",
+          GRANT_DEADLINE_MS,
+        ),
+      ),
+    );
+    const from = sharedNow() + MEASURE_LEAD_MS;
+    for (const worker of loadWorkers)
+      worker.send({ type: "measure", from, until: from + durationMs });
     const results = await Promise.all(
-      shares.map((share, index) => {
-        const worker = fleet.device(`load worker ${index + 1}`);
-        worker.send({
-          type: "load",
-          link: fleet.link,
-          credentialCommand: fleet.hostCredentialCommand,
-          rooms: share,
-          phonesPerRoom,
-          inputsPerSecond: 30,
-          statesPerSecond: 20,
-          durationMs,
-        });
-        return worker.until(
-          (event) =>
-            event.type === "load" || event.type === "failed"
-              ? event
-              : undefined,
-          "finishing its rooms",
-          GRANT_DEADLINE_MS + durationMs,
-        );
-      }),
+      loadWorkers.map((worker) =>
+        worker.until(
+          (event) => (event.type === "load" ? event.result : undefined),
+          "measuring its rooms",
+          durationMs + SETTLE_DEADLINE_MS,
+        ),
+      ),
     );
-    return summarizeLoad(
-      results.map((event) => {
-        if (event.type === "failed") throw new ScenarioFailure(event.message);
-        return event.result;
-      }),
-      { rooms, phonesPerRoom, durationMs },
-    );
+    return summarizeLoad(ready, results, { rooms, phonesPerRoom, durationMs });
   },
 };
 
+const sum = <Item>(items: readonly Item[], value: (item: Item) => number) =>
+  items.reduce((total, item) => total + value(item), 0);
+
 const summarizeLoad = (
+  ready: readonly LoadReady[],
   results: readonly LoadResult[],
   {
     rooms,
@@ -662,46 +727,77 @@ const summarizeLoad = (
     durationMs,
   }: { rooms: number; phonesPerRoom: number; durationMs: number },
 ) => {
-  const total = <Key extends keyof LoadResult>(key: Key) =>
-    results.reduce((sum, result) => sum + (result[key] as number), 0);
-  const all = (
-    key: "roomOpenMs" | "phoneJoinMs" | "inputLatencyMs" | "stateLatencyMs",
-  ) => results.flatMap((result) => result[key]);
-  const traffic = results.reduce(
-    (sum, result) => ({
-      messagesIn: sum.messagesIn + result.traffic.messagesIn,
-      bytesIn: sum.bytesIn + result.traffic.bytesIn,
-      messagesOut: sum.messagesOut + result.traffic.messagesOut,
-      bytesOut: sum.bytesOut + result.traffic.bytesOut,
-    }),
-    { messagesIn: 0, bytesIn: 0, messagesOut: 0, bytesOut: 0 },
+  const admissions = ready.flatMap((worker) => worker.admissions);
+  const answered = (outcome: Admission["outcome"]) =>
+    admissions.filter((admission) => admission.outcome === outcome).length;
+  const refused: Record<string, number> = {};
+  for (const admission of admissions)
+    if (admission.outcome === "refused") {
+      const reason = admission.reason ?? "no reason";
+      refused[reason] = (refused[reason] ?? 0) + 1;
+    }
+  const roomsOpened = answered("opened");
+  const unanswered = answered("unanswered");
+  const phonesJoined = sum(ready, (worker) => worker.phonesJoined);
+  const minuteCount = Math.max(
+    0,
+    ...results.map(({ minutes }) => minutes.length),
   );
-  const roomHours = (total("roomsOpened") * durationMs) / HOUR_MS;
+  const minutes = Array.from({ length: minuteCount }, (_, index) => {
+    const parts = results.flatMap(({ minutes }) => minutes[index] ?? []);
+    return {
+      input: parts.flatMap((part) => part.input),
+      state: parts.flatMap((part) => part.state),
+      pressesSent: sum(parts, (part) => part.pressesSent),
+      pressesLost: sum(parts, (part) => part.pressesLost),
+    };
+  });
+  const pressesSent = sum(minutes, (minute) => minute.pressesSent);
+  const pressesLost = sum(minutes, (minute) => minute.pressesLost);
+  const phonesWithoutState = sum(
+    results,
+    (result) => result.phonesWithoutState,
+  );
+  // Every worker measured inside this window: the time all were active together.
+  const heldFrom = Math.max(...results.map((result) => result.measuredFrom));
+  const heldTo = Math.min(...results.map((result) => result.measuredTo));
+  const heldMs = Math.max(0, heldTo - heldFrom);
+  const interruptions = sum(results, (result) => result.interruptions);
+  const traffic = {
+    messagesIn: sum(results, (result) => result.traffic.messagesIn),
+    messagesOut: sum(results, (result) => result.traffic.messagesOut),
+    bytesOut: sum(results, (result) => result.traffic.bytesOut),
+  };
+  const roomHours = (roomsOpened * heldMs) / HOUR_MS;
   const perRoomHour = (value: number) =>
     roomHours === 0 ? null : Math.round(value / roomHours);
-  const roomsOpened = total("roomsOpened");
-  const phonesJoined = total("phonesJoined");
-  const pressesLost = total("pressesLost");
-  const phonesWithoutState = total("phonesWithoutState");
-  if (
-    roomsOpened < rooms ||
-    phonesJoined < rooms * phonesPerRoom ||
-    pressesLost > 0 ||
-    phonesWithoutState > 0
-  )
-    throw new ScenarioFailure(
-      `${roomsOpened} of ${rooms} rooms opened, ${phonesJoined} of ${rooms * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
-    );
-  return {
+  const summary = {
+    attempted: { rooms, phonesPerRoom },
+    admission: {
+      opened: roomsOpened,
+      queued: answered("queued"),
+      refused,
+      unanswered,
+    },
     rooms: roomsOpened,
     phones: phonesJoined,
-    durationMs,
-    roomOpen: summarizeLatency(all("roomOpenMs")),
-    phoneJoin: summarizeLatency(all("phoneJoinMs")),
-    input: summarizeLatency(all("inputLatencyMs")),
-    pressesSent: total("pressesSent"),
+    window: {
+      requestedMs: durationMs,
+      heldMs,
+      interruptions,
+    },
+    roomOpen: summarizeLatency(ready.flatMap((worker) => worker.roomOpenMs)),
+    phoneJoin: summarizeLatency(ready.flatMap((worker) => worker.phoneJoinMs)),
+    input: summarizeHistogram(minutes.flatMap((minute) => minute.input)),
+    pressesSent,
     pressesLost,
-    state: summarizeLatency(all("stateLatencyMs")),
+    state: summarizeHistogram(minutes.flatMap((minute) => minute.state)),
+    byMinute: minutes.map((minute) => ({
+      input: summarizeHistogram(minute.input),
+      state: summarizeHistogram(minute.state),
+      pressesSent: minute.pressesSent,
+      pressesLost: minute.pressesLost,
+    })),
     perRoomHour: {
       messagesIn: perRoomHour(traffic.messagesIn),
       messagesOut: perRoomHour(traffic.messagesOut),
@@ -710,8 +806,24 @@ const summarizeLoad = (
         traffic.bytesOut + WIRE_FRAMING_BYTES * traffic.messagesOut,
       ),
     },
-    clientCpuMs: Math.round(total("cpuMs")),
+    /** The load workers' CPU over the window, to tell the rooms' latency from the client's. */
+    clientCpuMs: Math.round(sum(results, (result) => result.cpuMs)),
+    phonesWithoutState,
   };
+  if (
+    roomsOpened === 0 ||
+    unanswered > 0 ||
+    phonesJoined < roomsOpened * phonesPerRoom ||
+    heldMs < durationMs ||
+    interruptions > 0 ||
+    pressesLost > 0 ||
+    phonesWithoutState > 0
+  )
+    throw new ScenarioFailure(
+      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${heldMs} of ${durationMs} ms held together with ${interruptions} interruptions, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
+      summary,
+    );
+  return summary;
 };
 
 /**
@@ -770,7 +882,7 @@ export const runRoomsCheck = async (
         passed: false,
         failure: error.message,
         durationMs: Math.round(sharedNow() - startedAt),
-        measurements: {},
+        measurements: roundAll(error.measurements),
         connectionProblems: fleet.problems(startedAt),
       };
     } finally {
