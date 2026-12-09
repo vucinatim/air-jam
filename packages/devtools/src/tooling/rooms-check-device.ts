@@ -19,10 +19,12 @@ import { CheckNetwork, createCheckConnector } from "../rooms-check-link.js";
 import {
   deviceCommandSchema,
   sharedNow,
+  type Admission,
   type DeviceCommand,
   type DeviceEvent,
   type DeviceLink,
-  type LoadResult,
+  type LoadMinute,
+  type LoadReady,
   type RoomTraffic,
 } from "../rooms-check-protocol.js";
 
@@ -291,25 +293,95 @@ const wait = (milliseconds: number) =>
 /** Long enough for any connection to get its grant, however slowly the check paces opens. */
 const GRANT_DEADLINE_MS = 30 * 60_000;
 const OPEN_DEADLINE_MS = 30_000;
+const MINUTE_MS = 60_000;
 
+type MeasureCommand = Extract<DeviceCommand, { type: "measure" }>;
+
+interface Minute {
+  readonly input: Map<number, number>;
+  readonly state: Map<number, number>;
+  pressesSent: number;
+  pressesLost: number;
+}
+
+const emptyMinute = (): Minute => ({
+  input: new Map(),
+  state: new Map(),
+  pressesSent: 0,
+  pressesLost: 0,
+});
+
+const count = (histogram: Map<number, number>, latencyMs: number) => {
+  const bin = Math.round(latencyMs);
+  histogram.set(bin, (histogram.get(bin) ?? 0) + 1);
+};
+
+/** Samples by minute of the shared window and whole millisecond. */
+class MinuteRecorder {
+  private readonly minutes = new Map<number, Minute>();
+
+  constructor(private readonly from: number) {}
+
+  private minute(at: number): Minute {
+    const index = Math.max(0, Math.floor((at - this.from) / MINUTE_MS));
+    const existing = this.minutes.get(index);
+    if (existing) return existing;
+    const created = emptyMinute();
+    this.minutes.set(index, created);
+    return created;
+  }
+
+  pressed(at: number): void {
+    this.minute(at).pressesSent += 1;
+  }
+
+  arrived(pressedAt: number, at: number): void {
+    count(this.minute(pressedAt).input, at - pressedAt);
+  }
+
+  lost(pressedAt: number): void {
+    this.minute(pressedAt).pressesLost += 1;
+  }
+
+  state(publishedAt: number, at: number): void {
+    count(this.minute(at).state, at - publishedAt);
+  }
+
+  toJSON(): LoadMinute[] {
+    const last = Math.max(-1, ...this.minutes.keys());
+    return Array.from({ length: last + 1 }, (_, index) => {
+      const minute = this.minutes.get(index) ?? emptyMinute();
+      return {
+        input: [...minute.input],
+        state: [...minute.state],
+        pressesSent: minute.pressesSent,
+        pressesLost: minute.pressesLost,
+      };
+    });
+  }
+}
+
+let measure: (command: MeasureCommand) => void = () => {
+  throw new Error("No load waits for its window.");
+};
+
+/**
+ * Opens whole rooms, says how each host was answered, then waits for the
+ * check to start one window across every worker, so the measured time is
+ * time with every admitted room and phone active together.
+ */
 const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
-  const cpuAtStart = process.cpuUsage();
   const traffic: RoomTraffic = {
     messagesIn: 0,
     bytesIn: 0,
     messagesOut: 0,
     bytesOut: 0,
   };
-  const result: Omit<LoadResult, "traffic" | "cpuMs"> = {
-    roomsOpened: 0,
+  const ready: LoadReady = {
+    admissions: [],
     phonesJoined: 0,
     roomOpenMs: [],
     phoneJoinMs: [],
-    inputLatencyMs: [],
-    pressesSent: 0,
-    pressesLost: 0,
-    stateLatencyMs: [],
-    phonesWithoutState: 0,
   };
   const stops: Array<() => void> = [];
   /** Each room's phones and the last document its host published, compared once the rooms go quiet. */
@@ -319,29 +391,64 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
   }> = [];
   const sessions: Array<{ close(): void }> = [];
   const pending: Array<Map<number, number>> = [];
+  let recorder: MinuteRecorder | null = null;
   let measuring = false;
+  let interruptions = 0;
 
-  /** One session's metered connector, and how long its first connection took to open from dialing. */
+  /** One session's metered connector, its first answer and how long that took from dialing. */
   const sessionLink = () => {
-    const times: { dialed: number | null; opened: number | null } = {
+    const times: { dialed: number | null; answered: number | null } = {
       dialed: null,
-      opened: null,
+      answered: null,
     };
+    let answer: Admission | null = null;
+    let reason: string | null = null;
+    let admitted = false;
     return {
       connector: metered(
-        connectorFor(command.link, () => {
-          times.dialed ??= sharedNow();
+        createCheckConnector({
+          url: command.link.url,
+          origin: command.link.origin,
+          network,
+          dial,
+          onDialing: () => {
+            times.dialed ??= sharedNow();
+          },
+          onProblem: (problem) => {
+            if (problem.kind === "closed") reason = problem.reason;
+            report({ type: "problem", at: sharedNow(), problem });
+          },
         }),
         traffic,
       ),
       onStatus: (status: RoomSessionStatus) => {
-        if (status.phase === "open") times.opened ??= sharedNow();
+        if (measuring && admitted && status.phase !== "open")
+          interruptions += 1;
+        if (answer !== null) return;
+        if (status.phase === "open") answer = { outcome: "opened" };
+        else if (status.phase === "waiting")
+          answer = { outcome: "queued", position: status.position };
+        else if (status.phase === "closed")
+          answer = { outcome: "refused", reason: status.reason };
+        // A connection the room closed with a reason was answered; one the
+        // network dropped retries and is not.
+        else if (status.phase === "reconnecting" && reason !== null)
+          answer = { outcome: "refused", reason };
+        if (answer !== null) times.answered = sharedNow();
       },
-      openMs: async (): Promise<number | null> => {
+      /** Counts this session's later drops while measuring. */
+      admit: () => {
+        admitted = true;
+      },
+      answer: async (): Promise<{ answer: Admission; afterMs: number }> => {
         const dialedAt = await until(() => times.dialed, GRANT_DEADLINE_MS);
-        if (dialedAt === null) return null;
-        const openedAt = await until(() => times.opened, OPEN_DEADLINE_MS);
-        return openedAt === null ? null : openedAt - dialedAt;
+        const answeredAt =
+          dialedAt === null
+            ? null
+            : await until(() => times.answered, OPEN_DEADLINE_MS);
+        if (dialedAt === null || answeredAt === null || answer === null)
+          return { answer: { outcome: "unanswered" }, afterMs: 0 };
+        return { answer, afterMs: answeredAt - dialedAt };
       },
     };
   };
@@ -365,11 +472,12 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     });
     host.on("status", hostLink.onStatus);
     sessions.push(host);
-    const roomOpenMs = await hostLink.openMs();
+    const { answer, afterMs } = await hostLink.answer();
+    ready.admissions.push(answer);
     const code = host.code;
-    if (roomOpenMs === null || code === undefined) return;
-    result.roomsOpened += 1;
-    result.roomOpenMs.push(roomOpenMs);
+    if (answer.outcome !== "opened" || code === undefined) return;
+    hostLink.admit();
+    ready.roomOpenMs.push(afterMs);
     const replica: (typeof replicas)[number] = { phones: [], published: null };
     replicas.push(replica);
     const sentBySeat = new Map<string, Map<number, number>>();
@@ -383,7 +491,7 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         const at = sent?.get(reached);
         if (at === undefined) continue;
         sent?.delete(reached);
-        if (measuring) result.inputLatencyMs.push(sharedNow() - at);
+        recorder?.arrived(at, sharedNow());
       }
     });
     await Promise.all(
@@ -400,21 +508,23 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         sessions.push(phone);
         phone.on("state", ({ document }) => {
           if (measuring && typeof document.publishedAt === "number")
-            result.stateLatencyMs.push(sharedNow() - document.publishedAt);
+            recorder?.state(document.publishedAt, sharedNow());
         });
-        const phoneJoinMs = await phoneLink.openMs();
+        const joined = await phoneLink.answer();
         const seat = phone.seat;
-        if (phoneJoinMs === null || seat === null) return;
-        result.phonesJoined += 1;
+        if (joined.answer.outcome !== "opened" || seat === null) return;
+        phoneLink.admit();
+        ready.phonesJoined += 1;
         replica.phones.push(phone);
-        result.phoneJoinMs.push(phoneJoinMs);
+        ready.phoneJoinMs.push(joined.afterMs);
         const sent = new Map<number, number>();
         sentBySeat.set(seat, sent);
         pending.push(sent);
         const step = createThumb(phone, (count) => {
-          if (!measuring) return;
-          result.pressesSent += 1;
-          sent.set(count, sharedNow());
+          if (!measuring || !recorder) return;
+          const at = sharedNow();
+          recorder.pressed(at);
+          sent.set(count, at);
         });
         await wait(Math.random() * (1000 / command.inputsPerSecond));
         stops.push(every(command.inputsPerSecond, step));
@@ -434,10 +544,19 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
   // its connection is granted.
   for (let room = 0; room < command.rooms; room += 1) await openLoadRoom(room);
 
-  measuring = true;
+  const window = await new Promise<MeasureCommand>((resolve) => {
+    measure = resolve;
+    report({ type: "ready", at: sharedNow(), ready });
+  });
+  recorder = new MinuteRecorder(window.from);
+  const cpuAtStart = process.cpuUsage();
   const trafficAtStart = { ...traffic };
-  await wait(command.durationMs);
+  measuring = true;
+  const measuredFrom = sharedNow();
+  await wait(Math.max(0, window.until - measuredFrom));
   measuring = false;
+  const measuredTo = sharedNow();
+  const cpu = process.cpuUsage(cpuAtStart);
   const measured: RoomTraffic = {
     messagesIn: traffic.messagesIn - trafficAtStart.messagesIn,
     bytesIn: traffic.bytesIn - trafficAtStart.bytesIn,
@@ -446,20 +565,25 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
   };
   for (const stop of stops) stop();
   await wait(1_000);
-  result.pressesLost = pending.reduce((lost, sent) => lost + sent.size, 0);
+  for (const sent of pending)
+    for (const pressedAt of sent.values()) recorder.lost(pressedAt);
+  let phonesWithoutState = 0;
   for (const { phones, published } of replicas)
     for (const phone of phones) {
       const copy = phone.channel("game");
       if (!copy || !carriesMatchFacts(copy) || copy.tick !== published?.tick)
-        result.phonesWithoutState += 1;
+        phonesWithoutState += 1;
     }
   for (const session of sessions) session.close();
-  const cpu = process.cpuUsage(cpuAtStart);
   report({
     type: "load",
     at: sharedNow(),
     result: {
-      ...result,
+      measuredFrom,
+      measuredTo,
+      interruptions,
+      minutes: recorder.toJSON(),
+      phonesWithoutState,
       traffic: measured,
       cpuMs: (cpu.user + cpu.system) / 1000,
     },
@@ -488,6 +612,8 @@ process.on("message", (message: unknown) => {
       return grant(command.id);
     case "load":
       return void runLoad(command).catch(reportFailure);
+    case "measure":
+      return measure(command);
   }
 });
 process.on("disconnect", () => process.exit(0));

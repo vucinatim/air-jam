@@ -99,7 +99,7 @@ export function registerRoomsCommand(program: Command) {
     .option("--load-phones <count>", "Phones per load room (default 4)")
     .option(
       "--load-duration-ms <ms>",
-      "How long the load scenario measures (default 60000)",
+      "How long the load scenario measures once every room has its phones (default 60000)",
     )
     .option("--load-workers <count>", "Processes the load rooms run in")
     .action(async (url: string, raw: Record<string, unknown>) => {

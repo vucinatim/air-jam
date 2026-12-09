@@ -30,7 +30,10 @@ things in the public packages are its executable form and win over this text:
    `--host-credential-command` run once for each host that opens a room,
    and `--connections-per-minute` under its per-address limit; every
    connection that fails to open or closes unasked is reported with its
-   HTTP status, error or close code.
+   HTTP status, error or close code. Its load scenario measures one window
+   that starts once every admitted room has its phones, reports latency by
+   minute, and counts how each host was answered: a host queued or refused
+   above the cap is reported, one left without an answer fails the check.
 
 ## Addressing
 

@@ -9,19 +9,26 @@ import { createRoomServer } from "@air-jam/server/room-server";
 import { afterAll, expect, it } from "vitest";
 
 const PAGE_ORIGIN = "https://play.example";
+const LOAD_ROOM_CAP = 4;
 const spent = new Set<string>();
+let loadRoomsOpened = 0;
 
-/** As a hosted gate does: each grant opens one room, from the page it was given to. */
+/**
+ * As a hosted gate does: each grant opens one room, from the page it was
+ * given to, and load hosts past the cap queue.
+ */
 const gate: RoomGate = {
   admit: ({ hello, origin }) => {
     const credential = hello.credential;
-    if (
-      origin !== PAGE_ORIGIN ||
-      !credential?.startsWith("grant-") ||
-      spent.has(credential)
-    )
+    if (origin !== PAGE_ORIGIN || !credential?.startsWith("grant-"))
+      return { outcome: "refuse", reason: "unauthorised" };
+    const loadHost = hello.key.startsWith("load-host-");
+    if (loadHost && loadRoomsOpened >= LOAD_ROOM_CAP)
+      return { outcome: "wait", position: 1 };
+    if (spent.has(credential))
       return { outcome: "refuse", reason: "unauthorised" };
     spent.add(credential);
+    if (loadHost) loadRoomsOpened += 1;
     return {
       outcome: "open",
       limits: { ...DEFAULT_ROOM_LIMITS, hostGraceMs: 5_000 },
@@ -57,11 +64,22 @@ it("passes every room acceptance scenario against the Node room server", async (
     stallMs: 4_000,
     idleMs: 8_000,
     crowdDurationMs: 2_000,
-    load: { rooms: 4, phonesPerRoom: 4, durationMs: 2_000, workers: 1 },
+    load: {
+      rooms: LOAD_ROOM_CAP + 1,
+      phonesPerRoom: 4,
+      durationMs: 2_000,
+      workers: 1,
+    },
   });
   expect(
     report.scenarios.flatMap((result) =>
       result.passed ? [] : [`${result.scenario}: ${result.failure}`],
     ),
   ).toEqual([]);
+  const load = report.scenarios.find((result) => result.scenario === "load");
+  expect(load?.measurements).toMatchObject({
+    admission: { opened: LOAD_ROOM_CAP, queued: 1, unanswered: 0 },
+    phones: LOAD_ROOM_CAP * 4,
+    window: { interruptions: 0 },
+  });
 }, 180_000);

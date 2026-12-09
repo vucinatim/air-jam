@@ -10,7 +10,10 @@ import {
 import {
   DEFAULT_ROOMS_CHECK_SCENARIOS,
   sharedNow,
+  summarizeHistogram,
   summarizeLatency,
+  type Admission,
+  type LoadReady,
   type LoadResult,
   type RoomsCheckReport,
   type RoomsCheckScenario,
@@ -66,6 +69,8 @@ const PRESS_COUNTER_SIZE = 128;
 const OPEN_DEADLINE_MS = 15_000;
 /** Long enough for any connection to get its grant, however slowly the check paces opens. */
 const GRANT_DEADLINE_MS = 30 * 60_000;
+/** A load worker's settle, comparison and report after its window ends. */
+const SETTLE_DEADLINE_MS = 30_000;
 /** Bytes of TLS, WebSocket and TCP/IP framing around each message, as the hosting plan measured. */
 const WIRE_FRAMING_BYTES = 78;
 const HOUR_MS = 3_600_000;
@@ -613,7 +618,13 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     };
   },
 
-  /** Many rooms at once: the numbers a hosting decision needs. */
+  /**
+   * Many rooms at once: the numbers a hosting decision needs. Every worker
+   * opens its rooms first; the measured window starts once all have, so it
+   * is time with every admitted room and phone active together. Hosts the
+   * server queues or turns away are counted, not failed: a deliberate answer
+   * above the cap is the behaviour under check, and only silence fails.
+   */
   load: async ({ fleet, options }) => {
     const { rooms, phonesPerRoom, durationMs, workers } = options.load;
     const shares = Array.from(
@@ -621,40 +632,49 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       (_, index) =>
         Math.floor(rooms / workers) + (index < rooms % workers ? 1 : 0),
     ).filter((share) => share > 0);
+    const loadWorkers = shares.map((share, index) => {
+      const worker = fleet.device(`load worker ${index + 1}`);
+      worker.send({
+        type: "load",
+        link: fleet.link,
+        credentialCommand: fleet.hostCredentialCommand,
+        rooms: share,
+        phonesPerRoom,
+        inputsPerSecond: 30,
+        statesPerSecond: 20,
+      });
+      return worker;
+    });
+    const ready = await Promise.all(
+      loadWorkers.map((worker) =>
+        worker.until(
+          (event) => (event.type === "ready" ? event.ready : undefined),
+          "opening its rooms",
+          GRANT_DEADLINE_MS,
+        ),
+      ),
+    );
+    const from = sharedNow();
+    for (const worker of loadWorkers)
+      worker.send({ type: "measure", from, until: from + durationMs });
     const results = await Promise.all(
-      shares.map((share, index) => {
-        const worker = fleet.device(`load worker ${index + 1}`);
-        worker.send({
-          type: "load",
-          link: fleet.link,
-          credentialCommand: fleet.hostCredentialCommand,
-          rooms: share,
-          phonesPerRoom,
-          inputsPerSecond: 30,
-          statesPerSecond: 20,
-          durationMs,
-        });
-        return worker.until(
-          (event) =>
-            event.type === "load" || event.type === "failed"
-              ? event
-              : undefined,
-          "finishing its rooms",
-          GRANT_DEADLINE_MS + durationMs,
-        );
-      }),
+      loadWorkers.map((worker) =>
+        worker.until(
+          (event) => (event.type === "load" ? event.result : undefined),
+          "measuring its rooms",
+          durationMs + SETTLE_DEADLINE_MS,
+        ),
+      ),
     );
-    return summarizeLoad(
-      results.map((event) => {
-        if (event.type === "failed") throw new ScenarioFailure(event.message);
-        return event.result;
-      }),
-      { rooms, phonesPerRoom, durationMs },
-    );
+    return summarizeLoad(ready, results, { rooms, phonesPerRoom, durationMs });
   },
 };
 
+const sum = <Item>(items: readonly Item[], value: (item: Item) => number) =>
+  items.reduce((total, item) => total + value(item), 0);
+
 const summarizeLoad = (
+  ready: readonly LoadReady[],
   results: readonly LoadResult[],
   {
     rooms,
@@ -662,46 +682,86 @@ const summarizeLoad = (
     durationMs,
   }: { rooms: number; phonesPerRoom: number; durationMs: number },
 ) => {
-  const total = <Key extends keyof LoadResult>(key: Key) =>
-    results.reduce((sum, result) => sum + (result[key] as number), 0);
-  const all = (
-    key: "roomOpenMs" | "phoneJoinMs" | "inputLatencyMs" | "stateLatencyMs",
-  ) => results.flatMap((result) => result[key]);
-  const traffic = results.reduce(
-    (sum, result) => ({
-      messagesIn: sum.messagesIn + result.traffic.messagesIn,
-      bytesIn: sum.bytesIn + result.traffic.bytesIn,
-      messagesOut: sum.messagesOut + result.traffic.messagesOut,
-      bytesOut: sum.bytesOut + result.traffic.bytesOut,
-    }),
-    { messagesIn: 0, bytesIn: 0, messagesOut: 0, bytesOut: 0 },
+  const admissions = ready.flatMap((worker) => worker.admissions);
+  const answered = (outcome: Admission["outcome"]) =>
+    admissions.filter((admission) => admission.outcome === outcome).length;
+  const refused: Record<string, number> = {};
+  for (const admission of admissions)
+    if (admission.outcome === "refused") {
+      const reason = admission.reason ?? "no reason";
+      refused[reason] = (refused[reason] ?? 0) + 1;
+    }
+  const roomsOpened = answered("opened");
+  const unanswered = answered("unanswered");
+  const phonesJoined = sum(ready, (worker) => worker.phonesJoined);
+  const minuteCount = Math.max(
+    0,
+    ...results.map(({ minutes }) => minutes.length),
   );
-  const roomHours = (total("roomsOpened") * durationMs) / HOUR_MS;
-  const perRoomHour = (value: number) =>
-    roomHours === 0 ? null : Math.round(value / roomHours);
-  const roomsOpened = total("roomsOpened");
-  const phonesJoined = total("phonesJoined");
-  const pressesLost = total("pressesLost");
-  const phonesWithoutState = total("phonesWithoutState");
+  const minutes = Array.from({ length: minuteCount }, (_, index) => {
+    const parts = results.flatMap(({ minutes }) => minutes[index] ?? []);
+    return {
+      input: parts.flatMap((part) => part.input),
+      state: parts.flatMap((part) => part.state),
+      pressesSent: sum(parts, (part) => part.pressesSent),
+      pressesLost: sum(parts, (part) => part.pressesLost),
+    };
+  });
+  const pressesSent = sum(minutes, (minute) => minute.pressesSent);
+  const pressesLost = sum(minutes, (minute) => minute.pressesLost);
+  const phonesWithoutState = sum(
+    results,
+    (result) => result.phonesWithoutState,
+  );
   if (
-    roomsOpened < rooms ||
-    phonesJoined < rooms * phonesPerRoom ||
+    roomsOpened === 0 ||
+    unanswered > 0 ||
+    phonesJoined < roomsOpened * phonesPerRoom ||
     pressesLost > 0 ||
     phonesWithoutState > 0
   )
     throw new ScenarioFailure(
-      `${roomsOpened} of ${rooms} rooms opened, ${phonesJoined} of ${rooms * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
+      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
     );
+  // Every worker measured inside this window: the time all were active together.
+  const heldFrom = Math.max(...results.map((result) => result.measuredFrom));
+  const heldTo = Math.min(...results.map((result) => result.measuredTo));
+  const heldMs = Math.max(0, heldTo - heldFrom);
+  const traffic = {
+    messagesIn: sum(results, (result) => result.traffic.messagesIn),
+    messagesOut: sum(results, (result) => result.traffic.messagesOut),
+    bytesOut: sum(results, (result) => result.traffic.bytesOut),
+  };
+  const roomHours = (roomsOpened * heldMs) / HOUR_MS;
+  const perRoomHour = (value: number) =>
+    roomHours === 0 ? null : Math.round(value / roomHours);
   return {
+    attempted: { rooms, phonesPerRoom },
+    admission: {
+      opened: roomsOpened,
+      queued: answered("queued"),
+      refused,
+      unanswered,
+    },
     rooms: roomsOpened,
     phones: phonesJoined,
-    durationMs,
-    roomOpen: summarizeLatency(all("roomOpenMs")),
-    phoneJoin: summarizeLatency(all("phoneJoinMs")),
-    input: summarizeLatency(all("inputLatencyMs")),
-    pressesSent: total("pressesSent"),
+    window: {
+      requestedMs: durationMs,
+      heldMs,
+      interruptions: sum(results, (result) => result.interruptions),
+    },
+    roomOpen: summarizeLatency(ready.flatMap((worker) => worker.roomOpenMs)),
+    phoneJoin: summarizeLatency(ready.flatMap((worker) => worker.phoneJoinMs)),
+    input: summarizeHistogram(minutes.flatMap((minute) => minute.input)),
+    pressesSent,
     pressesLost,
-    state: summarizeLatency(all("stateLatencyMs")),
+    state: summarizeHistogram(minutes.flatMap((minute) => minute.state)),
+    byMinute: minutes.map((minute) => ({
+      input: summarizeHistogram(minute.input),
+      state: summarizeHistogram(minute.state),
+      pressesSent: minute.pressesSent,
+      pressesLost: minute.pressesLost,
+    })),
     perRoomHour: {
       messagesIn: perRoomHour(traffic.messagesIn),
       messagesOut: perRoomHour(traffic.messagesOut),
@@ -710,7 +770,8 @@ const summarizeLoad = (
         traffic.bytesOut + WIRE_FRAMING_BYTES * traffic.messagesOut,
       ),
     },
-    clientCpuMs: Math.round(total("cpuMs")),
+    /** The load workers' CPU over the window, to tell the rooms' latency from the client's. */
+    clientCpuMs: Math.round(sum(results, (result) => result.cpuMs)),
   };
 };
 
