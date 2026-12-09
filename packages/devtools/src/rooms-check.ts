@@ -713,16 +713,6 @@ const summarizeLoad = (
     results,
     (result) => result.phonesWithoutState,
   );
-  if (
-    roomsOpened === 0 ||
-    unanswered > 0 ||
-    phonesJoined < roomsOpened * phonesPerRoom ||
-    pressesLost > 0 ||
-    phonesWithoutState > 0
-  )
-    throw new ScenarioFailure(
-      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
-    );
   // Every worker measured inside this window: the time all were active together.
   const heldFrom = Math.max(...results.map((result) => result.measuredFrom));
   const heldTo = Math.min(...results.map((result) => result.measuredTo));
@@ -735,7 +725,7 @@ const summarizeLoad = (
   const roomHours = (roomsOpened * heldMs) / HOUR_MS;
   const perRoomHour = (value: number) =>
     roomHours === 0 ? null : Math.round(value / roomHours);
-  return {
+  const summary = {
     attempted: { rooms, phonesPerRoom },
     admission: {
       opened: roomsOpened,
@@ -772,7 +762,20 @@ const summarizeLoad = (
     },
     /** The load workers' CPU over the window, to tell the rooms' latency from the client's. */
     clientCpuMs: Math.round(sum(results, (result) => result.cpuMs)),
+    phonesWithoutState,
   };
+  if (
+    roomsOpened === 0 ||
+    unanswered > 0 ||
+    phonesJoined < roomsOpened * phonesPerRoom ||
+    pressesLost > 0 ||
+    phonesWithoutState > 0
+  )
+    throw new ScenarioFailure(
+      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
+      summary,
+    );
+  return summary;
 };
 
 /**
@@ -831,7 +834,7 @@ export const runRoomsCheck = async (
         passed: false,
         failure: error.message,
         durationMs: Math.round(sharedNow() - startedAt),
-        measurements: {},
+        measurements: roundAll(error.measurements),
         connectionProblems: fleet.problems(startedAt),
       };
     } finally {

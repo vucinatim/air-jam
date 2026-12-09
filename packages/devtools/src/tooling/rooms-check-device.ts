@@ -293,6 +293,8 @@ const wait = (milliseconds: number) =>
 /** Long enough for any connection to get its grant, however slowly the check paces opens. */
 const GRANT_DEADLINE_MS = 30 * 60_000;
 const OPEN_DEADLINE_MS = 30_000;
+/** How long presses and state may still arrive after the window; within the parent's settle deadline. */
+const DRAIN_DEADLINE_MS = 15_000;
 const MINUTE_MS = 60_000;
 
 type MeasureCommand = Extract<DeviceCommand, { type: "measure" }>;
@@ -466,18 +468,26 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
   };
 
   const openLoadRoom = async (room: number) => {
-    // Fetched before dialing, so the room's open time leaves the grant out.
-    const credential = command.credentialCommand
-      ? await fetchCredential(command.credentialCommand)
+    const credentialCommand = command.credentialCommand;
+    // The first is fetched before dialing, so the room's open time leaves the
+    // grant out; a grant opens one connection, so each reconnect fetches anew.
+    let prefetched = credentialCommand
+      ? await fetchCredential(credentialCommand)
       : undefined;
     const hostLink = sessionLink();
     const host = new HostRoomSession({
       connector: hostLink.connector,
       key: `load-host-${room}-${crypto.randomUUID()}`,
       credential:
-        credential === undefined
+        credentialCommand === undefined
           ? undefined
-          : () => Promise.resolve(credential),
+          : () => {
+              const credential = prefetched;
+              prefetched = undefined;
+              return credential === undefined
+                ? fetchCredential(credentialCommand)
+                : Promise.resolve(credential);
+            },
       seats: command.phonesPerRoom,
       input: controls,
       deviceWakeEvents: null,
@@ -576,16 +586,27 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     bytesOut: traffic.bytesOut - trafficAtStart.bytesOut,
   };
   for (const stop of stops) stop();
-  await wait(1_000);
+  const caughtUp = (
+    phone: PhoneRoomSession,
+    published: (typeof replicas)[number]["published"],
+  ) => {
+    const copy = phone.channel("game");
+    return !!copy && carriesMatchFacts(copy) && copy.tick === published?.tick;
+  };
+  const behind = () =>
+    pending.some((sent) => sent.size > 0) ||
+    replicas.some(({ phones, published }) =>
+      phones.some((phone) => !caughtUp(phone, published)),
+    );
+  // A press still on its way when the window closes arrives late, which its
+  // latency shows; only one that never comes is lost.
+  await until(() => (behind() ? null : true), DRAIN_DEADLINE_MS);
   for (const sent of pending)
     for (const pressedAt of sent.values()) recorder.lost(pressedAt);
   let phonesWithoutState = 0;
   for (const { phones, published } of replicas)
-    for (const phone of phones) {
-      const copy = phone.channel("game");
-      if (!copy || !carriesMatchFacts(copy) || copy.tick !== published?.tick)
-        phonesWithoutState += 1;
-    }
+    for (const phone of phones)
+      if (!caughtUp(phone, published)) phonesWithoutState += 1;
   for (const session of sessions) session.close();
   report({
     type: "load",

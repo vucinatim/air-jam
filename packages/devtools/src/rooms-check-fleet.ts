@@ -13,7 +13,15 @@ import {
 } from "./rooms-check-protocol.js";
 
 /** A scenario found the room server breaking a rule; its message says which. */
-export class ScenarioFailure extends Error {}
+/** A scenario that ran but missed its bar; what it measured is still reported. */
+export class ScenarioFailure extends Error {
+  constructor(
+    message: string,
+    readonly measurements: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
 
 export type Status = Extract<DeviceEvent, { type: "status" }>;
 
