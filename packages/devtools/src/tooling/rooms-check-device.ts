@@ -408,7 +408,7 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     phoneJoinMs: [],
   };
   const stops: Array<() => void> = [];
-  /** Each room's phones and the last document its host published, compared once the rooms go quiet. */
+  /** Each room's phones and the last document its host published inside the window, compared once the rooms go quiet. */
   const replicas: Array<{
     phones: PhoneRoomSession[];
     published: MatchDocument | null;
@@ -574,7 +574,10 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
       every(
         command.statesPerSecond,
         createTicker(host, (document) => {
-          replica.published = document;
+          // The final state to confirm is the last one published inside the
+          // window, even when the ticker stops late.
+          if (!recorder || recorder.covers(document.publishedAt))
+            replica.published = document;
         }),
       ),
     );
@@ -612,7 +615,12 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     published: (typeof replicas)[number]["published"],
   ) => {
     const copy = phone.channel("game");
-    return !!copy && carriesMatchFacts(copy) && copy.tick === published?.tick;
+    return (
+      !!copy &&
+      carriesMatchFacts(copy) &&
+      published !== null &&
+      copy.tick >= published.tick
+    );
   };
   const behind = () =>
     pending.some((sent) => sent.size > 0) ||
