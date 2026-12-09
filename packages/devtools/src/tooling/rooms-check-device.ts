@@ -575,8 +575,9 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         command.statesPerSecond,
         createTicker(host, (document) => {
           // The final state to confirm is the last one published inside the
-          // window, even when the ticker stops late.
-          if (!recorder || recorder.covers(document.publishedAt))
+          // window, even when the ticker stops late; a room that published
+          // none there has nothing to confirm and fails.
+          if (recorder?.covers(document.publishedAt))
             replica.published = document;
         }),
       ),
