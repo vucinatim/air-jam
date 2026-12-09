@@ -71,6 +71,8 @@ const OPEN_DEADLINE_MS = 15_000;
 const GRANT_DEADLINE_MS = 30 * 60_000;
 /** A load worker's settle, comparison and report after its window ends. */
 const SETTLE_DEADLINE_MS = 30_000;
+/** How far ahead the shared load window opens, so every worker has it before it starts. */
+const MEASURE_LEAD_MS = 2_000;
 /** Bytes of TLS, WebSocket and TCP/IP framing around each message, as the hosting plan measured. */
 const WIRE_FRAMING_BYTES = 78;
 const HOUR_MS = 3_600_000;
@@ -268,9 +270,15 @@ const measureInput = async (
   return { pressed, lost, latency: summarizeLatency(latencies) };
 };
 
-const measureState = (host: Device, phones: readonly Phone[], from: number) => {
+/** Latency of every state the host published inside the window, however late it arrived. */
+const measureState = (
+  host: Device,
+  phones: readonly Phone[],
+  from: number,
+  to: number,
+) => {
   const published = new Map(
-    host.since("published", from).map((event) => [event.tick, event.at]),
+    host.since("published", from, to).map((event) => [event.tick, event.at]),
   );
   return summarizeLatency(
     phones.flatMap((phone) =>
@@ -363,7 +371,7 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       roomOpenMs: room.openMs,
       phoneJoinMs: room.joinMs[0],
       input: input.latency,
-      state: measureState(room.host, room.phones, from),
+      state: measureState(room.host, room.phones, from, to),
     };
   },
 
@@ -650,7 +658,7 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     return {
       phoneJoinMs: summarizeLatency(room.joinMs),
       input: input.latency,
-      state: measureState(room.host, room.phones, from),
+      state: measureState(room.host, room.phones, from, to),
     };
   },
 
@@ -659,7 +667,8 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
    * opens its rooms first; the measured window starts once all have, so it
    * is time with every admitted room and phone active together. Hosts the
    * server queues or turns away are counted, not failed: a deliberate answer
-   * above the cap is the behaviour under check, and only silence fails.
+   * above the cap is the behaviour under check. Silence fails, and so does an
+   * admitted room or phone that is not open throughout the whole window.
    */
   load: async ({ fleet, options }) => {
     const { rooms, phonesPerRoom, durationMs, workers } = options.load;
@@ -690,7 +699,7 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
         ),
       ),
     );
-    const from = sharedNow();
+    const from = sharedNow() + MEASURE_LEAD_MS;
     for (const worker of loadWorkers)
       worker.send({ type: "measure", from, until: from + durationMs });
     const results = await Promise.all(
@@ -753,6 +762,7 @@ const summarizeLoad = (
   const heldFrom = Math.max(...results.map((result) => result.measuredFrom));
   const heldTo = Math.min(...results.map((result) => result.measuredTo));
   const heldMs = Math.max(0, heldTo - heldFrom);
+  const interruptions = sum(results, (result) => result.interruptions);
   const traffic = {
     messagesIn: sum(results, (result) => result.traffic.messagesIn),
     messagesOut: sum(results, (result) => result.traffic.messagesOut),
@@ -774,7 +784,7 @@ const summarizeLoad = (
     window: {
       requestedMs: durationMs,
       heldMs,
-      interruptions: sum(results, (result) => result.interruptions),
+      interruptions,
     },
     roomOpen: summarizeLatency(ready.flatMap((worker) => worker.roomOpenMs)),
     phoneJoin: summarizeLatency(ready.flatMap((worker) => worker.phoneJoinMs)),
@@ -804,11 +814,13 @@ const summarizeLoad = (
     roomsOpened === 0 ||
     unanswered > 0 ||
     phonesJoined < roomsOpened * phonesPerRoom ||
+    heldMs < durationMs ||
+    interruptions > 0 ||
     pressesLost > 0 ||
     phonesWithoutState > 0
   )
     throw new ScenarioFailure(
-      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
+      `${roomsOpened} of ${rooms} rooms opened and ${unanswered} hosts had no answer, ${phonesJoined} of ${roomsOpened * phonesPerRoom} phones joined, ${heldMs} of ${durationMs} ms held together with ${interruptions} interruptions, ${pressesLost} presses lost, ${phonesWithoutState} phones without the host's state.`,
       summary,
     );
   return summary;

@@ -68,7 +68,7 @@ it("passes every room acceptance scenario against the Node room server", async (
       rooms: LOAD_ROOM_CAP + 1,
       phonesPerRoom: 4,
       durationMs: 2_000,
-      workers: 1,
+      workers: 2,
     },
   });
   expect(
@@ -80,6 +80,6 @@ it("passes every room acceptance scenario against the Node room server", async (
   expect(load?.measurements).toMatchObject({
     admission: { opened: LOAD_ROOM_CAP, queued: 1, unanswered: 0 },
     phones: LOAD_ROOM_CAP * 4,
-    window: { interruptions: 0 },
+    window: { heldMs: 2_000, interruptions: 0 },
   });
 }, 180_000);

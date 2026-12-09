@@ -319,8 +319,8 @@ const count = (histogram: Map<number, number>, latencyMs: number) => {
 };
 
 /**
- * Samples by minute of the shared window and whole millisecond; a sample
- * from the timer's overshoot past the window's end counts in its last minute.
+ * Samples presses and publishes inside the shared window by the minute they
+ * were sent and the whole millisecond they took, however late they arrive.
  */
 class MinuteRecorder {
   private readonly minutes = new Map<number, Minute>();
@@ -358,7 +358,12 @@ class MinuteRecorder {
   }
 
   state(publishedAt: number, at: number): void {
-    count(this.minute(at).state, at - publishedAt);
+    count(this.minute(publishedAt).state, at - publishedAt);
+  }
+
+  /** Whether a press or publish at this time belongs to the window. */
+  covers(at: number): boolean {
+    return at >= this.window.from && at < this.window.until;
   }
 
   toJSON(): LoadMinute[] {
@@ -374,6 +379,11 @@ class MinuteRecorder {
     });
   }
 }
+
+/** Waits until the shared clock reaches `at`; a timer may fire a little early. */
+const reach = async (at: number) => {
+  while (sharedNow() < at) await wait(at - sharedNow());
+};
 
 let measure: (command: MeasureCommand) => void = () => {
   throw new Error("No load waits for its window.");
@@ -408,6 +418,8 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
   let recorder: MinuteRecorder | null = null;
   let measuring = false;
   let interruptions = 0;
+  /** Whether each admitted session is open now. */
+  const admittedOpen: Array<() => boolean> = [];
 
   /** One session's metered connector, its first answer and how long that took from dialing. */
   const sessionLink = () => {
@@ -418,6 +430,7 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     let answer: Admission | null = null;
     let reason: string | null = null;
     let admitted = false;
+    let open = false;
     return {
       connector: metered(
         createCheckConnector({
@@ -436,8 +449,9 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         traffic,
       ),
       onStatus: (status: RoomSessionStatus) => {
-        if (measuring && admitted && status.phase !== "open")
-          interruptions += 1;
+        const wasOpen = open;
+        open = status.phase === "open";
+        if (measuring && admitted && wasOpen && !open) interruptions += 1;
         if (answer !== null) return;
         if (status.phase === "open") answer = { outcome: "opened" };
         else if (status.phase === "waiting")
@@ -450,9 +464,10 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
           answer = { outcome: "refused", reason };
         if (answer !== null) times.answered = sharedNow();
       },
-      /** Counts this session's later drops while measuring. */
+      /** Counts this session's drops from here on, and checks it is open when the window starts. */
       admit: () => {
         admitted = true;
+        admittedOpen.push(() => open);
       },
       answer: async (): Promise<{ answer: Admission; afterMs: number }> => {
         const dialedAt = await until(() => times.dialed, GRANT_DEADLINE_MS);
@@ -529,8 +544,11 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         phone.on("status", phoneLink.onStatus);
         sessions.push(phone);
         phone.on("state", ({ document }) => {
-          if (measuring && typeof document.publishedAt === "number")
-            recorder?.state(document.publishedAt, sharedNow());
+          if (
+            typeof document.publishedAt === "number" &&
+            recorder?.covers(document.publishedAt)
+          )
+            recorder.state(document.publishedAt, sharedNow());
         });
         const joined = await phoneLink.answer();
         const seat = phone.seat;
@@ -543,8 +561,8 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
         sentBySeat.set(seat, sent);
         pending.push(sent);
         const step = createThumb(phone, (count) => {
-          if (!measuring || !recorder) return;
           const at = sharedNow();
+          if (!recorder?.covers(at)) return;
           recorder.pressed(at);
           sent.set(count, at);
         });
@@ -571,13 +589,16 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     report({ type: "ready", at: sharedNow(), ready });
   });
   recorder = new MinuteRecorder(window);
+  // A worker told after the window opened measured only from then.
+  const measuredFrom = Math.max(window.from, sharedNow());
+  await reach(window.from);
   const cpuAtStart = process.cpuUsage();
   const trafficAtStart = { ...traffic };
   measuring = true;
-  const measuredFrom = sharedNow();
-  await wait(Math.max(0, window.until - measuredFrom));
+  interruptions += admittedOpen.filter((isOpen) => !isOpen()).length;
+  await reach(window.until);
   measuring = false;
-  const measuredTo = sharedNow();
+  const measuredTo = window.until;
   const cpu = process.cpuUsage(cpuAtStart);
   const measured: RoomTraffic = {
     messagesIn: traffic.messagesIn - trafficAtStart.messagesIn,
