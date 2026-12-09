@@ -316,14 +316,26 @@ const count = (histogram: Map<number, number>, latencyMs: number) => {
   histogram.set(bin, (histogram.get(bin) ?? 0) + 1);
 };
 
-/** Samples by minute of the shared window and whole millisecond. */
+/**
+ * Samples by minute of the shared window and whole millisecond; a sample
+ * from the timer's overshoot past the window's end counts in its last minute.
+ */
 class MinuteRecorder {
   private readonly minutes = new Map<number, Minute>();
+  private readonly lastMinute: number;
 
-  constructor(private readonly from: number) {}
+  constructor(private readonly window: MeasureCommand) {
+    this.lastMinute = Math.max(
+      0,
+      Math.ceil((window.until - window.from) / MINUTE_MS) - 1,
+    );
+  }
 
   private minute(at: number): Minute {
-    const index = Math.max(0, Math.floor((at - this.from) / MINUTE_MS));
+    const index = Math.min(
+      this.lastMinute,
+      Math.max(0, Math.floor((at - this.window.from) / MINUTE_MS)),
+    );
     const existing = this.minutes.get(index);
     if (existing) return existing;
     const created = emptyMinute();
@@ -548,7 +560,7 @@ const runLoad = async (command: Extract<DeviceCommand, { type: "load" }>) => {
     measure = resolve;
     report({ type: "ready", at: sharedNow(), ready });
   });
-  recorder = new MinuteRecorder(window.from);
+  recorder = new MinuteRecorder(window);
   const cpuAtStart = process.cpuUsage();
   const trafficAtStart = { ...traffic };
   measuring = true;
