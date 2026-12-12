@@ -132,9 +132,9 @@ otherwise treat it as a Competing Use. In particular, you may:
    for their players;
 5. create Games for someone else, such as a client or employer, who may then do
    all of the above with them as their own; and
-6. publish, distribute and sell a Game for its creator, under an agreement with
-   them about that Game, other than by operating a game hosting service as
-   described below.
+6. publish, distribute, sell and run a Game for its creator, under an agreement
+   with them about that Game, anywhere except in a game hosting service you
+   operate.
 
 A "Game" is a game or other interactive experience that people play or take
 part in, such as a party game, a quiz or an interactive show. A Game may let its
@@ -146,7 +146,8 @@ drawings or rounds.
 This licence claims nothing in Your Games beyond the Software itself: your code,
 art, sound and other content stay yours, under whatever licence you choose. You
 may say truthfully that a Game is made with Air Jam, without suggesting that we
-made or endorse it.
+made or endorse it. You may publish the source code of Your Games; anyone who
+gets the Software from it gets it under this licence.
 
 When you distribute the Software as part of a Game, keep its copyright notice
 and include this licence or a link to it, for example in the Game's credits,
@@ -154,18 +155,20 @@ about screen or a notices file shipped with it.
 
 ### What this exception does not cover
 
-This exception does not cover making any of the following available to others,
-whatever it is called and even if it is part of a Game:
+This exception does not cover any of the following, whatever it is called and
+even if it is part of a Game:
 
-1. a game engine, framework, SDK, library or development tool, or any other way
-   for others to build their own games or applications on the Software;
-2. a game-creation platform: a product or service that lets others create,
-   edit, generate, build or publish their own games, beyond players making
-   content inside one of Your Games; or
-3. a game hosting service: a product or service that lets others publish, host,
-   run or sell their own games, or that hosts, runs, distributes, sells or
-   connects players to games other than Your Games, such as a game store,
-   arcade, portal or multiplayer hosting for other people's games, including a
-   publisher's store, arcade or portal for the games it publishes for others.
+1. offering the Software, or anything built from it, as a game engine,
+   framework, SDK, library or development tool, or as any other way for others
+   to build their own games or applications;
+2. offering a game-creation platform: a product or service that lets others
+   create, edit, generate, build or publish their own games, beyond players
+   making content inside one of Your Games; or
+3. operating a game hosting service: a product or service that lets others
+   publish, host, run or sell their own games, or where players find or play
+   games from more than one creator, such as a game store, arcade, portal or
+   multiplayer hosting for other people's games. For this, all of Your Games
+   count as coming from one creator, you, and a Game you publish for its creator
+   counts as coming from that creator, whatever agreement you have with them.
 
 For those, only the Terms and Conditions above apply.
