@@ -204,8 +204,9 @@ Air Jam is source-available under the
   release.
 
 Starter templates and example games in [`games/`](./games) are MIT, each with
-its own `LICENSE`, so a game scaffolded with `create-airjam` starts as your own
-code. Versions published before this licence, including every 0.x release,
+its own `LICENSE`, and so are the project files the CLI copies into every game
+([`packages/cli/template-assets`](./packages/cli/template-assets/NOTICE.md)), so a
+game scaffolded with `create-airjam` starts as your own code. Versions published before this licence, including every 0.x release,
 remain under the MIT licence they were published with: the licence inside each
 published package is the one that applies to it. This summary is for
 convenience; [LICENSE.md](./LICENSE.md) is the licence.

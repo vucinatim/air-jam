@@ -592,7 +592,7 @@ optional semantic agent contract in one place.
 ## License
 
 FSL-1.1-MIT with the
-[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception):
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/d7c62e673c1bad05661dd3f6078cd2be4ac8fb91/LICENSE.md#air-jam-game-exception):
 you may create games with Air Jam and sell them, commercially included; you may
 not offer it as a competing engine, game-creation platform or game hosting
 service. Each version becomes MIT two years after its release. See `LICENSE.md`.

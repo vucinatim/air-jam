@@ -6,7 +6,7 @@
   },
   "description": "Canonical project and operator CLI for Air Jam game development, agent sessions, and hosted releases",
   "type": "module",
-  "license": "FSL-1.1-MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",

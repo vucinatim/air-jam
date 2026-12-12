@@ -85,7 +85,10 @@ The app boundary follows the same ownership model as the repo reference games:
 ## License
 
 This game's code is MIT-licensed (see `LICENSE`): change it, ship it and sell
-what you create from it. What you add is yours, under any licence you choose.
+what you create from it. When `create-airjam` scaffolds it, that MIT licence
+also covers the files it adds from `@air-jam/cli`: `AGENTS.md`, `CLAUDE.md`,
+`.claude/`, `skills/`, `.airjam/` and the Air Jam docs in `docs/airjam/`. What
+you add is yours, under any licence you choose.
 The Air Jam packages it uses are licensed under FSL-1.1-MIT with the
-[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception),
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/d7c62e673c1bad05661dd3f6078cd2be4ac8fb91/LICENSE.md#air-jam-game-exception),
 which allows creating and selling games with them.
