@@ -129,17 +129,19 @@ otherwise treat it as a Competing Use. In particular, you may:
    earn from them in any way, for example through sales, advertising, in-game
    purchases, subscriptions, sponsorships and paid events;
 4. run the Software on servers you operate or rent, to host and run Your Games
-   for their players; and
+   for their players;
 5. create Games for someone else, such as a client or employer, who may then do
-   all of the above with them as their own.
+   all of the above with them as their own; and
+6. publish, distribute and sell a Game for its creator, under an agreement with
+   them about that Game, other than by operating a game hosting service as
+   described below.
 
 A "Game" is a game or other interactive experience that people play or take
 part in, such as a party game, a quiz or an interactive show. A Game may let its
 players make content that is played inside it, such as levels, characters,
 drawings or rounds.
 
-"Your Games" are Games that you create, that someone creates for you, or that
-you publish under an agreement with their creator about that Game.
+"Your Games" are Games that you create or that someone creates for you.
 
 This licence claims nothing in Your Games beyond the Software itself: your code,
 art, sound and other content stay yours, under whatever licence you choose. You
@@ -163,6 +165,7 @@ whatever it is called and even if it is part of a Game:
 3. a game hosting service: a product or service that lets others publish, host,
    run or sell their own games, or that hosts, runs, distributes, sells or
    connects players to games other than Your Games, such as a game store,
-   arcade, portal or multiplayer hosting for other people's games.
+   arcade, portal or multiplayer hosting for other people's games, including a
+   publisher's store, arcade or portal for the games it publishes for others.
 
 For those, only the Terms and Conditions above apply.
