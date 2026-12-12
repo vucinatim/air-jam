@@ -7,7 +7,7 @@
   "private": true,
   "description": "Shared Air Jam environment parsing and validation helpers",
   "type": "module",
-  "license": "MIT",
+  "license": "FSL-1.1-MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",

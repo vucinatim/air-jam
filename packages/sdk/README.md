@@ -588,3 +588,11 @@ optional semantic agent contract in one place.
 
 - Platform docs: https://airjam.io/docs
 - Monorepo docs index: `docs/docs-index.md`
+
+## License
+
+FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception):
+you may create games with Air Jam and sell them, commercially included; you may
+not offer it as a competing engine, game-creation platform or game hosting
+service. Each version becomes MIT two years after its release. See `LICENSE.md`.

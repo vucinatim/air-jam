@@ -81,3 +81,11 @@ The app boundary follows the same ownership model as the repo reference games:
 2. Review `reports/song-embed-report.json`.
 3. Remove or replace entries in `src/game/content/song-bank.ts` where `embeddable` is `false` or `duplicateId` is `true`.
 4. Re-run validation until only embeddable, unique IDs remain.
+
+## License
+
+This game's code is MIT-licensed (see `LICENSE`): change it, ship it and sell
+what you create from it. What you add is yours, under any licence you choose.
+The Air Jam packages it uses are licensed under FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception),
+which allows creating and selling games with them.

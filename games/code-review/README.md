@@ -87,3 +87,11 @@ public/
 - `host/` and `controller/` are surface-specific; `game/` is shared by both.
 - Source Photoshop/export helper files are intentionally not included in scaffolded projects.
 - The scaffolded template keeps the same runtime structure as this source game.
+
+## License
+
+This game's code is MIT-licensed (see `LICENSE`): change it, ship it and sell
+what you create from it. What you add is yours, under any licence you choose.
+The Air Jam packages it uses are licensed under FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception),
+which allows creating and selling games with them.

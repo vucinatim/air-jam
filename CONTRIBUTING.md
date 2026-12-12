@@ -106,3 +106,10 @@ pnpm --silent run repo -- check tests --tier fast --project sdk
 3. Durable follow-ups: `docs/suggestions.md`
 4. Monorepo workflows: `docs/monorepo-operating-system.md`
 5. Docs index: `docs/docs-index.md`
+
+## License of Contributions
+
+By contributing, you license your contribution under the licence of the files it
+changes: [LICENSE.md](./LICENSE.md) (FSL-1.1-MIT with the Air Jam Game
+Exception, including its future MIT grant) for the framework, and MIT for the
+starter templates and example games in `games/`.

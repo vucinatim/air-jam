@@ -71,3 +71,11 @@ Good places to grow from here:
 
 When any of those grow, look at `pong` as a reference for the same primitives
 in a fuller shape.
+
+## License
+
+This game's code is MIT-licensed (see `LICENSE`): change it, ship it and sell
+what you create from it. What you add is yours, under any licence you choose.
+The Air Jam packages it uses are licensed under FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception),
+which allows creating and selling games with them.

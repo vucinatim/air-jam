@@ -77,3 +77,11 @@ Current baseline:
 - `tests/game/engine/` for pure ship/projectile flight, lifecycle, runtime, weapon, audio, and impact helpers
 - `tests/game/prefabs/` for prefab contract and schema coverage
 - `tests/game/stores/` for match transitions and assignment behavior
+
+## License
+
+This game's code is MIT-licensed (see `LICENSE`): change it, ship it and sell
+what you create from it. What you add is yours, under any licence you choose.
+The Air Jam packages it uses are licensed under FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/main/LICENSE.md#air-jam-game-exception),
+which allows creating and selling games with them.

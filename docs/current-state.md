@@ -253,7 +253,9 @@ transferred. The private separation plan owns that delivery evidence.
 
 The unfinished Studio branch is preserved on the private remote. No package
 publication, production source transfer or Studio database migration has occurred
-during this separation. The public MIT license is unchanged.
+during this separation. From 1.0 the public foundation is licensed under
+FSL-1.1-MIT with the Air Jam Game Exception; templates and example games stay
+MIT, and releases published before the switch remain MIT.
 
 ## Delivery guard
 

@@ -6,7 +6,7 @@
   },
   "description": "Scaffold a new Air Jam game — phone-controller multiplayer party game with a working dev server, SDK, and AI-assistant-ready docs in one command.",
   "type": "module",
-  "license": "MIT",
+  "license": "FSL-1.1-MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",
