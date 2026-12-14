@@ -188,6 +188,16 @@ Avoid cross-lane misuse:
 2. Don’t encode authoritative gameplay state in signals.
 3. Don’t call `state.actions.*`; dispatch through `gameStore.actions`.
 
+## License
+
+Air Jam is licensed under FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/d7c62e673c1bad05661dd3f6078cd2be4ac8fb91/LICENSE.md#air-jam-game-exception).
+You may create games with it and sell them anywhere, commercially included, and
+your game's code, art and content stay yours. What the licence rules out is
+offering Air Jam as a competing engine, game-creation platform or game hosting
+service. Starter templates are MIT, and each Air Jam version becomes MIT two
+years after its release.
+
 ## Next Steps
 
 - [Architecture](./architecture.md) - Understand the system design

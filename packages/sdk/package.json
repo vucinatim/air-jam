@@ -7,7 +7,7 @@
   "description": "SDK for building Air Jam games — phone-controller multiplayer party games with React, host-authoritative state sync, and QR-code joining.",
   "private": false,
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",

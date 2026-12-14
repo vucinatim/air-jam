@@ -7,7 +7,7 @@
   "description": "Air Jam authoring, inspection and evaluation toolchain for CLI, MCP and Studio consumers",
   "private": false,
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",

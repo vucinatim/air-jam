@@ -1040,6 +1040,21 @@ export const createPublicReleaseCandidate = ({
       if (!filename)
         throw new Error(`Unable to resolve tarball for ${pkg.packageName}.`);
       const relativeFile = path.posix.join("packages", filename);
+      // pnpm copies the root licence only into packages that ship no licence-named file of their own.
+      const packedLicense = run(
+        "tar",
+        ["-xzOf", path.join(staging, relativeFile), "package/LICENSE.md"],
+        { allowFailure: true },
+      );
+      if (
+        packedLicense.status !== 0 ||
+        packedLicense.stdout !==
+          fs.readFileSync(path.join(repoRoot, "LICENSE.md"), "utf8")
+      ) {
+        throw new Error(
+          `${pkg.packageName} tarball must carry the repository's LICENSE.md.`,
+        );
+      }
       const content = fs.readFileSync(path.join(staging, relativeFile));
       artifacts.push({
         ...packageMetadata[index],

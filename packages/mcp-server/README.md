@@ -65,3 +65,11 @@ including hidden live releases. `airjam.release_archive` accepts `releaseId` and
 optional `platformUrl`, uses the same owner-checked service as Create's
 **Releases** section, and returns the updated release. Archiving retires the release; it
 does not publish anything. See the [hosted release guide](../../docs/guides/hosted-release-guide.md).
+
+## License
+
+FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/d7c62e673c1bad05661dd3f6078cd2be4ac8fb91/LICENSE.md#air-jam-game-exception):
+you may create games with Air Jam and sell them, commercially included; you may
+not offer it as a competing engine, game-creation platform or game hosting
+service. Each version becomes MIT two years after its release. See `LICENSE.md`.

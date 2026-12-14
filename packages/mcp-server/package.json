@@ -7,7 +7,7 @@
   "description": "Official Air Jam MCP server for project inspection, semantic game sessions, quality gates, and releases",
   "private": false,
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vucinatim/air-jam.git",

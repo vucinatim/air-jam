@@ -5,7 +5,7 @@
 <h1 align="center">Air Jam</h1>
 
 <p align="center">
-  Open source React framework and creator tools for multiplayer party games with smartphones as controllers.
+  Source-available React framework and creator tools for multiplayer party games with smartphones as controllers.
 </p>
 
 <p align="center">
@@ -18,8 +18,8 @@
   <a href="https://airjam.io">
     <img src="https://img.shields.io/badge/site-airjam.io-00d3f3" alt="airjam.io" />
   </a>
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/github/license/vucinatim/air-jam" alt="MIT License" />
+  <a href="./LICENSE.md">
+    <img src="https://img.shields.io/badge/license-FSL--1.1--MIT%20%2B%20Game%20Exception-blue" alt="FSL-1.1-MIT with the Air Jam Game Exception" />
   </a>
 </p>
 
@@ -189,4 +189,24 @@ Before opening a PR:
 
 ## License
 
-[MIT](./LICENSE)
+Air Jam is source-available under the
+[Functional Source License, Version 1.1, MIT Future License](./LICENSE.md)
+(FSL-1.1-MIT) with the
+[Air Jam Game Exception](./LICENSE.md#air-jam-game-exception):
+
+- **Create and sell games freely.** You may create games with Air Jam, ship it
+  inside them and sell them anywhere, commercially included. Your game's code,
+  art and content stay yours.
+- **No competing platforms.** You may not commercially offer Air Jam, or
+  something built from it, as a game engine or development tool, a
+  game-creation platform or a game hosting service.
+- **Becomes MIT.** Each version becomes MIT-licensed two years after its
+  release.
+
+Starter templates and example games in [`games/`](./games) are MIT, each with
+its own `LICENSE`, and so are the project files the CLI copies into every game
+([`packages/cli/template-assets`](./packages/cli/template-assets/NOTICE.md)), so a
+game scaffolded with `create-airjam` starts as your own code. Versions published before this licence, including every 0.x release,
+remain under the MIT licence they were published with: the licence inside each
+published package is the one that applies to it. This summary is for
+convenience; [LICENSE.md](./LICENSE.md) is the licence.

@@ -292,3 +292,11 @@ and formatting. The game must have its own `typescript` dependency. The JSON
 result contains `file` and `kept: [{ key, from, to }]`; equal values are reported
 unchanged and write nothing. Unknown keys, invalid values and ambiguous or
 computed defaults fail with an `AJ_*` refusal before any source is written.
+
+## License
+
+FSL-1.1-MIT with the
+[Air Jam Game Exception](https://github.com/vucinatim/air-jam/blob/d7c62e673c1bad05661dd3f6078cd2be4ac8fb91/LICENSE.md#air-jam-game-exception):
+you may create games with Air Jam and sell them, commercially included; you may
+not offer it as a competing engine, game-creation platform or game hosting
+service. Each version becomes MIT two years after its release. See `LICENSE.md`.
