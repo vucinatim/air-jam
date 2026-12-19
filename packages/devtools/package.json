@@ -115,6 +115,10 @@
       "types": "./dist/game-settings.d.ts",
       "import": "./dist/game-settings.js"
     },
+    "./migrations": {
+      "types": "./dist/migrations.d.ts",
+      "import": "./dist/migrations.js"
+    },
     "./package-manager": {
       "types": "./dist/package-manager.d.ts",
       "import": "./dist/package-manager.js"

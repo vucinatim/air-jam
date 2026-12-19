@@ -273,88 +273,12 @@ Air Jam v1 migration proof should be judged by these outcomes:
 
 If those are true, the migration is real.
 
-## From 0.9 To 1.0: The game is declared in core
+## From 0.9 To 1.0
 
-Keep `src/airjam.config.ts` framework-free and export the named `airjam` from
-`defineAirJamGame` in `@air-jam/sdk/core`. Move metadata into the declaration;
-`metadata.maxPlayers` alone sets room capacity. The loader rejects React,
-the SDK root, TSX and CSS in that module graph with
-`AJ_DECLARATION_NOT_FRAMEWORK_FREE`, naming the importer.
-
-Bind the declaration in `app.tsx` with `createAirJamApp(airjam, { runtime })`.
-The result contains `Host`, `Controller`, `paths` and `session`; game facts and
-`createHostRuntime` belong to the declaration. Import agent helpers from core.
-
-The declared relative `testing` path names a development-only module exporting
-`testing = defineAirJamTesting({ player, profiles, visual })` from
-`@air-jam/devtools/testing`. `visual` is optional and uses the declared agent.
-A player offers `model` in every profile automatically; remove manually authored
-model policies. Agents inspect the description through `airjam.inspect_game`.
-See the creator migration page for the complete before/after mapping.
-
-## From 0.9 To 1.0: Settings are declared
-
-Move tunable speed, force, damage, health, duration and count constants into
-`defineAirJamSettings` from `@air-jam/sdk/core`, and pass the result as the
-`settings` field of `defineAirJamGame`. Keep a leaf settings module and infer
-its values with `AirJamSettingsValues<typeof gameSettings>`. Delete the old
-constants. Lobby choices remain store state.
-
-Read `settings` in simulation create, step and observe contexts, and in
-`AirJamActionContext<GameSettings>`. Supply the fourth simulation type parameter
-for typed values. Host drawing uses `useAirJamSettings(gameSettings)`; copy any
-phone display values into the store rather than reading settings on controllers.
-
-Only settings declared `live: true` can change during a host's lifetime.
-`airjam.read_game_settings` returns the current values and revision;
-`airjam.update_game_settings` takes an atomic patch and `expectedRevision`.
-Unknown, invalid, stale and non-live updates fail with `AJ_SETTING_UNKNOWN`,
-`AJ_SETTING_INVALID`, `AJ_SETTING_STALE` and `AJ_SETTING_NOT_LIVE` respectively.
-Start a new room through `airjam.start_game_run({ settings: { ... }, ... })`
-for a non-live value. Input logs require `version: 3`, resolved initial
-`settings` and ordered settings events. Version 3 replaces version 2’s
-Socket.IO event names with room events: `seat` (join, update or disconnect),
-`left` (seat freed), `input`, `runtime`, `action` and `settings`. Version 1
-and 2 logs must be recorded again; changing only the version field is not a
-conversion.
-
-See [Game Settings](../../content/docs/sdk/settings/page.mdx) for declarations, host hooks and CLI
-commands.
-
-## From 0.9 To 1.0: Sound controls belong to Air Jam Settings
-
-Remove `HostMuteButton` from `@air-jam/sdk/ui` and
-`useHostAudioMutePreference` (including `HostAudioMutePreference`) from
-`@air-jam/sdk`; these exports have been removed. Delete game-owned mute
-buttons, stored mute preferences and the props, playback gates or
-`audio.mute(...)` calls driven by them. Air Jam's Settings dialog owns room
-volume, music, effects and mute.
-
-A game opened on its own, outside the Air Jam app, Arcade or Studio, has no
-in-game sound controls: it uses default sound levels and the device's volume.
-
-The binding's audio runtime applies those levels to `useAudio` and
-`MusicPlaylist` automatically. Keep a playlist's `playing` tied only to the
-game's playback lifecycle. For external music players such as YouTube, use
-`useMusicVolume()` from `@air-jam/sdk`: it returns the effective music level,
-including room volume and mute. A zero level silences the player; do not keep
-a separate mute preference.
-
-## From 0.9 To 1.0: Assets and theme are declared
-
-Move sound manifests into `defineAirJamAssets` from `@air-jam/sdk/core` and
-pass the result as `assets` in `defineAirJamGame`. Import `SoundConfig` from
-`@air-jam/sdk/core`. Declare images and other loaded files there too, using
-served paths under `public/`. Read their paths
-from the object and remove old manifests and path imports. Use sound `surface`
-marks for host-only or controller-only audio. Remove game-owned `<AudioRuntime>`
-mounts; the binding supplies it on each surface. Keep playlist and playback
-logic inside that binding.
-
-Move colours and font families into `defineAirJamTheme` and pass it as `theme`.
-Map existing Tailwind names to `--airjam-color-*` and `--airjam-font-*` with
-`@theme inline`. Canvas and 3D drawing read the same theme object. Remove
-repeated colour and font literals; shadows and gradients remain CSS.
-Inspection now fails `AJ_ASSET_MISSING` for a declared file that is absent.
-
-See [Game Assets and Theme](../../content/docs/sdk/assets-and-theme/page.mdx) for the complete shapes.
+Run `airjam migrate --from 0.9.3` in the game first. It applies every 0.9 to
+1.0 change that needs no judgment, raises the `@air-jam/*` ranges and names
+each remaining place as a decision linked to its section of the creator page
+[Migrating Legacy Games](../../content/docs/getting-started/migrating-legacy-games/page.mdx#from-09-to-10),
+which owns the complete mapping. Each migration lives in
+`packages/devtools/src/migrations/` beside the SDK change it follows; a release
+that changes an API again ships its own migration and a section there.
