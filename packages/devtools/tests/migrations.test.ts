@@ -437,6 +437,72 @@ ${lookalikes}`);
   });
 });
 
+describe("the game's agent guide", () => {
+  it("replaces Pong's old guide with Air Jam's, keeps the sections the game added, and leaves an edited one with a note", async () => {
+    const pong = await readFile(
+      new URL("fixtures/pong-agent-guide.md", import.meta.url),
+      "utf8",
+    );
+    const agentGuide = "# Air Jam Project Contract\n\nRead docs/airjam.\n";
+    const look = "# Look and sound\n\n- Dry, cartoony pops.";
+    const notes = "## Our notes\n\n```bash\n# a bot round\npnpm bot\n```";
+    const { cwd, read } = await game({
+      "AGENTS.md": `${pong.replace("# Agent Behavior", `${look}\n\n# Agent Behavior`)}\n${notes}\n`,
+    });
+
+    const report = await migrateGame({ cwd, agentGuide });
+    expect(report.applied.map(({ id }) => id)).toEqual(["agent-guide"]);
+    expect(await read("AGENTS.md")).toBe(
+      `${agentGuide}\n${look}\n\n${notes}\n`,
+    );
+    expect((await migrateGame({ cwd, agentGuide })).applied).toEqual([]);
+
+    const edited = await game({
+      "AGENTS.md": pong.replace("pnpm add", "pnpm install"),
+    });
+    const editedReport = await migrateGame({ cwd: edited.cwd, agentGuide });
+    expect(editedReport.applied).toEqual([]);
+    expect(editedReport.notes.map(({ migration }) => migration)).toEqual([
+      "agent-guide",
+    ]);
+    expect(await edited.read("AGENTS.md")).toBe(
+      pong.replace("pnpm add", "pnpm install"),
+    );
+  });
+
+  it("carries the game's text exactly as written and leaves a linked or non-file guide alone", async () => {
+    const pong = (
+      await readFile(
+        new URL("fixtures/pong-agent-guide.md", import.meta.url),
+        "utf8",
+      )
+    ).replace(/\n/g, "\r\n");
+    const agentGuide = "# Air Jam Project Contract\n\nRead docs/airjam.\n";
+    const look = "# Look and sound\r\n\r\n- Dry, cartoony pops.";
+    const windows = await game({
+      "AGENTS.md": `${pong
+        .replace("\r\n# Identity", "\r\n    pnpm bot\r\n\r\n# Identity")
+        .replace("# Agent Behavior", `${look}\r\n\r\n# Agent Behavior`)}`,
+    });
+    await migrateGame({ cwd: windows.cwd, agentGuide });
+    expect(await windows.read("AGENTS.md")).toBe(
+      `${agentGuide.trimEnd()}\r\n\r\n    pnpm bot\r\n\r\n${look}\r\n`,
+    );
+
+    const linked = await game({ "shared/guide.md": pong });
+    await symlink("shared/guide.md", path.join(linked.cwd, "AGENTS.md"));
+    expect(
+      (await migrateGame({ cwd: linked.cwd, agentGuide })).applied,
+    ).toEqual([]);
+    expect(await linked.read("shared/guide.md")).toBe(pong);
+
+    const folder = await game({ "AGENTS.md/notes.md": pong });
+    expect(
+      (await migrateGame({ cwd: folder.cwd, agentGuide })).applied,
+    ).toEqual([]);
+  });
+});
+
 describe("which migrations run", () => {
   it("runs a release's migrations for older versions and its prereleases, and all of them without a version", () => {
     const all = GAME_MIGRATIONS.length;

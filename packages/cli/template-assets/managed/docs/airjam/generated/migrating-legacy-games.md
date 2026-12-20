@@ -749,6 +749,18 @@ keeps.
 imports of removed names, and names every remaining use of a removed export as
 a decision.
 
+### The game's agents read Air Jam's guide
+
+Games created from the Pong template before 1.0 got Pong's own generic
+`AGENTS.md` in place of Air Jam's guide, so their agents read web-app
+conventions instead of how an Air Jam game works. When `AGENTS.md` is still
+that guide, `airjam migrate` replaces it with Air Jam's guide and keeps every
+section the game added to it, such as its look and sound notes, after the
+guide. If Pong's own sections were edited, it cannot tell them from the game's
+notes, so it leaves the file as it is and says so: replace Pong's sections with
+the guide in `node_modules/@air-jam/cli/template-assets/bootstrap/AGENTS.md`
+and keep the game's own.
+
 ## Related Docs
 
 1. [Quick Start](./quick-start.md)

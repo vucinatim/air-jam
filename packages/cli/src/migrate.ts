@@ -1,6 +1,9 @@
 import { migrateGame } from "@air-jam/devtools/migrations";
 import type { Command } from "commander";
 import kleur from "kleur";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { resolveAirJamBootstrapAssetsDir } from "./scaffold";
 
 export function registerMigrateCommand(program: Command) {
   program
@@ -26,6 +29,10 @@ export function registerMigrateCommand(program: Command) {
           cwd: input.dir,
           from: input.from ?? null,
           dryRun: input.dryRun,
+          agentGuide: await readFile(
+            path.join(resolveAirJamBootstrapAssetsDir(), "AGENTS.md"),
+            "utf8",
+          ),
         });
         if (report.decisions.length) process.exitCode = 1;
         if (input.json) {

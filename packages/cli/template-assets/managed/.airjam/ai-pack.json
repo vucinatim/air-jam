@@ -111,8 +111,8 @@
     {
       "path": "docs/airjam/generated/migrating-legacy-games.md",
       "kind": "docs-generated",
-      "size": 34653,
-      "sha256": "e5a0ba245a646bad39a99b162da029d0a86c7f644392ae742b24e9c4b72d8c9e"
+      "size": 35328,
+      "sha256": "ea576939b3a56cc4cc00bfa53db4e898dbf574f7e2a91a313f4ec670ec1bb575"
     },
     {
       "path": "docs/airjam/generated/networked-state.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "5d11ff77673be459430e3affbc747acc80633aafbb5dec0c05ee643c937cd20a"
+  "contentDigest": "0df86bd4457946d0c3a50c1c158364e236e5419ebc679e87ea29fbdb6b552788"
 }
