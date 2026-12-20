@@ -913,21 +913,38 @@ const runAuthLoginCommand = async ({
 }) => {
   console.log(kleur.cyan("\nStarting Air Jam platform login...\n"));
 
-  const result = await loginPlatformWithDeviceFlow({
-    platformUrl,
-    clientName,
-    onPrompt: async (authorization) => {
-      console.log(
-        `Verification URL: ${kleur.cyan(authorization.verificationUrl)}`,
-      );
-      console.log(`Approval code: ${kleur.cyan(authorization.userCode)}`);
-      console.log(
-        kleur.dim(
-          "Sign in on the dashboard, approve the CLI request, and this command will finish automatically.\n",
+  let result: Awaited<ReturnType<typeof loginPlatformWithDeviceFlow>>;
+  try {
+    result = await loginPlatformWithDeviceFlow({
+      platformUrl,
+      clientName,
+      onPrompt: async (authorization) => {
+        console.log(
+          `Verification URL: ${kleur.cyan(authorization.verificationUrl)}`,
+        );
+        console.log(`Approval code: ${kleur.cyan(authorization.userCode)}`);
+        console.log(
+          kleur.dim(
+            "Sign in on the dashboard, approve the CLI request, and this command will finish automatically.\n",
+          ),
+        );
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof AirJamPlatformApiError &&
+      error.code === "access_denied"
+    ) {
+      console.error(
+        kleur.yellow(
+          "\nSign-in was cancelled in the browser. Nothing was signed in.\n",
         ),
       );
-    },
-  });
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
 
   console.log(kleur.green("\n✓ Logged in to the Air Jam platform\n"));
   console.log(`Platform: ${kleur.cyan(result.authenticated.platformBaseUrl)}`);

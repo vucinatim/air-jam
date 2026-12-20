@@ -94,6 +94,9 @@ pnpm exec airjam auth login --platform-url http://127.0.0.1:3000
 pnpm exec airjam auth status --all --json
 ```
 
+`auth login` waits for approval in the browser; choosing Cancel there ends it at once
+with a nonzero exit.
+
 `auth profile` trims the name and requires 1–50 characters. It returns the updated
 user (`id`, `name`, `email`, `role`) with `--json`, or prints the display name.
 Validation errors and missing or expired sessions fail with a nonzero exit.
