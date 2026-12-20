@@ -19,6 +19,62 @@ export type MigrationNote = {
   message: string;
 };
 
+export type FoundDecision = {
+  migration: string;
+  message: string;
+  guide: string;
+  at: SourcePosition;
+};
+
+export type FoundNote = {
+  migration: string;
+  message: string;
+  at?: SourcePosition;
+};
+
+/** A position in the text one migration read; the runner moves it to the text the report describes. */
+export type SourcePosition = { file: string; offset: number; layer: number };
+
+/** One commit's edits to a file, ascending, in the coordinates of the text it read. */
+export type EditLayer = { start: number; end: number; length: number }[];
+
+/** Moves an offset in the text after `layers` to the text before them; inside replacement text, to the replaced span's start. */
+export function offsetBefore(layers: readonly EditLayer[], offset: number) {
+  for (const layer of [...layers].reverse()) {
+    let shift = 0;
+    let mapped: number | undefined;
+    for (const edit of layer) {
+      const start = edit.start + shift;
+      if (offset < start) break;
+      if (offset < start + edit.length) {
+        mapped = edit.start;
+        break;
+      }
+      shift += edit.length - (edit.end - edit.start);
+    }
+    offset = mapped ?? offset - shift;
+  }
+  return offset;
+}
+
+/** Moves an offset in the text before `layers` to the text after them; inside a replaced span, to its replacement's start. */
+export function offsetAfter(layers: readonly EditLayer[], offset: number) {
+  for (const layer of layers) {
+    let shift = 0;
+    let mapped: number | undefined;
+    for (const edit of layer) {
+      if (offset < edit.start) break;
+      if (offset < edit.end) {
+        mapped = edit.start + shift;
+        break;
+      }
+      shift += edit.length - (edit.end - edit.start);
+    }
+    offset = mapped ?? offset + shift;
+  }
+  return offset;
+}
+
 export type NamedImport = {
   declaration: TS.ImportDeclaration;
   specifier: TS.ImportSpecifier;
@@ -33,6 +89,24 @@ type ImportPlan = {
   add: Map<string, Map<string, boolean>>;
   after: string[];
 };
+
+const SDK_NAMESPACE = "*";
+const MODULE = "module:";
+/** Array methods whose result is the same items, and those whose result is one item. */
+const ARRAY_KEEPS = new Set(["filter", "slice", "toSorted", "toReversed"]);
+const ARRAY_TAKES = new Set(["find", "findLast", "at"]);
+const ARRAY_CALLBACKS = new Set([
+  "filter",
+  "find",
+  "findLast",
+  "findIndex",
+  "findLastIndex",
+  "some",
+  "every",
+  "forEach",
+  "map",
+  "flatMap",
+]);
 
 const SOURCE_EXTENSION = /\.(?:[cm]?ts|tsx)$/;
 const SKIPPED_DIRECTORIES = new Set([
@@ -87,8 +161,8 @@ export function readGameSources(cwd: string): Map<string, string> {
 export class SourceProject {
   readonly files: TS.SourceFile[];
   readonly checker: TS.TypeChecker;
-  readonly decisions: MigrationDecision[] = [];
-  readonly notes: MigrationNote[] = [];
+  readonly decisions: FoundDecision[] = [];
+  readonly notes: FoundNote[] = [];
   private readonly edits = new Map<string, Edit[]>();
   private readonly importPlans = new Map<TS.SourceFile, ImportPlan>();
   private readonly attributeRemovals = new Map<
@@ -101,6 +175,7 @@ export class SourceProject {
     readonly cwd: string,
     readonly texts: Map<string, string>,
     readonly migration: { id: string; guide: string },
+    private readonly history: Map<string, EditLayer[]>,
   ) {
     const options: TS.CompilerOptions = {
       noLib: true,
@@ -158,32 +233,30 @@ export class SourceProject {
 
   /** A decision a person or agent must make before the game moves; never guessed. */
   decide(node: TS.Node, message: string, guide = this.migration.guide) {
-    const file = node.getSourceFile();
-    const { line, character } = file.getLineAndCharacterOfPosition(
-      node.getStart(file),
-    );
     this.decisions.push({
       migration: this.migration.id,
-      file: this.relative(file),
-      line: line + 1,
-      column: character + 1,
       message,
       guide,
+      at: this.position(node),
     });
   }
 
   note(message: string, node?: TS.Node) {
-    if (!node) {
-      this.notes.push({ migration: this.migration.id, message });
-      return;
-    }
-    const file = node.getSourceFile();
     this.notes.push({
       migration: this.migration.id,
-      file: this.relative(file),
-      line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
       message,
+      ...(node ? { at: this.position(node) } : {}),
     });
+  }
+
+  private position(node: TS.Node): SourcePosition {
+    const file = node.getSourceFile();
+    const key = path.resolve(file.fileName);
+    return {
+      file: key,
+      offset: node.getStart(file),
+      layer: this.history.get(key)?.length ?? 0,
+    };
   }
 
   replace(node: TS.Node, text: string) {
@@ -430,6 +503,234 @@ export class SourceProject {
     );
   }
 
+  /**
+   * Where a value comes from in Air Jam's API, as a path from an @air-jam/* import such as
+   * `replayAirJamInputLog().runtime.inputLog().entries[]`. Undefined unless every step is
+   * proven through the game's own declarations, so lookalike code never matches.
+   */
+  sdkPath(node: TS.Node): string | undefined {
+    return this.trace(node, new Set());
+  }
+
+  /** The SDK export a type annotation names, such as `AirJamInputLog`. */
+  sdkTypePath(type: TS.TypeNode | undefined): string | undefined {
+    const ts = this.ts;
+    if (!type || !ts.isTypeReferenceNode(type)) return undefined;
+    const name = type.typeName;
+    if (ts.isIdentifier(name)) return this.sdkPath(name);
+    const base = this.sdkPath(name.left);
+    return base === SDK_NAMESPACE ? name.right.text : undefined;
+  }
+
+  private trace(node: TS.Node, active: Set<TS.Node>): string | undefined {
+    if (active.has(node)) return undefined;
+    active.add(node);
+    try {
+      return this.traceStep(node, active);
+    } finally {
+      active.delete(node);
+    }
+  }
+
+  private traceStep(node: TS.Node, active: Set<TS.Node>): string | undefined {
+    const ts = this.ts;
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAwaitExpression(node) ||
+      ts.isNonNullExpression(node)
+    )
+      return this.trace(node.expression, active);
+    if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node))
+      return this.sdkTypePath(node.type) ?? this.trace(node.expression, active);
+    if (ts.isIdentifier(node))
+      return this.traceSymbol(this.symbolAt(node), active);
+    if (ts.isPropertyAccessExpression(node)) {
+      const base = this.trace(node.expression, active);
+      return base && this.member(base, node.name.text, active);
+    }
+    if (ts.isElementAccessExpression(node)) {
+      const base = this.trace(node.expression, active);
+      return base && !base.startsWith(MODULE) ? `${base}[]` : undefined;
+    }
+    if (!ts.isCallExpression(node)) return undefined;
+    const callee = node.expression;
+    if (callee.kind === ts.SyntaxKind.ImportKeyword) {
+      const module = node.arguments[0]
+        ? this.checker.getSymbolAtLocation(node.arguments[0])
+        : undefined;
+      const file = module?.valueDeclaration;
+      return file && ts.isSourceFile(file)
+        ? `${MODULE}${path.resolve(file.fileName)}`
+        : undefined;
+    }
+    if (ts.isPropertyAccessExpression(callee)) {
+      const method = callee.name.text;
+      if (ARRAY_KEEPS.has(method) || ARRAY_TAKES.has(method)) {
+        const base = this.trace(callee.expression, active);
+        if (!base || base.startsWith(MODULE)) return undefined;
+        return ARRAY_KEEPS.has(method) ? base : `${base}[]`;
+      }
+    }
+    const local = ts.isIdentifier(callee)
+      ? this.localFunction(this.symbolAt(callee))
+      : undefined;
+    if (local) {
+      const returned = this.returnedExpressions(local);
+      const paths = new Set(
+        returned.map((expression) => this.trace(expression, active)),
+      );
+      const [only] = paths;
+      return paths.size === 1 ? only : undefined;
+    }
+    const base = this.trace(callee, active);
+    return base && !base.startsWith(MODULE) ? `${base}()` : undefined;
+  }
+
+  private member(base: string, name: string, active: Set<TS.Node>) {
+    if (base === SDK_NAMESPACE) return name;
+    if (!base.startsWith(MODULE)) return `${base}.${name}`;
+    const file = this.files.find(
+      (each) => path.resolve(each.fileName) === base.slice(MODULE.length),
+    );
+    const module = file && this.checker.getSymbolAtLocation(file);
+    return this.traceSymbol(
+      module &&
+        this.checker
+          .getExportsOfModule(module)
+          .find((each) => each.name === name),
+      active,
+    );
+  }
+
+  private traceSymbol(
+    symbol: TS.Symbol | undefined,
+    active: Set<TS.Node>,
+  ): string | undefined {
+    const ts = this.ts;
+    const declaration = symbol?.declarations?.[0];
+    if (!symbol || !declaration) return undefined;
+    if (
+      ts.isImportSpecifier(declaration) ||
+      ts.isNamespaceImport(declaration)
+    ) {
+      const statement = ts.findAncestor(declaration, ts.isImportDeclaration)!;
+      const module = (statement.moduleSpecifier as TS.StringLiteral).text;
+      if (module.startsWith("@air-jam/"))
+        return ts.isNamespaceImport(declaration)
+          ? SDK_NAMESPACE
+          : (declaration.propertyName ?? declaration.name).text;
+    }
+    if (
+      ts.isImportSpecifier(declaration) ||
+      ts.isExportSpecifier(declaration)
+    ) {
+      const target = this.checker.getAliasedSymbol(symbol);
+      return target === symbol ? undefined : this.traceSymbol(target, active);
+    }
+    if (ts.isVariableDeclaration(declaration)) {
+      const statement = declaration.parent.parent;
+      if (ts.isForOfStatement(statement)) {
+        const items = this.trace(statement.expression, active);
+        return items && !items.startsWith(MODULE) ? `${items}[]` : undefined;
+      }
+      return (
+        this.sdkTypePath(declaration.type) ??
+        (declaration.initializer &&
+        (declaration.parent.flags & ts.NodeFlags.Const ||
+          !this.reassigned(declaration))
+          ? this.trace(declaration.initializer, active)
+          : undefined)
+      );
+    }
+    if (ts.isParameter(declaration))
+      return (
+        this.sdkTypePath(declaration.type) ?? this.element(declaration, active)
+      );
+    if (ts.isBindingElement(declaration)) {
+      const pattern = declaration.parent;
+      if (!ts.isObjectBindingPattern(pattern) || declaration.dotDotDotToken)
+        return undefined;
+      const holder = pattern.parent;
+      const base = ts.isVariableDeclaration(holder)
+        ? holder.type
+          ? this.sdkTypePath(holder.type)
+          : holder.initializer && this.trace(holder.initializer, active)
+        : ts.isParameter(holder)
+          ? (this.sdkTypePath(holder.type) ?? this.element(holder, active))
+          : undefined;
+      const name = declaration.propertyName ?? declaration.name;
+      return base && ts.isIdentifier(name)
+        ? this.member(base, name.text, active)
+        : undefined;
+    }
+    return undefined;
+  }
+
+  /** The first parameter of a callback an array method receives is one of its items. */
+  private element(parameter: TS.ParameterDeclaration, active: Set<TS.Node>) {
+    const ts = this.ts;
+    const callback = parameter.parent;
+    const call = callback.parent;
+    if (
+      callback.parameters[0] !== parameter ||
+      !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) ||
+      !ts.isCallExpression(call) ||
+      call.arguments[0] !== callback ||
+      !ts.isPropertyAccessExpression(call.expression) ||
+      !ARRAY_CALLBACKS.has(call.expression.name.text)
+    )
+      return undefined;
+    const items = this.trace(call.expression.expression, active);
+    return items && !items.startsWith(MODULE) ? `${items}[]` : undefined;
+  }
+
+  private localFunction(symbol: TS.Symbol | undefined) {
+    const ts = this.ts;
+    const declaration = symbol?.declarations?.[0];
+    if (!declaration) return undefined;
+    if (ts.isFunctionDeclaration(declaration)) return declaration;
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.parent.flags & ts.NodeFlags.Const &&
+      declaration.initializer &&
+      (ts.isArrowFunction(declaration.initializer) ||
+        ts.isFunctionExpression(declaration.initializer))
+    )
+      return declaration.initializer;
+    return undefined;
+  }
+
+  private returnedExpressions(
+    fn: TS.FunctionDeclaration | TS.ArrowFunction | TS.FunctionExpression,
+  ): TS.Expression[] {
+    const ts = this.ts;
+    if (!fn.body) return [];
+    if (!ts.isBlock(fn.body)) return [fn.body];
+    const found: TS.Expression[] = [];
+    const visit = (node: TS.Node) => {
+      if (ts.isFunctionLike(node)) return;
+      if (ts.isReturnStatement(node) && node.expression)
+        found.push(node.expression);
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(fn.body, visit);
+    return found;
+  }
+
+  private reassigned(declaration: TS.VariableDeclaration) {
+    const ts = this.ts;
+    if (!ts.isIdentifier(declaration.name)) return true;
+    return this.references(declaration.name).some((reference) => {
+      const parent = reference.parent;
+      return (
+        ts.isBinaryExpression(parent) &&
+        parent.left === reference &&
+        parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      );
+    });
+  }
+
   /** Files importing `name` from `target` by a relative path, with that binding's uses. */
   importers(target: TS.SourceFile, name: string) {
     const targetPath = path.resolve(target.fileName);
@@ -659,12 +960,25 @@ export class SourceProject {
           throw new Error(
             `${this.migration.id} produced overlapping edits in ${path.relative(this.cwd, file)}.`,
           );
-      let text = this.texts.get(file)!;
+      const before = this.texts.get(file)!;
+      let text = before;
       for (const edit of ordered)
         text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
-      if (!this.texts.get(file)!.startsWith("\n"))
-        text = text.replace(/^\n+/, "");
-      if (text !== this.texts.get(file)) {
+      const layers = this.history.get(file) ?? [];
+      layers.push(
+        ordered
+          .map(({ start, end, text }) => ({ start, end, length: text.length }))
+          .reverse(),
+      );
+      const leading = before.startsWith("\n")
+        ? 0
+        : /^\n*/.exec(text)![0].length;
+      if (leading) {
+        text = text.slice(leading);
+        layers.push([{ start: 0, end: leading, length: 0 }]);
+      }
+      this.history.set(file, layers);
+      if (text !== before) {
         this.texts.set(file, text);
         changed.push(path.relative(this.cwd, file).split(path.sep).join("/"));
       }

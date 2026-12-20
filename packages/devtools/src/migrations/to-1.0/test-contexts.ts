@@ -5,7 +5,6 @@ import {
   type SourceProject,
 } from "../source-project.js";
 
-const SDK_AND_CORE = ["@air-jam/sdk", "@air-jam/sdk/core"];
 const RETIRED_LOG_EVENTS = new Set([
   "server:controllerJoined",
   "server:controllerLeft",
@@ -15,6 +14,26 @@ const RETIRED_LOG_EVENTS = new Set([
   "server:input",
   "airjam:action_rpc",
 ]);
+const MATCHERS = new Set([
+  "toMatchObject",
+  "toEqual",
+  "toStrictEqual",
+  "toContainEqual",
+]);
+const COMPARISONS = new Set(["===", "!==", "==", "!="]);
+
+const isLog = (path: string | undefined) =>
+  path === "AirJamInputLog" || Boolean(path?.endsWith(".inputLog()"));
+const isEntries = (path: string | undefined) =>
+  Boolean(path?.endsWith(".entries")) &&
+  isLog(path!.slice(0, -".entries".length));
+const isEntry = (path: string | undefined) =>
+  path === "AirJamInputLogEntry" ||
+  (Boolean(path?.endsWith("[]")) && isEntries(path!.slice(0, -2)));
+const isEvent = (path: string | undefined) =>
+  path === "AirJamInputLogEvent" ||
+  (Boolean(path?.endsWith(".event")) &&
+    isEntry(path!.slice(0, -".event".length)));
 
 const properties = (ts: typeof TS, literal: TS.ObjectLiteralExpression) => {
   const result = new Map<string, TS.ObjectLiteralElementLike>();
@@ -27,15 +46,118 @@ const properties = (ts: typeof TS, literal: TS.ObjectLiteralExpression) => {
   return result;
 };
 
-const objectLiterals = (ts: typeof TS, file: TS.SourceFile) => {
-  const found: TS.ObjectLiteralExpression[] = [];
+const unwrap = (ts: typeof TS, node: TS.Expression): TS.Expression =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAsExpression(node) ||
+  ts.isSatisfiesExpression(node)
+    ? unwrap(ts, node.expression)
+    : node;
+
+/** The object literal an expression is, or that a const it names was initialised with. */
+function literalOf(project: SourceProject, node: TS.Expression | undefined) {
+  const { ts } = project;
+  if (!node) return undefined;
+  const value = unwrap(ts, node);
+  if (ts.isObjectLiteralExpression(value)) return value;
+  if (!ts.isIdentifier(value)) return undefined;
+  const declaration =
+    project.checker.getSymbolAtLocation(value)?.valueDeclaration;
+  return declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer &&
+    ts.isObjectLiteralExpression(unwrap(ts, declaration.initializer))
+    ? (unwrap(ts, declaration.initializer) as TS.ObjectLiteralExpression)
+    : undefined;
+}
+
+/** `expect(subject).toEqual(expected)`: the subject's SDK path and the expected value. */
+function expectation(project: SourceProject, call: TS.CallExpression) {
+  const { ts } = project;
+  const matcher = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(matcher) ||
+    !MATCHERS.has(matcher.name.text) ||
+    !ts.isCallExpression(matcher.expression) ||
+    !ts.isIdentifier(matcher.expression.expression) ||
+    matcher.expression.expression.text !== "expect" ||
+    !matcher.expression.arguments[0] ||
+    !call.arguments[0]
+  )
+    return undefined;
+  return {
+    subject: project.sdkPath(matcher.expression.arguments[0]),
+    expected: unwrap(ts, call.arguments[0]),
+  };
+}
+
+/** Input logs and their events, found only where the value is proven to be Air Jam's input log. */
+function inputLogUses(project: SourceProject, file: TS.SourceFile) {
+  const { ts } = project;
+  const logs = new Set<TS.ObjectLiteralExpression>();
+  const events = new Set<TS.StringLiteral>();
+  const entryLiteral = (node: TS.Expression) => {
+    const literal = unwrap(ts, node);
+    if (!ts.isObjectLiteralExpression(literal)) return;
+    const event = properties(ts, literal).get("event");
+    if (
+      event &&
+      ts.isPropertyAssignment(event) &&
+      ts.isStringLiteral(event.initializer)
+    )
+      events.add(event.initializer);
+  };
   const visit = (node: TS.Node) => {
-    if (ts.isObjectLiteralExpression(node)) found.push(node);
+    if (ts.isCallExpression(node)) {
+      const callee = project.sdkPath(node.expression);
+      if (callee === "replayAirJamInputLog" || callee === "openAirJamReplay") {
+        const log = literalOf(project, node.arguments[1]);
+        if (log) logs.add(log);
+      }
+      const expected = expectation(project, node);
+      if (expected) {
+        const { subject, expected: value } = expected;
+        if (isLog(subject) && ts.isObjectLiteralExpression(value))
+          logs.add(value);
+        else if (isEntries(subject) && ts.isArrayLiteralExpression(value))
+          value.elements.forEach(entryLiteral);
+        else if (isEntries(subject) || isEntry(subject)) entryLiteral(value);
+      }
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer &&
+      isLog(project.sdkTypePath(node.type))
+    ) {
+      const log = literalOf(project, node.initializer);
+      if (log) logs.add(log);
+    } else if (
+      (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) &&
+      isLog(project.sdkTypePath(node.type))
+    ) {
+      const log = literalOf(project, node.expression);
+      if (log) logs.add(log);
+    } else if (
+      ts.isBinaryExpression(node) &&
+      COMPARISONS.has(node.operatorToken.getText(file))
+    ) {
+      const [literal, other] = ts.isStringLiteral(node.right)
+        ? [node.right, node.left]
+        : [node.left, node.right];
+      if (ts.isStringLiteral(literal) && isEvent(project.sdkPath(other)))
+        events.add(literal);
+    } else if (
+      ts.isSwitchStatement(node) &&
+      isEvent(project.sdkPath(node.expression))
+    ) {
+      for (const clause of node.caseBlock.clauses)
+        if (ts.isCaseClause(clause) && ts.isStringLiteral(clause.expression))
+          events.add(clause.expression);
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return found;
-};
+  return { logs, events };
+}
 
 /** Version 3 logs carry room events; empty logs and expectations move, recorded entries never do. */
 export const inputLogVersion3: GameMigration = {
@@ -46,24 +168,9 @@ export const inputLogVersion3: GameMigration = {
   apply(project) {
     const { ts } = project;
     for (const file of project.files) {
-      const logImports = ["AirJamInputLog", "replayAirJamInputLog"].flatMap(
-        (name) => project.importedReferences(file, SDK_AND_CORE, name),
-      );
-      if (!logImports.length) continue;
-      const logTyped = new Set(
-        logImports
-          .filter(({ entry }) => entry.imported === "AirJamInputLog")
-          .flatMap(({ uses }) => uses)
-          .map((use) => use.parent)
-          .filter(ts.isTypeReferenceNode)
-          .map((reference) => reference.parent)
-          .filter(ts.isVariableDeclaration)
-          .map((declaration) => declaration.name)
-          .filter(ts.isIdentifier)
-          .map((name) => project.checker.getSymbolAtLocation(name)),
-      );
-      for (const literal of objectLiterals(ts, file)) {
-        const version = properties(ts, literal).get("version");
+      const { logs, events } = inputLogUses(project, file);
+      for (const log of logs) {
+        const version = properties(ts, log).get("version");
         if (
           !version ||
           !ts.isPropertyAssignment(version) ||
@@ -71,74 +178,35 @@ export const inputLogVersion3: GameMigration = {
           !["1", "2"].includes(version.initializer.text)
         )
           continue;
-        const entries = properties(ts, literal).get("entries");
-        if (entries) {
-          if (
-            ts.isPropertyAssignment(entries) &&
+        const entries = properties(ts, log).get("entries");
+        if (
+          !entries ||
+          (ts.isPropertyAssignment(entries) &&
             ts.isArrayLiteralExpression(entries.initializer) &&
-            entries.initializer.elements.length === 0
-          )
-            project.replace(version.initializer, "3");
-          else
-            project.decide(
-              literal,
-              `This input log was recorded as version ${version.initializer.text}. Version 3 logs carry room events instead of Socket.IO events, so record it again; changing only its version is not a conversion.`,
-            );
-          continue;
-        }
-        if (expectsLog(project, literal, logTyped))
+            entries.initializer.elements.length === 0)
+        )
           project.replace(version.initializer, "3");
+        else
+          project.decide(
+            log,
+            `This input log was recorded as version ${version.initializer.text}. Version 3 logs carry room events instead of Socket.IO events, so record it again; changing only its version is not a conversion.`,
+          );
       }
-      const visit = (node: TS.Node) => {
-        if (ts.isStringLiteral(node)) {
-          if (node.text === "airjam:settings")
-            project.replace(
-              node,
-              node.getText(file).replace("airjam:settings", "settings"),
-            );
-          else if (RETIRED_LOG_EVENTS.has(node.text))
-            project.decide(
-              node,
-              `Version 3 logs have no "${node.text}" event: room events are seat, left, input, runtime, action and settings. Decide which of them this check means.`,
-            );
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(file);
+      for (const event of events) {
+        if (event.text === "airjam:settings")
+          project.replace(
+            event,
+            event.getText(file).replace("airjam:settings", "settings"),
+          );
+        else if (RETIRED_LOG_EVENTS.has(event.text))
+          project.decide(
+            event,
+            `Version 3 logs have no "${event.text}" event: room events are seat, left, input, runtime, action and settings. Decide which of them this check means.`,
+          );
+      }
     }
   },
 };
-
-/** `expect(log).toMatchObject({ version: 2, ... })` on a value typed as an input log. */
-function expectsLog(
-  project: SourceProject,
-  literal: TS.ObjectLiteralExpression,
-  logTyped: Set<TS.Symbol | undefined>,
-) {
-  const { ts } = project;
-  const matcher = literal.parent;
-  if (
-    !ts.isCallExpression(matcher) ||
-    !ts.isPropertyAccessExpression(matcher.expression)
-  )
-    return false;
-  const expectation = matcher.expression.expression;
-  if (
-    !ts.isCallExpression(expectation) ||
-    !ts.isIdentifier(expectation.expression) ||
-    expectation.expression.text !== "expect"
-  )
-    return false;
-  const subject = expectation.arguments[0];
-  if (!subject) return false;
-  if (ts.isIdentifier(subject))
-    return logTyped.has(project.checker.getSymbolAtLocation(subject));
-  return (
-    ts.isCallExpression(subject) &&
-    ts.isPropertyAccessExpression(subject.expression) &&
-    subject.expression.name.text === "inputLog"
-  );
-}
 
 export const recordingAlwaysOn: GameMigration = {
   id: "recording-always-on",
@@ -147,29 +215,36 @@ export const recordingAlwaysOn: GameMigration = {
   guide: migrationGuide("settings-are-declared"),
   apply(project) {
     const { ts } = project;
-    for (const file of project.files)
-      for (const literal of objectLiterals(ts, file)) {
-        const call = literal.parent;
+    for (const file of project.files) {
+      const visit = (node: TS.Node) => {
         if (
-          !ts.isCallExpression(call) ||
-          call.arguments[1] !== literal ||
-          !ts.isPropertyAccessExpression(call.expression) ||
-          call.expression.name.text !== "createHostRuntime"
-        )
-          continue;
-        const record = properties(ts, literal).get("record");
-        if (!record) continue;
-        if (
-          ts.isPropertyAssignment(record) &&
-          record.initializer.kind === ts.SyntaxKind.TrueKeyword
-        )
-          project.removeListElement(record, literal.properties);
-        else
-          project.decide(
-            record,
-            "Host runtimes now always record their input log and the record option is gone. Decide what this code relied on when recording was off.",
-          );
-      }
+          ts.isCallExpression(node) &&
+          project.sdkPath(node.expression)?.endsWith(".createHostRuntime")
+        ) {
+          const options = node.arguments[1] && unwrap(ts, node.arguments[1]);
+          const record =
+            options &&
+            ts.isObjectLiteralExpression(options) &&
+            properties(ts, options).get("record");
+          if (
+            record &&
+            ts.isPropertyAssignment(record) &&
+            record.initializer.kind === ts.SyntaxKind.TrueKeyword
+          )
+            project.removeListElement(
+              record,
+              (options as TS.ObjectLiteralExpression).properties,
+            );
+          else if (record)
+            project.decide(
+              record,
+              "Host runtimes now always record their input log and the record option is gone. Decide what this code relied on when recording was off.",
+            );
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+    }
   },
 };
 
@@ -181,23 +256,30 @@ export const snapshotKnowsPlayers: GameMigration = {
   guide: migrationGuide("the-game-is-declared-in-core"),
   apply(project) {
     const { ts } = project;
-    for (const file of project.files)
-      for (const literal of objectLiterals(ts, file)) {
-        const call = literal.parent;
+    for (const file of project.files) {
+      const visit = (node: TS.Node) => {
+        const context =
+          ts.isCallExpression(node) &&
+          node.arguments[0] &&
+          unwrap(ts, node.arguments[0]);
         if (
-          !ts.isCallExpression(call) ||
-          call.arguments[0] !== literal ||
-          !ts.isPropertyAccessExpression(call.expression) ||
-          call.expression.name.text !== "projectSnapshot"
-        )
-          continue;
-        const keys = properties(ts, literal);
-        if (
-          keys.has("controllerId") &&
-          keys.has("stores") &&
-          !keys.has("players")
-        )
-          project.appendProperties(literal, ["players: []"]);
-      }
+          context &&
+          ts.isObjectLiteralExpression(context) &&
+          project
+            .sdkPath((node as TS.CallExpression).expression)
+            ?.endsWith(".projectSnapshot")
+        ) {
+          const keys = properties(ts, context);
+          if (
+            keys.has("controllerId") &&
+            keys.has("stores") &&
+            !keys.has("players")
+          )
+            project.appendProperties(context, ["players: []"]);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+    }
   },
 };

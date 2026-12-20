@@ -33,7 +33,7 @@ export function registerMigrateCommand(program: Command) {
           return;
         }
         console.log(
-          `${input.dryRun ? "Would move" : "Moved"} to Air Jam ${report.to} ${
+          `${report.written ? "Moved" : "Would move"} to Air Jam ${report.to} ${
             report.from === null
               ? "(no --from given: checked every migration)"
               : `from ${report.from}`
@@ -56,7 +56,7 @@ export function registerMigrateCommand(program: Command) {
         if (report.decisions.length) {
           console.log(
             kleur.yellow(
-              `\n${report.decisions.length} place${report.decisions.length === 1 ? "" : "s"} need a decision before the game moves:`,
+              `\nNothing was written: ${report.decisions.length} ${report.decisions.length === 1 ? "place needs" : "places need"} a decision before the game moves. Lines refer to the files as they are now; decide them, then run migrate again.`,
             ),
           );
           for (const decision of report.decisions)
@@ -64,7 +64,7 @@ export function registerMigrateCommand(program: Command) {
               `  ${decision.file}:${decision.line}:${decision.column} ${decision.message}\n    ${kleur.dim(guideHint(decision.guide))}`,
             );
         }
-        if (report.dependencies.length && !input.dryRun)
+        if (report.dependencies.length && report.written)
           console.log("\nInstall dependencies, then typecheck the game.");
       },
     );

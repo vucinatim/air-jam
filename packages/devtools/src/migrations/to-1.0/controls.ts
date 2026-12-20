@@ -1,9 +1,16 @@
 import type * as TS from "typescript";
-import { migrationGuide, type GameMigration } from "../source-project.js";
+import {
+  migrationGuide,
+  type GameMigration,
+  type SourceProject,
+} from "../source-project.js";
 
-const UI = ["@air-jam/sdk/ui"];
+const GAME_DECLARATIONS = new Set(["defineAirJamGame", "createAirJamApp"]);
 
-/** A Stick throws at runtime unless the game declares joystick input. */
+/**
+ * A Stick throws at runtime unless the game declares joystick input, and a joystick
+ * game's phone is always landscape, so a viewport asking for another orientation throws.
+ */
 export const stickDeclaresJoystick: GameMigration = {
   id: "stick-declares-joystick",
   introducedIn: "1.0.0",
@@ -11,53 +18,46 @@ export const stickDeclaresJoystick: GameMigration = {
   guide: migrationGuide("input-is-declared"),
   apply(project) {
     const { ts } = project;
-    const sticks = project.files
+    const sticks = jsxUses(project, "Stick");
+    const declarations = project.files
       .filter((file) => !project.isTest(file))
-      .flatMap((file) =>
-        project
-          .importedReferences(file, UI, "Stick")
-          .flatMap(({ uses }) => uses)
-          .filter(
-            (use) =>
-              (ts.isJsxOpeningElement(use.parent) ||
-                ts.isJsxSelfClosingElement(use.parent)) &&
-              use.parent.tagName === use,
-          ),
-      );
-    if (!sticks.length) return;
-    const declarations: TS.PropertyAssignment[] = [];
-    for (const file of project.files) {
-      if (project.isTest(file)) continue;
-      const visit = (node: TS.Node) => {
-        if (
-          ts.isPropertyAssignment(node) &&
-          ts.isIdentifier(node.name) &&
-          node.name.text === "inputModalities"
-        )
-          declarations.push(node);
-        ts.forEachChild(node, visit);
-      };
-      visit(file);
-    }
+      .flatMap((file) => modalityDeclarations(project, file));
     const [declaration] = declarations;
     const modalities =
       declarations.length === 1 &&
-      ts.isArrayLiteralExpression(declaration.initializer)
+      ts.isArrayLiteralExpression(declaration.initializer) &&
+      declaration.initializer.elements.every(ts.isStringLiteral)
         ? declaration.initializer
         : undefined;
-    if (!modalities || !modalities.elements.every(ts.isStringLiteral)) {
+    const declared = modalities?.elements.some(
+      (element) => (element as TS.StringLiteral).text === "joystick",
+    );
+    if (!declared && !sticks.length) return;
+    const orientations = jsxUses(project, "SurfaceViewport").flatMap((tag) =>
+      attributesOf(tag).filter(
+        (attribute) =>
+          ts.isJsxAttribute(attribute) &&
+          attribute.name.getText() === "orientation" &&
+          !(
+            attribute.initializer &&
+            ts.isStringLiteral(attribute.initializer) &&
+            attribute.initializer.text === "landscape"
+          ),
+      ),
+    );
+    for (const orientation of orientations)
+      project.decide(
+        orientation,
+        `${declared ? "This game declares 'joystick' input" : "This controller renders a Stick, which needs 'joystick' input"}, and joystick games always use a landscape phone, so a SurfaceViewport asking for another orientation throws. Decide how this screen lays out in landscape, then remove its orientation.`,
+      );
+    if (declared || !sticks.length) return;
+    if (!modalities) {
       project.decide(
         sticks[0],
         "This controller renders a Stick, which requires 'joystick' in the game's metadata inputModalities. Add it where the metadata declares its input modalities.",
       );
       return;
     }
-    if (
-      modalities.elements.some(
-        (element) => (element as TS.StringLiteral).text === "joystick",
-      )
-    )
-      return;
     const file = modalities.getSourceFile();
     const last = modalities.elements[modalities.elements.length - 1];
     const quote = last ? last.getText(file)[0] : '"';
@@ -69,3 +69,62 @@ export const stickDeclaresJoystick: GameMigration = {
     );
   },
 };
+
+/** Tags of an @air-jam/sdk/ui component rendered outside tests. */
+function jsxUses(project: SourceProject, name: string) {
+  const { ts } = project;
+  return project.files
+    .filter((file) => !project.isTest(file))
+    .flatMap((file) =>
+      project
+        .importedReferences(file, ["@air-jam/sdk/ui"], name)
+        .flatMap(({ uses }) => uses)
+        .filter(
+          (use) =>
+            (ts.isJsxOpeningElement(use.parent) ||
+              ts.isJsxSelfClosingElement(use.parent)) &&
+            use.parent.tagName === use,
+        ),
+    );
+}
+
+const attributesOf = (tag: TS.Identifier) =>
+  (tag.parent as TS.JsxOpeningElement | TS.JsxSelfClosingElement).attributes
+    .properties as readonly TS.JsxAttributeLike[];
+
+/** `inputModalities` in the metadata Air Jam reads: defineAirJamGameMetadata's, or the game declaration's own. */
+function modalityDeclarations(project: SourceProject, file: TS.SourceFile) {
+  const { ts } = project;
+  const found: TS.PropertyAssignment[] = [];
+  const metadataOf = (call: TS.CallExpression) => {
+    const callee = project.sdkPath(call.expression);
+    const argument = call.arguments[0];
+    if (!argument || !ts.isObjectLiteralExpression(argument)) return undefined;
+    if (callee === "defineAirJamGameMetadata") return argument;
+    if (!callee || !GAME_DECLARATIONS.has(callee)) return undefined;
+    const metadata = argument.properties.find(
+      (property): property is TS.PropertyAssignment =>
+        ts.isPropertyAssignment(property) &&
+        ts.isIdentifier(property.name) &&
+        property.name.text === "metadata",
+    )?.initializer;
+    return metadata && ts.isObjectLiteralExpression(metadata)
+      ? metadata
+      : undefined;
+  };
+  const visit = (node: TS.Node) => {
+    if (ts.isCallExpression(node)) {
+      const metadata = metadataOf(node);
+      const modalities = metadata?.properties.find(
+        (property): property is TS.PropertyAssignment =>
+          ts.isPropertyAssignment(property) &&
+          ts.isIdentifier(property.name) &&
+          property.name.text === "inputModalities",
+      );
+      if (modalities) found.push(modalities);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}

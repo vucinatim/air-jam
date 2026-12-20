@@ -432,12 +432,16 @@ pnpm exec airjam migrate --from 0.9.3
 
 It applies every mapping below that needs no judgment, raises the game's
 `@air-jam/*` version ranges, and names each remaining place as a decision that
-links to the section explaining it. It never deletes or stubs code it does not
-recognise, and it changes nothing that is already in the 1.0 shape, so running
-it again, or without `--from` after installing, is safe. The Studio runs the
-same migrations when it updates an older game. Each section says what migrate
-does for it; work through the decisions and any remaining compiler errors with
-this section open.
+links to the section explaining it. It rewrites only code it can trace to an
+Air Jam import, so the game's own data and methods that merely share a name
+stay as they are. It never deletes or stubs code it does not recognise, and it
+changes nothing that is already in the 1.0 shape, so running it again, or
+without `--from` after installing, is safe. While any decision is open it
+writes nothing, and every decision's line refers to the files as they are:
+decide them, then run it again. The Studio runs the same migrations when it
+updates an older game. Each section says what migrate does for it; work
+through the decisions and any remaining compiler errors with this section
+open.
 
 ### The game is declared in core
 
@@ -578,10 +582,13 @@ game's playback lifecycle. For external music players such as YouTube, use
 including room volume and mute. A zero level silences the player; do not keep
 a separate mute preference.
 
-`airjam migrate` removes `HostMuteButton` with the props that only fed it,
-reads the game's own mute preference as never muted and removes it once nothing
-else uses it. It stops where the preference's toggle or value goes anywhere
-else, such as out of a hook.
+`airjam migrate` removes `HostMuteButton` with the props that only fed it.
+Where the game's own mute preference fed `useAudio`'s `mute` or a
+`MusicPlaylist` prop, it reads as never muted, since room mute now silences
+that audio, and the preference goes once nothing else uses it. It stops where
+the preference's toggle or value goes anywhere else, such as the game's own
+audio component or a speech announcer, because only the game knows whether
+that sound should follow room mute.
 
 ### Assets and theme are declared
 
@@ -698,7 +705,9 @@ Choosing controls decides how the game plays, so `airjam migrate` names an
 `input: { schema }` declaration and each send loop or `getInput` use as a
 decision rather than rewriting it. It does declare `joystick` input for a
 controller that renders a `Stick`, which 1.0 requires and which gives the phone
-a landscape controller.
+a landscape controller. A joystick game's `SurfaceViewport` asking for any
+other orientation throws, so migrate names it as a decision: lay that screen
+out in landscape and remove its `orientation`.
 
 ### Removed Exports
 

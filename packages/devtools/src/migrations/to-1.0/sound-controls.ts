@@ -7,8 +7,9 @@ import {
 
 /**
  * Air Jam Settings owns volume and mute. The game's mute button goes, with the
- * props that only fed it; its own mute preference reads as never muted, since
- * room mute now reaches the game's audio through the SDK's runtime.
+ * props that only fed it. Where the old preference fed Air Jam's own audio it reads
+ * as never muted, since room mute now silences that audio; any other use is the
+ * game's own sound and needs a decision.
  */
 export const soundControlsInSettings: GameMigration = {
   id: "sound-controls-in-settings",
@@ -114,16 +115,19 @@ function migrateFile(project: SourceProject, file: TS.SourceFile) {
       for (const reference of project.references(declaration.name)) {
         if (isRemoved(reference)) continue;
         const access = reference.parent;
-        if (
-          ts.isPropertyAccessExpression(access) &&
-          access.name.text === "muted"
-        )
-          project.replace(access, "false");
+        const sink =
+          ts.isPropertyAccessExpression(access) && access.name.text === "muted"
+            ? sdkAudioRead(project, access)
+            : undefined;
+        if (sink) project.replace(sink.read, String(sink.negated));
         else {
           unresolved = true;
           project.decide(
             reference,
-            "The game's own mute preference was removed; Air Jam Settings owns mute. Decide what this use should do without it.",
+            ts.isPropertyAccessExpression(access) &&
+              access.name.text === "muted"
+              ? "The game's own mute preference was removed. Air Jam Settings now silences Air Jam's audio (useAudio sounds and MusicPlaylist), but this value goes elsewhere. Decide whether that sound should follow room mute, or remove the use."
+              : "The game's own mute preference was removed; Air Jam Settings owns mute. Decide what this use should do without it.",
           );
         }
       }
@@ -138,6 +142,30 @@ function migrateFile(project: SourceProject, file: TS.SourceFile) {
       );
     }
   }
+}
+
+/** A read Air Jam's audio consumes directly, as a useAudio manager's mute or a MusicPlaylist prop, with its negations. */
+function sdkAudioRead(project: SourceProject, access: TS.Expression) {
+  const { ts } = project;
+  let read: TS.Expression = access;
+  let negated = false;
+  while (
+    ts.isParenthesizedExpression(read.parent) ||
+    (ts.isPrefixUnaryExpression(read.parent) &&
+      read.parent.operator === ts.SyntaxKind.ExclamationToken)
+  ) {
+    if (ts.isPrefixUnaryExpression(read.parent)) negated = !negated;
+    read = read.parent;
+  }
+  const holder = read.parent;
+  const consumed =
+    ts.isCallExpression(holder) && holder.arguments[0] === read
+      ? project.sdkPath(holder.expression) === "useAudio().mute"
+      : ts.isJsxExpression(holder) &&
+        ts.isJsxAttribute(holder.parent) &&
+        project.sdkPath(holder.parent.parent.parent.tagName) ===
+          "MusicPlaylist";
+  return consumed ? { read, negated } : undefined;
 }
 
 function jsxElementOf(ts: typeof TS, tag: TS.Identifier) {

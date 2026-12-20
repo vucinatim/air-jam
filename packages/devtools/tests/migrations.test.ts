@@ -80,7 +80,18 @@ export function HostView({ getContext, players }: Props) {
   return waiting;
 }
 `,
+      "src/airjam.config.ts": `import { defineAirJamGame } from "@air-jam/sdk/core";
+import { defineAirJamGameMetadata } from "@air-jam/sdk/metadata";
+export const airjam = defineAirJamGame({
+  metadata: defineAirJamGameMetadata({ inputModalities: ["buttons"] }),
+});
+`,
+      "src/controller.tsx": `import { Stick, SurfaceViewport } from "@air-jam/sdk/ui";
+export const Controller = () => <SurfaceViewport orientation="landscape"><Stick control={input.move} /></SurfaceViewport>;
+`,
       "tests/replay.test.ts": `import { replayAirJamInputLog, type AirJamInputLog } from "@air-jam/sdk/core";
+import { airjam } from "../src/airjam.config";
+import { contract } from "../src/game/agent";
 const live = await replayAirJamInputLog(airjam.createHostRuntime, { version: 2, seed: 7, entries: [] });
 const recorded = airjam.createHostRuntime(dependencies, { ...options, record: true });
 let log: AirJamInputLog = live.runtime.inputLog();
@@ -118,6 +129,8 @@ export function HostView({ getContext, players }: Props) {
 `);
     expect(await read("tests/replay.test.ts"))
       .toBe(`import { replayAirJamInputLog, type AirJamInputLog } from "@air-jam/sdk/core";
+import { airjam } from "../src/airjam.config";
+import { contract } from "../src/game/agent";
 const live = await replayAirJamInputLog(airjam.createHostRuntime, { version: 3, seed: 7, entries: [] });
 const recorded = airjam.createHostRuntime(dependencies, { ...options });
 let log: AirJamInputLog = live.runtime.inputLog();
@@ -125,6 +138,9 @@ expect(log).toMatchObject({ version: 3 });
 expect(log.entries.filter(({ event }) => event === "settings")).toEqual([]);
 const snapshot = await contract.projectSnapshot({ controllerId: "a", stores: {}, players: [] });
 `);
+    expect(await read("src/airjam.config.ts")).toContain(
+      'inputModalities: ["buttons", "joystick"]',
+    );
     expect(JSON.parse(await read("package.json")).dependencies).toEqual({
       "@air-jam/sdk": "^1.0.0",
     });
@@ -194,8 +210,8 @@ export const App = () => {
 `);
   });
 
-  it("removes the game's mute button with the props that only fed it, and stops where its preference goes elsewhere", async () => {
-    const host = `import { useHostAudioMutePreference } from "@air-jam/sdk";
+  it("removes the game's mute button with the props that only fed it, and stops where its preference feeds the game's own sound", async () => {
+    const host = `import { MusicPlaylist, useHostAudioMutePreference } from "@air-jam/sdk";
 import { HostMuteButton } from "@air-jam/sdk/ui";
 
 const Content = ({
@@ -216,12 +232,13 @@ export const HostView = () => {
   const preference = useHostAudioMutePreference("game");
 
   return (
-    <Audio muted={preference.muted}>
+    <>
+      <MusicPlaylist playing={!preference.muted} tracks={tracks} />
       <Content
         muted={preference.muted}
         toggle={preference.toggleMuted}
       />
-    </Audio>
+    </>
   );
 };
 `;
@@ -230,21 +247,25 @@ export const HostView = () => {
       (await migrateGame({ cwd: moved.cwd, from: "0.9.3", to: "1.0.0" }))
         .decisions,
     ).toEqual([]);
-    expect(await moved.read("src/host.tsx")).toBe(`const Content = () => (
+    expect(await moved.read("src/host.tsx"))
+      .toBe(`import { MusicPlaylist } from "@air-jam/sdk";
+
+const Content = () => (
   <Dock />
 );
 
 export const HostView = () => {
   return (
-    <Audio muted={false}>
+    <>
+      <MusicPlaylist playing={true} tracks={tracks} />
       <Content />
-    </Audio>
+    </>
   );
 };
 `);
     const elsewhere = host.replace(
-      "<Audio muted={preference.muted}>",
-      "<Audio onTap={preference.toggleMuted}>",
+      "<MusicPlaylist playing={!preference.muted} tracks={tracks} />",
+      "<Announcer silent={preference.muted} />",
     );
     const stopped = await game({ "src/host.tsx": elsewhere });
     const report = await migrateGame({
@@ -256,68 +277,103 @@ export const HostView = () => {
       expect.objectContaining({
         migration: "sound-controls-in-settings",
         file: "src/host.tsx",
-        line: 22,
+        line: 23,
+        column: 26,
         guide:
           "/docs/getting-started/migrating-legacy-games#sound-controls-belong-to-air-jam-settings",
       }),
     ]);
-    expect(await stopped.read("src/host.tsx")).toContain(
-      'const preference = useHostAudioMutePreference("game");',
-    );
+    expect(await stopped.read("src/host.tsx")).toBe(elsewhere);
   });
 
-  it("names what needs a decision instead of guessing: removed loop hooks, recorded logs, a declared Stick", async () => {
-    const { cwd, read } = await game({
-      "src/host.tsx": `import { useHostTick, usePlayers } from "@air-jam/sdk";
+  it("writes nothing while a decision is open and names each site in the files as they are", async () => {
+    const files = {
+      "src/host.tsx": `import { agentAction, useHostTick } from "@air-jam/sdk";
+export const start = agentAction({});
 export const Host = () => useHostTick({ onTick: step });
 `,
-      "src/controller.tsx": `import { Stick } from "@air-jam/sdk/ui";
-export const Controller = () => <Stick control={input.move} />;
+      "src/controller.tsx": `import { Stick, SurfaceViewport } from "@air-jam/sdk/ui";
+export const Controller = () => (
+  <SurfaceViewport orientation={lobby ? "portrait" : "landscape"}>
+    <Stick control={input.move} />
+  </SurfaceViewport>
+);
 `,
-      "src/metadata.ts":
-        "export const metadata = { inputModalities: ['buttons'] };\n",
+      "src/metadata.ts": `import { defineAirJamGameMetadata } from "@air-jam/sdk/metadata";
+export const metadata = defineAirJamGameMetadata({ inputModalities: ["buttons"] });
+`,
       "tests/log.test.ts": `import { replayAirJamInputLog } from "@air-jam/sdk/core";
 await replayAirJamInputLog(factory, { version: 2, entries: [{ tick: 1, event: "server:input", payload: {} }] });
 `,
-    });
+    };
+    const { cwd, read } = await game(files);
     const report = await migrateGame({ cwd, from: "0.9.3", to: "1.0.0" });
+    expect(report.written).toBe(false);
     expect(
-      report.decisions.map(({ migration, file, line, guide }) => ({
+      report.decisions.map(({ migration, file, line, column }) => ({
         migration,
         file,
         line,
-        guide,
+        column,
       })),
     ).toEqual([
       {
         migration: "input-log-version-3",
         file: "tests/log.test.ts",
         line: 2,
-        guide:
-          "/docs/getting-started/migrating-legacy-games#settings-are-declared",
+        column: 37,
       },
       {
-        migration: "input-log-version-3",
-        file: "tests/log.test.ts",
-        line: 2,
-        guide:
-          "/docs/getting-started/migrating-legacy-games#settings-are-declared",
+        migration: "stick-declares-joystick",
+        file: "src/controller.tsx",
+        line: 3,
+        column: 20,
       },
       {
         migration: "sdk-exports-removed",
         file: "src/host.tsx",
-        line: 2,
-        guide:
-          "/docs/getting-started/migrating-legacy-games#the-sdk-owns-the-loop",
+        line: 3,
+        column: 27,
       },
     ]);
-    expect(await read("src/host.tsx"))
-      .toBe(`import { useHostTick } from "@air-jam/sdk";
-export const Host = () => useHostTick({ onTick: step });
-`);
-    expect(await read("src/metadata.ts")).toBe(
-      "export const metadata = { inputModalities: ['buttons', 'joystick'] };\n",
+    for (const [file, text] of Object.entries(files))
+      expect(await read(file)).toBe(text);
+    expect(JSON.parse(await read("package.json")).dependencies).toEqual({
+      "@air-jam/sdk": "^0.9.3",
+    });
+  });
+
+  it("rewrites only what is proven to be Air Jam's, even once 1.0 is installed", async () => {
+    const lookalikes = `const profile = { version: 2, entries: [{ event: "airjam:settings" }] };
+export const channel = "airjam:settings";
+export const changes = profile.entries.filter((entry) => entry.event === "airjam:settings");
+class Recorder {
+  createHostRuntime(_: unknown, options: { record: boolean }) {}
+  projectSnapshot(context: object) {}
+}
+const recorder = new Recorder();
+recorder.createHostRuntime(null, { record: true });
+recorder.projectSnapshot({ controllerId: "a", stores: {} });
+`;
+    const { cwd, read } = await game(
+      {
+        "src/history.ts": `import { agentAction } from "@air-jam/sdk";
+import { replayAirJamInputLog } from "@air-jam/sdk/core";
+export const start = agentAction({});
+export const replay = (factory: unknown) =>
+  replayAirJamInputLog(factory, { version: 2, seed: 1, entries: [] });
+${lookalikes}`,
+      },
+      { "@air-jam/sdk": "^1.0.0" },
     );
+    const report = await migrateGame({ cwd, to: "1.0.0" });
+    expect(report.decisions).toEqual([]);
+    expect(await read("src/history.ts"))
+      .toBe(`import { replayAirJamInputLog, agentAction } from "@air-jam/sdk/core";
+export const start = agentAction({});
+export const replay = (factory: unknown) =>
+  replayAirJamInputLog(factory, { version: 3, seed: 1, entries: [] });
+${lookalikes}`);
   });
 
   it("raises version ranges and leaves pinned and local specifiers to the creator", async () => {
@@ -325,6 +381,10 @@ export const Host = () => useHostTick({ onTick: step });
       {},
       {
         "@air-jam/sdk": "^0.9.3",
+        "@air-jam/runtime": "~0.9.3",
+        "@air-jam/cli": "0.9.x",
+        "@air-jam/mcp-server": ">=0.9.0 <1.0.0",
+        "@air-jam/agent": "^1.0.0-beta.3",
         "@air-jam/server": "0.9.3",
         "@air-jam/devtools": "file:../devtools.tgz",
       },
@@ -332,6 +392,9 @@ export const Host = () => useHostTick({ onTick: step });
     const report = await migrateGame({ cwd, dryRun: true, to: "1.0.0" });
     expect(report.dependencies).toEqual([
       { name: "@air-jam/sdk", from: "^0.9.3", to: "^1.0.0" },
+      { name: "@air-jam/runtime", from: "~0.9.3", to: "~1.0.0" },
+      { name: "@air-jam/cli", from: "0.9.x", to: "^1.0.0" },
+      { name: "@air-jam/mcp-server", from: ">=0.9.0 <1.0.0", to: "^1.0.0" },
     ]);
     expect(report.notes.map(({ message }) => message)).toEqual([
       expect.stringContaining("@air-jam/server is pinned"),

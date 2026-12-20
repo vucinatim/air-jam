@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import semver from "semver";
 import {
   loadGameTypeScript,
+  offsetAfter,
+  offsetBefore,
   readGameSources,
   SourceProject,
+  type EditLayer,
   type GameMigration,
   type MigrationDecision,
   type MigrationNote,
+  type SourcePosition,
 } from "./migrations/source-project.js";
 import { stickDeclaresJoystick } from "./migrations/to-1.0/controls.js";
 import {
@@ -49,76 +54,43 @@ export type GameMigrationReport = {
   from: string | null;
   to: string;
   dryRun: boolean;
+  /**
+   * Whether the game's files were written. Nothing is written while any site needs a
+   * decision, so every location refers to the files as they are on disk.
+   */
+  written: boolean;
   applied: { id: string; title: string; files: string[] }[];
   decisions: MigrationDecision[];
   notes: MigrationNote[];
   dependencies: { name: string; from: string; to: string }[];
 };
 
-type Version = { core: [number, number, number]; prerelease: string[] };
-
-function parseVersion(version: string): Version {
-  const match =
-    /^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-      version.trim(),
-    );
-  if (!match)
+function version(text: string) {
+  const parsed = semver.parse(text.trim(), { loose: false });
+  if (!parsed)
     throw Object.assign(
-      new Error(
-        `AJ_MIGRATE_VERSION: ${version} is not a version such as 0.9.3.`,
-      ),
-      {
-        code: "AJ_MIGRATE_VERSION",
-      },
+      new Error(`AJ_MIGRATE_VERSION: ${text} is not a version such as 0.9.3.`),
+      { code: "AJ_MIGRATE_VERSION" },
     );
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] ? match[4].slice(1).split(".") : [],
-  };
+  return parsed;
 }
 
-const compareCore = (a: Version, b: Version) =>
-  a.core[0] - b.core[0] || a.core[1] - b.core[1] || a.core[2] - b.core[2];
-
-/** Semver precedence: a release outranks its prereleases, whose identifiers compare in order. */
-function compareVersions(a: Version, b: Version) {
-  const core = compareCore(a, b);
-  if (core) return core;
-  if (!a.prerelease.length || !b.prerelease.length)
-    return b.prerelease.length - a.prerelease.length;
-  for (
-    let index = 0;
-    index < Math.max(a.prerelease.length, b.prerelease.length);
-    index++
-  ) {
-    const left = a.prerelease[index];
-    const right = b.prerelease[index];
-    if (left === undefined || right === undefined)
-      return left === undefined ? -1 : 1;
-    if (left === right) continue;
-    const numeric = /^\d+$/;
-    if (numeric.test(left) && numeric.test(right))
-      return Number(left) - Number(right);
-    if (numeric.test(left) !== numeric.test(right))
-      return numeric.test(left) ? -1 : 1;
-    return left < right ? -1 : 1;
-  }
-  return 0;
-}
+const release = (text: string) => {
+  const parsed = version(text);
+  return `${parsed.major}.${parsed.minor}.${parsed.patch}`;
+};
 
 /** A prerelease comes before its release, and a tool built for a release's prerelease carries its migrations. */
 export function migrationsBetween(
   from: string | null,
   to: string,
 ): GameMigration[] {
-  const target = parseVersion(to);
-  const start = from === null ? null : parseVersion(from);
+  const target = release(to);
+  const start = from === null ? null : version(from);
   return GAME_MIGRATIONS.filter((migration) => {
-    const introduced = parseVersion(migration.introducedIn);
-    if (compareCore(introduced, target) > 0) return false;
-    if (!start) return true;
-    const order = compareCore(start, introduced);
-    return order < 0 || (order === 0 && start.prerelease.length > 0);
+    const introduced = release(migration.introducedIn);
+    if (semver.gt(introduced, target)) return false;
+    return !start || semver.lt(start, introduced);
   });
 }
 
@@ -129,8 +101,9 @@ export const DEVTOOLS_VERSION = (
 ).version;
 
 /**
- * Moves a game's source to this Air Jam release. Mechanical edits always apply; what
- * needs a judgment about the game's behaviour is returned as decisions, never guessed.
+ * Moves a game's source to this Air Jam release. Every rewrite is proven against Air
+ * Jam's API; what needs a judgment about the game's behaviour is returned as a decision,
+ * never guessed, and while any decision is open the game is left exactly as it was.
  */
 export async function migrateGame({
   cwd = process.cwd(),
@@ -156,26 +129,58 @@ export async function migrateGame({
   const ts = loadGameTypeScript(cwd);
   const texts = readGameSources(cwd);
   const original = new Map(texts);
+  const history = new Map<string, EditLayer[]>();
+  const applied: GameMigrationReport["applied"] = [];
+  const found: {
+    decisions: SourceProject["decisions"];
+    notes: SourceProject["notes"];
+  } = {
+    decisions: [],
+    notes: [],
+  };
+  for (const migration of migrationsBetween(from, to)) {
+    const project = new SourceProject(ts, cwd, texts, migration, history);
+    migration.apply(project);
+    const files = project.commit();
+    found.decisions.push(...project.decisions);
+    found.notes.push(...project.notes);
+    if (files.length)
+      applied.push({ id: migration.id, title: migration.title, files });
+  }
+  const written = !dryRun && !found.decisions.length;
+  const locate = (at: SourcePosition) => {
+    const layers = history.get(at.file) ?? [];
+    const text = written ? texts.get(at.file)! : original.get(at.file)!;
+    const offset = written
+      ? offsetAfter(layers.slice(at.layer), at.offset)
+      : offsetBefore(layers.slice(0, at.layer), at.offset);
+    const before = text.slice(0, offset);
+    const lineStart = before.lastIndexOf("\n") + 1;
+    return {
+      file: path.relative(cwd, at.file).split(path.sep).join("/"),
+      line: before.split("\n").length,
+      column: offset - lineStart + 1,
+    };
+  };
   const report: GameMigrationReport = {
     from,
     to,
     dryRun,
-    applied: [],
-    decisions: [],
-    notes: [],
+    written,
+    applied,
+    decisions: found.decisions.map(({ at, ...decision }) => ({
+      ...decision,
+      ...locate(at),
+    })),
+    notes: found.notes.map(({ at, ...note }) => {
+      if (!at) return note;
+      const { file, line } = locate(at);
+      return { ...note, file, line };
+    }),
     dependencies: [],
   };
-  for (const migration of migrationsBetween(from, to)) {
-    const project = new SourceProject(ts, cwd, texts, migration);
-    migration.apply(project);
-    const files = project.commit();
-    report.decisions.push(...project.decisions);
-    report.notes.push(...project.notes);
-    if (files.length)
-      report.applied.push({ id: migration.id, title: migration.title, files });
-  }
   const manifest = raiseDependencies(manifestText, to, report);
-  if (!dryRun) {
+  if (written) {
     for (const [file, text] of texts)
       if (text !== original.get(file)) await writeFile(file, text);
     if (manifest !== manifestText) await writeFile(manifestPath, manifest);
@@ -183,14 +188,16 @@ export async function migrateGame({
   return report;
 }
 
-/** Raises @air-jam/* ranges to the target; pins and non-registry specifiers stay the creator's. */
+/**
+ * Raises @air-jam/* ranges that exclude the target, in the creator's style where it
+ * has one; exact pins and non-registry specifiers stay the creator's, with a note.
+ */
 function raiseDependencies(
   text: string,
   to: string,
   report: GameMigrationReport,
 ) {
   const manifest = JSON.parse(text) as Record<string, unknown>;
-  const target = parseVersion(to);
   let changed = false;
   const pinned: string[] = [];
   const untouched: string[] = [];
@@ -204,17 +211,20 @@ function raiseDependencies(
     if (!dependencies) continue;
     for (const [name, specifier] of Object.entries(dependencies)) {
       if (!name.startsWith("@air-jam/")) continue;
-      const match = /^([\^~]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
-        specifier,
-      );
-      if (!match) untouched.push(name);
-      else if (compareVersions(parseVersion(match[2]), target) >= 0) continue;
-      else if (!match[1]) pinned.push(name);
-      else {
-        dependencies[name] = `^${to}`;
-        report.dependencies.push({ name, from: specifier, to: `^${to}` });
-        changed = true;
+      if (semver.valid(specifier)) {
+        if (semver.lt(specifier, to)) pinned.push(name);
+        continue;
       }
+      if (!semver.validRange(specifier)) {
+        untouched.push(name);
+        continue;
+      }
+      if (semver.satisfies(to, specifier, { includePrerelease: true }))
+        continue;
+      const raised = /^~\d/.test(specifier.trim()) ? `~${to}` : `^${to}`;
+      dependencies[name] = raised;
+      report.dependencies.push({ name, from: specifier, to: raised });
+      changed = true;
     }
   }
   if (pinned.length)
