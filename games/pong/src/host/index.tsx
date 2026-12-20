@@ -14,6 +14,7 @@ import {
 } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
 import { SurfaceViewport } from "@air-jam/sdk/ui";
+import { useState } from "react";
 import {
   drawFrame,
   FIELD_HEIGHT,
@@ -32,7 +33,11 @@ import { usePongFeedback } from "./hooks/use-pong-feedback";
 export function HostView() {
   const players = useAirJamHost((state) => state.players);
   const matchPhase = useAirJamStore(pongStore, (state) => state.matchPhase);
-  useHostMatchPhase(matchPhase);
+  // The count before each serve is a pause around play, not play itself.
+  const [serving, setServing] = useState(false);
+  useHostMatchPhase(
+    matchPhase === "playing" && serving ? "countdown" : matchPhase,
+  );
   const teamAssignments = useAirJamStore(
     pongStore,
     (state) => state.teamAssignments,
@@ -66,6 +71,7 @@ export function HostView() {
       botCounts,
     });
     captureFrame();
+    setServing(sim.countdown !== null);
   });
 
   return (
