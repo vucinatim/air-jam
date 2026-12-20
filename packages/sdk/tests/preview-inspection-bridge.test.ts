@@ -50,6 +50,7 @@ describe("embedded host presentation inspection", () => {
         players: [],
         mode: "standalone",
         runtimeState: "playing",
+        matchPhase: null,
       });
       const close = publishEmbeddedHostPreview(inspection, topology);
       expect(parent.postMessage).toHaveBeenCalledWith(
@@ -98,6 +99,7 @@ describe("embedded host presentation inspection", () => {
       players: [],
       mode: "standalone",
       runtimeState: "playing",
+      matchPhase: null,
     });
     const cleanup = publishEmbeddedHostPreview(inspection, topology);
     const binding = { roomId: "ROOM", storeDomain: "game", invoke: vi.fn() };
@@ -161,6 +163,7 @@ describe("embedded host presentation inspection", () => {
       players: [],
       mode: "standalone",
       runtimeState: "paused",
+      matchPhase: "playing",
       controllerOrientation: "landscape",
     });
     const cleanup = publishEmbeddedHostPreview(inspection, topology);
@@ -193,6 +196,7 @@ describe("embedded host presentation inspection", () => {
       roomId: "ROOM",
       connectionStatus: "connected",
       controllerOrientation: "landscape",
+      matchPhase: "playing",
     });
     cleanup();
     send(parent, "https://studio.example");
@@ -223,6 +227,7 @@ describe("embedded host presentation inspection", () => {
         "https://game.example",
       );
     expect(read(snapshot)).not.toBeNull();
+    expect(read({ ...snapshot, matchPhase: "warmup" })).toBeNull();
     expect(
       read({ ...snapshot, joinUrl: "http://192.168.1.2:3101/join?room=ROOM" }),
     ).not.toBeNull();

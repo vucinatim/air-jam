@@ -61,6 +61,7 @@ function bridgeFixture() {
     players: [],
     mode: "standalone",
     runtimeState: "playing",
+    matchPhase: null,
   });
   const send = (
     source = parent,

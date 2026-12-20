@@ -1016,6 +1016,7 @@ export class HostRuntime {
         return {
           runtimeState: state.runtimeState,
           connectionStatus: state.connectionStatus,
+          ...(state.matchPhase ? { matchPhase: state.matchPhase } : {}),
           fault: this.frameFault,
         };
       },

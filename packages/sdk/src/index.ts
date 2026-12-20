@@ -77,9 +77,11 @@ export {
   type UseControllerToastsOptions,
 } from "./hooks/use-controller-toasts";
 export { useHostAgentCapture } from "./hooks/use-host-agent-capture";
+export { useHostMatchPhase } from "./hooks/use-host-match-phase";
 export { useRoom, type RoomState } from "./hooks/use-room";
 export { useSendSignal, type SendSignalFn } from "./hooks/use-send-signal";
 export {
+  standardMatchPhaseSchema,
   toShellMatchPhase,
   type ShellMatchPhase,
   type StandardMatchPhase,

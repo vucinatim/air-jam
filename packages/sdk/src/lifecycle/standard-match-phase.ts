@@ -1,4 +1,12 @@
-export type StandardMatchPhase = "lobby" | "countdown" | "playing" | "ended";
+import { z } from "zod";
+
+export const standardMatchPhaseSchema = z.enum([
+  "lobby",
+  "countdown",
+  "playing",
+  "ended",
+]);
+export type StandardMatchPhase = z.infer<typeof standardMatchPhaseSchema>;
 export type ShellMatchPhase = Exclude<StandardMatchPhase, "countdown">;
 
 export const toShellMatchPhase = (

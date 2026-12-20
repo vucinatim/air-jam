@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentActionDescriptorSchema } from "../../agent/agent-evaluator";
+import { standardMatchPhaseSchema } from "../../lifecycle";
 import { connectionStatusSchema } from "../../protocol/core";
 import { participantInputSchemaDescriptionSchema } from "../../protocol/leased-control";
 import { roomCodeSchema, runtimeStateSchema } from "../../room-protocol";
@@ -81,6 +82,8 @@ export const hostObservationPresentationSchema = z
   .object({
     runtimeState: runtimeStateSchema,
     connectionStatus: connectionStatusSchema,
+    /** The phase the game declares; absent while it declares none. */
+    matchPhase: standardMatchPhaseSchema.optional(),
     fault: hostRuntimeFaultSchema.nullable().optional(),
   })
   .strict();

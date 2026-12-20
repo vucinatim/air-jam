@@ -5,7 +5,12 @@
  * Runtime details live in host hooks so this route stays a small composition
  * hub instead of a mixed engine/UI file.
  */
-import { MusicPlaylist, useAirJamHost, useAirJamStore } from "@air-jam/sdk";
+import {
+  MusicPlaylist,
+  useAirJamHost,
+  useAirJamStore,
+  useHostMatchPhase,
+} from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
 import { SurfaceViewport } from "@air-jam/sdk/ui";
 import { CODE_REVIEW_MUSIC_TRACKS } from "../game/assets";
@@ -23,6 +28,7 @@ import { useCodeReviewSprites } from "./hooks/use-code-review-sprites";
 export function HostView() {
   const host = useAirJamHost();
   const matchPhase = useAirJamStore(gameStore, (state) => state.matchPhase);
+  useHostMatchPhase(matchPhase);
   const actions = gameStore.actions;
 
   const canvas = useCodeReviewCanvas();

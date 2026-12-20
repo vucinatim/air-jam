@@ -3,6 +3,7 @@ import type {
   AirJamHostApi,
   JoinUrlStatus,
 } from "../../hooks/use-air-jam-host";
+import type { StandardMatchPhase } from "../../lifecycle";
 import type {
   AirJamPlayer,
   ConnectionStatus,
@@ -26,6 +27,7 @@ type HostInspectionApi = Pick<
   | "lastError"
   | "mode"
   | "runtimeState"
+  | "matchPhase"
 > & { controllerOrientation?: ControllerOrientation };
 
 type ControllerInspectionApi = Pick<
@@ -54,6 +56,7 @@ export interface HostRuntimeInspectionContract {
   lastError?: string;
   mode: RunMode;
   runtimeState: RuntimeState;
+  matchPhase: StandardMatchPhase | null;
 }
 
 export interface ControllerRuntimeInspectionContract {
@@ -98,6 +101,7 @@ export const createHostRuntimeInspectionContract = (
   lastError: api.lastError,
   mode: api.mode,
   runtimeState: api.runtimeState,
+  matchPhase: api.matchPhase,
 });
 
 export const createControllerRuntimeInspectionContract = (

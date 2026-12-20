@@ -1,18 +1,23 @@
-import type { ShellMatchPhase } from "@air-jam/sdk";
+import {
+  toShellMatchPhase as toSdkShellMatchPhase,
+  type ShellMatchPhase,
+  type StandardMatchPhase,
+} from "@air-jam/sdk";
 import type { GamePhase } from "./types";
 
-export const toShellMatchPhase = (phase: GamePhase): ShellMatchPhase => {
-  if (
-    phase === "match-countdown" ||
-    phase === "round-active" ||
-    phase === "round-reveal"
-  ) {
-    return "playing";
+export const toStandardMatchPhase = (phase: GamePhase): StandardMatchPhase => {
+  switch (phase) {
+    case "lobby":
+      return "lobby";
+    case "match-countdown":
+      return "countdown";
+    case "round-active":
+    case "round-reveal":
+      return "playing";
+    case "game-over":
+      return "ended";
   }
-
-  if (phase === "game-over") {
-    return "ended";
-  }
-
-  return "lobby";
 };
+
+export const toShellMatchPhase = (phase: GamePhase): ShellMatchPhase =>
+  toSdkShellMatchPhase(toStandardMatchPhase(phase));

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { resolvePhoneJoinUrl } from "../core/phone-join-url";
+import { standardMatchPhaseSchema } from "../lifecycle";
 import { controllerOrientationSchema } from "../room-protocol";
 import type { ResolvedAirJamRuntimeTopology } from "../runtime-topology";
 import {
@@ -20,6 +21,8 @@ const snapshotSchema = z.object({
    */
   hostReveal: z.boolean().optional(),
   controllerOrientation: controllerOrientationSchema.optional(),
+  /** The phase the game declares; absent while it declares none and from hosts on older SDKs. */
+  matchPhase: standardMatchPhaseSchema.optional(),
   documentId: z.string().min(1).max(128).optional(),
   stateEpochs: z
     .array(hostStateEpochSchema)
@@ -120,6 +123,7 @@ export function publishEmbeddedHostPreview(
       hostAgentSupported,
       hostReveal: true,
       controllerOrientation: inspection.controllerOrientation,
+      ...(inspection.matchPhase ? { matchPhase: inspection.matchPhase } : {}),
       documentId: inspection.documentId,
       stateEpochs: inspection.stateEpochs,
       roomId: inspection.roomId,
