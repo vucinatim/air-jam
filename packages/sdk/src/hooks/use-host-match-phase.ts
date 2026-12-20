@@ -4,8 +4,8 @@ import { useAssertSessionScope } from "../context/session-scope";
 import type { StandardMatchPhase } from "../lifecycle";
 
 /**
- * Declares the game's match phase, which only the game knows. The Studio pictures the game while it is
- * `playing`, and agents read it from host observations; a game that declares none is never treated as in play.
+ * Reports the match phase the game keeps in its own state to the host's observers (its preview snapshot and
+ * observations), separate from runtime pause. One declaration per host; unmounting it clears the phase.
  */
 export function useHostMatchPhase(phase: StandardMatchPhase): void {
   useAssertSessionScope("host", "useHostMatchPhase");
