@@ -14,6 +14,7 @@ import {
   type MigrationNote,
   type SourcePosition,
 } from "./migrations/source-project.js";
+import { adoptAgentGuide } from "./migrations/to-1.0/agent-guide.js";
 import { stickDeclaresJoystick } from "./migrations/to-1.0/controls.js";
 import {
   sdkExportsMoved,
@@ -110,11 +111,14 @@ export async function migrateGame({
   from = null,
   to = DEVTOOLS_VERSION,
   dryRun = false,
+  agentGuide,
 }: {
   cwd?: string;
   from?: string | null;
   to?: string;
   dryRun?: boolean;
+  /** Air Jam's guide for the game's agents; given, a game whose AGENTS.md is still Pong's old one moves to it. */
+  agentGuide?: string;
 }): Promise<GameMigrationReport> {
   cwd = await realpath(cwd);
   const manifestPath = path.join(cwd, "package.json");
@@ -180,12 +184,49 @@ export async function migrateGame({
     dependencies: [],
   };
   const manifest = raiseDependencies(manifestText, to, report);
+  const guidePath = path.join(cwd, "AGENTS.md");
+  const guide =
+    agentGuide === undefined
+      ? null
+      : await moveAgentGuide(guidePath, agentGuide, report);
   if (written) {
     for (const [file, text] of texts)
       if (text !== original.get(file)) await writeFile(file, text);
     if (manifest !== manifestText) await writeFile(manifestPath, manifest);
+    if (guide !== null) await writeFile(guidePath, guide);
   }
   return report;
+}
+
+/** Air Jam's guide with the game's own sections when AGENTS.md is still Pong's old guide. */
+async function moveAgentGuide(
+  guidePath: string,
+  agentGuide: string,
+  report: GameMigrationReport,
+) {
+  const text = await readFile(guidePath, "utf8").catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  });
+  if (text === null) return null;
+  const adopted = adoptAgentGuide(text, agentGuide);
+  if (adopted === "edited") {
+    report.notes.push({
+      migration: "agent-guide",
+      file: "AGENTS.md",
+      message:
+        "AGENTS.md is still Pong's old generic agent guide, changed in places, so migrate cannot tell its lines from the game's own notes and leaves it as it is. Replace Pong's sections with Air Jam's guide (node_modules/@air-jam/cli/template-assets/bootstrap/AGENTS.md) and keep the game's own notes.",
+    });
+    return null;
+  }
+  if (adopted !== null)
+    report.applied.push({
+      id: "agent-guide",
+      title:
+        "The game's agents read Air Jam's guide, keeping the game's own notes",
+      files: ["AGENTS.md"],
+    });
+  return adopted;
 }
 
 /**
