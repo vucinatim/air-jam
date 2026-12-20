@@ -56,19 +56,25 @@ const shouldExclude = ({ relativePath, basename, manifestExcludes }) => {
   );
 };
 
+// Case-folded like the archive extractor, since macOS and Windows volumes treat Agents.md as AGENTS.md.
+const portableName = (name) => name.normalize("NFC").toLowerCase();
+
 // Templates keep their own ignore file; every other bootstrap entry is agent guidance the CLI owns.
-const BOOTSTRAP_AGENT_GUIDANCE = fs
-  .readdirSync(path.join(repoRoot, "packages/cli/template-assets/bootstrap"))
-  .filter((entry) => entry !== "_gitignore");
+const BOOTSTRAP_AGENT_GUIDANCE = new Set(
+  fs
+    .readdirSync(path.join(repoRoot, "packages/cli/template-assets/bootstrap"))
+    .filter((entry) => entry !== "_gitignore")
+    .map(portableName),
+);
 
 const assertNoBootstrapAgentGuidance = ({
   gameDir,
   templateId,
   manifestExcludes,
 }) => {
-  const shadowing = BOOTSTRAP_AGENT_GUIDANCE.filter(
+  const shadowing = fs.readdirSync(gameDir).filter(
     (entry) =>
-      fs.existsSync(path.join(gameDir, entry)) &&
+      BOOTSTRAP_AGENT_GUIDANCE.has(portableName(entry)) &&
       !shouldExclude({
         relativePath: entry,
         basename: entry,
