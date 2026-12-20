@@ -43,7 +43,7 @@ For host lobby work:
 1. the host lobby should expose room context, QR access, join URL field, copy/open actions, and a primary start action
 2. prefer `useHostJoinControls` plus `JoinQrOverlay`, `JoinUrlField`, `JoinUrlActionButtons`, `JoinUrlControls`, and `LifecycleActionGroup` unless the game needs a fully custom shell
 3. if the shell is fully custom, preserve the same join and lifecycle behavior contract
-4. declare the match phase from the host with `useHostMatchPhase`, mapping the game's own phases onto `lobby`, `countdown`, `playing` and `ended` by what the screen shows: round title cards, captions over live play until they clear and scores between rounds are `countdown`, only the final results are `ended`. Studio pictures the game for its Arcade artwork a couple of seconds into `playing`
+4. declare the match phase from the host with `useHostMatchPhase`, mapping the game's own phases onto `lobby`, `countdown`, `playing` and `ended` by what the screen shows: round title cards, a caption announcing a round until it clears (even over live play) and scores between rounds are `countdown`, while dialogue, timers and scores during live play are `playing`, only the final results are `ended`. Studio pictures the game for its Arcade artwork a couple of seconds into `playing`
 
 ## Anti-Patterns
 

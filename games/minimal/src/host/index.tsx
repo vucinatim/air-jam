@@ -77,23 +77,25 @@ export function HostView() {
           </div>
 
           <div className="flex flex-col items-center gap-4">
-            {!playing && (
-              <>
-                {host.joinUrlStatus === "ready" && (
-                  <div className="text-xs tracking-[0.2em] text-neutral-400 uppercase">
-                    Scan to join
-                  </div>
-                )}
-                {host.joinUrlStatus !== "loading" ? (
-                  <RoomQrCode value={host.joinUrl} size={180} />
-                ) : (
-                  <div className="text-sm text-neutral-500">Connecting…</div>
-                )}
-                <div className="text-xs text-neutral-500">
-                  Room: {host.roomId ?? "—"} · {host.players.length} connected
+            {/* Hidden while playing but still holding its space, so the count stays put. */}
+            <div
+              aria-hidden={playing}
+              className={`flex flex-col items-center gap-4 ${playing ? "invisible" : ""}`}
+            >
+              {host.joinUrlStatus === "ready" && (
+                <div className="text-xs tracking-[0.2em] text-neutral-400 uppercase">
+                  Scan to join
                 </div>
-              </>
-            )}
+              )}
+              {host.joinUrlStatus !== "loading" ? (
+                <RoomQrCode value={host.joinUrl} size={180} />
+              ) : (
+                <div className="text-sm text-neutral-500">Connecting…</div>
+              )}
+              <div className="text-xs text-neutral-500">
+                Room: {host.roomId ?? "—"} · {host.players.length} connected
+              </div>
+            </div>
             <div className="min-h-4 text-[0.625rem] tracking-[0.16em] text-emerald-400 uppercase">
               {hostNotice ?? "Host local effects stay local"}
             </div>
