@@ -10,9 +10,9 @@ export const toStandardMatchPhase = (phase: GamePhase): StandardMatchPhase => {
     case "lobby":
       return "lobby";
     case "match-countdown":
+    case "round-reveal":
       return "countdown";
     case "round-active":
-    case "round-reveal":
       return "playing";
     case "game-over":
       return "ended";

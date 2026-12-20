@@ -257,16 +257,22 @@ host.resumeRuntime();
 
 Only the game knows whether it is in its lobby, counting down, being played or
 over. Declare it from the host with the phase the game already keeps, in the
-SDK's words: `lobby`, `countdown`, `playing` and `ended`. Map a game's own
-phases onto them (a round's results between rounds are still `playing`).
+SDK's words: `lobby`, `countdown`, `playing` and `ended`. The game keeps owning
+its phase in its own store; the SDK only reports what the game declares, and it
+stays separate from pausing the runtime.
+
+Map a game's own phases onto them by what the screen shows. `playing` is the
+game being played, including a dramatic reveal full of its characters.
+`countdown` covers the pauses around play: the start countdown, a round's
+title card and the scores between rounds. `ended` is only the final results.
 
 ```tsx
 const matchPhase = useAirJamStore(gameStore, (state) => state.matchPhase);
 useHostMatchPhase(matchPhase);
 ```
 
-Studio pictures the game for its Arcade artwork while it declares `playing`,
-and agents read the phase from host observations (`host.after.matchPhase`). A
+Studio pictures the game for its Arcade artwork a few seconds into each
+stretch it declares `playing`, and agents read the phase from host observations (`host.after.matchPhase`). A
 game that declares none is never taken to be in play.
 
 ## Error Handling
