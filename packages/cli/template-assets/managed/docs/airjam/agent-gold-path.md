@@ -54,6 +54,18 @@ This is the shortest correct workflow for building and testing an Air Jam game.
 10. Put per-step gameplay in a declared simulation (`defineAirJamSimulation`, declared with `defineAirJamGame({ simulation })`): step it with game time and `random` from its context, declare what agents see with `observe`, and draw it with `useSimulationFrame`. Never hand-roll `requestAnimationFrame` or `setInterval` gameplay loops.
 11. Store actions read time as `ctx.now` (game time), never `Date.now()`. Timers and deadlines are checked by the simulation; phones show values the host writes to the store, such as whole seconds left.
 
+## Say When The Game Is Being Played
+
+The host declares its match phase with `useHostMatchPhase`: `lobby`,
+`countdown`, `playing` or `ended`, by what the screen shows. Studio pictures
+the game for its Arcade card a couple of seconds into `playing`, so that card
+is a stranger's first look at the game. The countdown before a round or serve,
+a round's title card or caption until it clears and the scores between rounds
+are `countdown`; timers and scores shown during live play are part of
+`playing`, and only the final results are `ended`. The starters already declare it; keep the declaration true whenever
+you add or change a screen. See `docs/airjam/generated/host-system.md`
+(Match Phase).
+
 ## Import Rules
 
 1. Store definitions and simulations import from `@air-jam/sdk/core`, the framework-free runtime; components and hooks import from `@air-jam/sdk`, its React binding. The core imports no React, so the same game logic runs headless.

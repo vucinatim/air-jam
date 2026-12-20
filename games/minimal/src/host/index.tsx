@@ -6,7 +6,8 @@
  *     players.
  *  2. `minimalStore` pulls the replicated game state (shared count,
  *     per-player counts).
- *  3. The join URL + QR code are shown so phones can scan to join.
+ *  3. The join URL + QR code are shown until the first tap, so phones can scan
+ *     to join; from then on the screen is the shared count being played.
  *  4. When controllers tap, the store action runs here on the host, the count
  *     updates, and the new state is broadcast back to every controller.
  *  5. The "Reset" button dispatches `actions.reset()` as a host-originated
@@ -19,6 +20,7 @@ import {
   useAirJamHost,
   useAirJamStore,
   useHostActionListener,
+  useHostMatchPhase,
 } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
 import { RoomQrCode, SurfaceViewport } from "@air-jam/sdk/ui";
@@ -29,6 +31,9 @@ export function HostView() {
   const host = useAirJamHost();
   const totalCount = useAirJamStore(minimalStore, (state) => state.totalCount);
   const actions = minimalStore.actions;
+  // The declared phase is what the screen shows; a grown game maps its own phases here (README, "Add a game phase").
+  const playing = totalCount > 0;
+  useHostMatchPhase(playing ? "playing" : "lobby");
   const [hostNotice, setHostNotice] = useState<string | null>(null);
 
   // Host-only local UI effects should react here instead of going through
@@ -72,18 +77,24 @@ export function HostView() {
           </div>
 
           <div className="flex flex-col items-center gap-4">
-            {host.joinUrlStatus === "ready" && (
-              <div className="text-xs tracking-[0.2em] text-neutral-400 uppercase">
-                Scan to join
+            {/* Hidden while playing but still holding its space, so the count stays put. */}
+            <div
+              aria-hidden={playing}
+              className={`flex flex-col items-center gap-4 ${playing ? "invisible" : ""}`}
+            >
+              {host.joinUrlStatus === "ready" && (
+                <div className="text-xs tracking-[0.2em] text-neutral-400 uppercase">
+                  Scan to join
+                </div>
+              )}
+              {host.joinUrlStatus !== "loading" ? (
+                <RoomQrCode value={host.joinUrl} size={180} />
+              ) : (
+                <div className="text-sm text-neutral-500">Connecting…</div>
+              )}
+              <div className="text-xs text-neutral-500">
+                Room: {host.roomId ?? "—"} · {host.players.length} connected
               </div>
-            )}
-            {host.joinUrlStatus !== "loading" ? (
-              <RoomQrCode value={host.joinUrl} size={180} />
-            ) : (
-              <div className="text-sm text-neutral-500">Connecting…</div>
-            )}
-            <div className="text-xs text-neutral-500">
-              Room: {host.roomId ?? "—"} · {host.players.length} connected
             </div>
             <div className="min-h-4 text-[0.625rem] tracking-[0.16em] text-emerald-400 uppercase">
               {hostNotice ?? "Host local effects stay local"}
