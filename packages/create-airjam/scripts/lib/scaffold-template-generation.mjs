@@ -1,7 +1,11 @@
 import fse from "fs-extra";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadScaffoldableRepoGameManifests } from "./scaffold-source-manifests.mjs";
+import {
+  loadScaffoldableRepoGameManifests,
+  repoRoot,
+} from "./scaffold-source-manifests.mjs";
 import { writeTemplateArchive } from "./template-archive.mjs";
 
 const DEFAULT_EXCLUDES = new Set([
@@ -52,6 +56,32 @@ const shouldExclude = ({ relativePath, basename, manifestExcludes }) => {
   );
 };
 
+// Templates keep their own ignore file; every other bootstrap entry is agent guidance the CLI owns.
+const BOOTSTRAP_AGENT_GUIDANCE = fs
+  .readdirSync(path.join(repoRoot, "packages/cli/template-assets/bootstrap"))
+  .filter((entry) => entry !== "_gitignore");
+
+const assertNoBootstrapAgentGuidance = ({
+  gameDir,
+  templateId,
+  manifestExcludes,
+}) => {
+  const shadowing = BOOTSTRAP_AGENT_GUIDANCE.filter(
+    (entry) =>
+      fs.existsSync(path.join(gameDir, entry)) &&
+      !shouldExclude({
+        relativePath: entry,
+        basename: entry,
+        manifestExcludes,
+      }),
+  );
+  if (shadowing.length > 0) {
+    throw new Error(
+      `Template "${templateId}" ships ${shadowing.join(", ")}, which would replace the Air Jam guide every scaffolded project's agents read first (packages/cli/template-assets/bootstrap). Put template-specific notes in the template's README.md instead.`,
+    );
+  }
+};
+
 export const generateScaffoldTemplates = async ({ outputRoot, templates }) => {
   await fse.remove(outputRoot);
   await fse.ensureDir(outputRoot);
@@ -63,11 +93,16 @@ export const generateScaffoldTemplates = async ({ outputRoot, templates }) => {
 
   for (const { gameDir, manifest } of templates ??
     (await loadScaffoldableRepoGameManifests())) {
-    const tempRoot = await fse.mkdtemp(
-      path.join(os.tmpdir(), `airjam-template-${manifest.id}-`),
-    );
     const manifestExcludes = (manifest.export?.exclude ?? []).map(
       normalizePath,
+    );
+    assertNoBootstrapAgentGuidance({
+      gameDir,
+      templateId: manifest.id,
+      manifestExcludes,
+    });
+    const tempRoot = await fse.mkdtemp(
+      path.join(os.tmpdir(), `airjam-template-${manifest.id}-`),
     );
 
     try {
