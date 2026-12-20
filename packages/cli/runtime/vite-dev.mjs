@@ -8,6 +8,7 @@ import { sourceFencePlugin } from "./source-fence.mjs";
 // Resolve the game's Vite, keeping it an app dependency rather than a CLI copy.
 const require = createRequire(resolve("package.json"));
 const vitePath = require.resolve("vite");
+releaseIdleBundler(vitePath);
 const { createServer } = await import(pathToFileURL(vitePath).href);
 const host = process.env.AIR_JAM_BIND_HOST?.trim();
 const server = await createServer({
@@ -15,7 +16,6 @@ const server = await createServer({
   ...(host ? { server: { host } } : {}),
 });
 await server.listen();
-releaseIdleBundler(vitePath);
 if (process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY) {
   const cleanup = registerLiveDevTopology({
     cwd: process.cwd(),
