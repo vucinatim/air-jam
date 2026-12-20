@@ -22,25 +22,32 @@ const PONG_GUIDE_PRINTINGS = [
 const fingerprint = (block: string) =>
   createHash("sha256").update(block).digest("hex");
 
-/** The frontmatter, any text before the first heading, then each heading with what follows it, as written. */
+/**
+ * The frontmatter, any text before the first heading, then each heading with what follows
+ * it: slices of the text as written, fingerprinted with line endings and edges normalised.
+ */
 function guideBlocks(text: string) {
-  const frontmatter = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(text)?.[0] ?? "";
+  const frontmatter =
+    /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text)?.[0] ?? "";
   return [
     frontmatter,
     ...text.slice(frontmatter.length).split(/^(?=#{1,6}[ \t])/m),
-  ].map((text) => ({ text, fingerprint: fingerprint(text.trim()) }));
+  ].map((text) => ({
+    text,
+    fingerprint: fingerprint(text.replace(/\r\n/g, "\n").trim()),
+  }));
 }
 
 /**
- * Air Jam's guide followed by every block the game added, when the game's guide is Pong's
- * with only blocks added; "edited" when Pong's guide is there but changed, so which text is
- * the game's own needs a reader; null when it is not Pong's guide.
+ * Air Jam's guide followed by every block the game added, exactly as written, when the
+ * game's guide is Pong's with only blocks added; "edited" when Pong's guide is there but
+ * changed, so which text is the game's own needs a reader; null when it is not Pong's guide.
  */
 export function adoptAgentGuide(
   text: string,
   airJamGuide: string,
 ): string | "edited" | null {
-  const blocks = guideBlocks(text.replace(/\r\n/g, "\n"));
+  const blocks = guideBlocks(text);
   const printing = PONG_GUIDE_PRINTINGS.find((printing) =>
     [...printing].every((retired) =>
       blocks.some((block) => block.fingerprint === retired),
@@ -53,13 +60,17 @@ export function adoptAgentGuide(
       ? "edited"
       : null;
   // Adjacent blocks the game added stay one run, so a heading inside its code keeps its spacing.
-  const own = blocks
-    .map((block) => (printing.has(block.fingerprint) ? "\0" : block.text))
-    .join("")
-    .split("\0")
-    .map((run) => run.trim())
-    .filter(Boolean);
+  const runs = [""];
+  for (const block of blocks)
+    if (printing.has(block.fingerprint)) runs.push("");
+    else runs[runs.length - 1] += block.text;
+  const own = runs
+    .map((run) =>
+      run.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, ""),
+    )
+    .filter((run) => run.trim());
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
   return own.length
-    ? `${airJamGuide.trimEnd()}\n\n${own.join("\n\n")}\n`
+    ? `${airJamGuide.trimEnd()}${newline}${newline}${own.join(newline + newline)}${newline}`
     : airJamGuide;
 }

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import semver from "semver";
 import {
@@ -198,18 +198,24 @@ export async function migrateGame({
   return report;
 }
 
-/** Air Jam's guide with the game's own sections when AGENTS.md is still Pong's old guide. */
+/**
+ * Air Jam's guide with the game's own sections when AGENTS.md is still Pong's old guide.
+ * Only a regular file is the game's guide; a link or anything else is left as it is.
+ */
 async function moveAgentGuide(
   guidePath: string,
   agentGuide: string,
   report: GameMigrationReport,
 ) {
-  const text = await readFile(guidePath, "utf8").catch((error: unknown) => {
+  const entry = await lstat(guidePath).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   });
-  if (text === null) return null;
-  const adopted = adoptAgentGuide(text, agentGuide);
+  if (!entry?.isFile()) return null;
+  const adopted = adoptAgentGuide(
+    await readFile(guidePath, "utf8"),
+    agentGuide,
+  );
   if (adopted === "edited") {
     report.notes.push({
       migration: "agent-guide",
