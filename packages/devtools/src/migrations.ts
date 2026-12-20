@@ -189,8 +189,9 @@ export async function migrateGame({
 }
 
 /**
- * Raises @air-jam/* ranges that exclude the target, in the creator's style where it
- * has one; exact pins and non-registry specifiers stay the creator's, with a note.
+ * Raises @air-jam/* ranges that exclude the target, as npm would match them, in the
+ * creator's style where it has one. Exact pins, non-registry specifiers and ranges that
+ * already require a newer Air Jam stay the creator's, with a note.
  */
 function raiseDependencies(
   text: string,
@@ -201,6 +202,7 @@ function raiseDependencies(
   let changed = false;
   const pinned: string[] = [];
   const untouched: string[] = [];
+  const newer: string[] = [];
   for (const field of [
     "dependencies",
     "devDependencies",
@@ -213,15 +215,23 @@ function raiseDependencies(
       if (!name.startsWith("@air-jam/")) continue;
       if (semver.valid(specifier)) {
         if (semver.lt(specifier, to)) pinned.push(name);
+        else if (semver.gt(specifier, to)) newer.push(name);
         continue;
       }
       if (!semver.validRange(specifier)) {
         untouched.push(name);
         continue;
       }
-      if (semver.satisfies(to, specifier, { includePrerelease: true }))
+      if (semver.satisfies(to, specifier)) continue;
+      if (semver.gt(semver.minVersion(specifier)!, to)) {
+        newer.push(name);
         continue;
-      const raised = /^~\d/.test(specifier.trim()) ? `~${to}` : `^${to}`;
+      }
+      const raised = /^~>?\s*v?\d+(?:\.[\dxX*]+){0,2}(?:-[\w.]+)?$/.test(
+        specifier.trim(),
+      )
+        ? `~${to}`
+        : `^${to}`;
       dependencies[name] = raised;
       report.dependencies.push({ name, from: specifier, to: raised });
       changed = true;
@@ -238,6 +248,12 @@ function raiseDependencies(
       migration: "dependencies",
       file: "package.json",
       message: `${untouched.join(", ")} ${untouched.length === 1 ? "is not a version range" : "are not version ranges"} migrate can raise, such as file: or workspace:. Point ${untouched.length === 1 ? "it" : "them"} at Air Jam ${to} yourself.`,
+    });
+  if (newer.length)
+    report.notes.push({
+      migration: "dependencies",
+      file: "package.json",
+      message: `${newer.join(", ")} already ${newer.length === 1 ? "requires" : "require"} an Air Jam newer than ${to}, so migrate leaves ${newer.length === 1 ? "it" : "them"} alone. Run migrate from a CLI of that version.`,
     });
   if (!changed) return text;
   const indent = /^\{\n([ \t]+)"/.exec(text)?.[1] ?? "  ";

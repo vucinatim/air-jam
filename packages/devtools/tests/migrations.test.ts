@@ -355,6 +355,21 @@ const recorder = new Recorder();
 recorder.createHostRuntime(null, { record: true });
 recorder.projectSnapshot({ controllerId: "a", stores: {} });
 `;
+    // A store's container comes from Air Jam, but its actions are the game's own.
+    const storeLookalikes = `import { createAirJamStore } from "@air-jam/sdk/core";
+import { expect, it } from "vitest";
+const gameEvents = createAirJamStore({
+  initial: {},
+  actions: { inputLog: () => ({ version: 2, entries: [{ event: "airjam:settings" }] }) },
+});
+it("keeps the game's own history", () => {
+  const history = gameEvents.getState().actions.inputLog();
+  expect(history).toMatchObject({ version: 2 });
+  expect(history.entries.filter(({ event }) => event === "airjam:settings")).toHaveLength(1);
+  gameEvents.getState().actions.createHostRuntime(null, { record: true });
+  gameEvents.getState().actions.projectSnapshot({ controllerId: "a", stores: {} });
+});
+`;
     const { cwd, read } = await game(
       {
         "src/history.ts": `import { agentAction } from "@air-jam/sdk";
@@ -363,11 +378,13 @@ export const start = agentAction({});
 export const replay = (factory: unknown) =>
   replayAirJamInputLog(factory, { version: 2, seed: 1, entries: [] });
 ${lookalikes}`,
+        "tests/history.test.ts": storeLookalikes,
       },
       { "@air-jam/sdk": "^1.0.0" },
     );
     const report = await migrateGame({ cwd, to: "1.0.0" });
     expect(report.decisions).toEqual([]);
+    expect(await read("tests/history.test.ts")).toBe(storeLookalikes);
     expect(await read("src/history.ts"))
       .toBe(`import { replayAirJamInputLog, agentAction } from "@air-jam/sdk/core";
 export const start = agentAction({});
@@ -376,7 +393,7 @@ export const replay = (factory: unknown) =>
 ${lookalikes}`);
   });
 
-  it("raises version ranges and leaves pinned and local specifiers to the creator", async () => {
+  it("raises ranges npm would not match to the target and leaves pins, local specifiers and newer requirements to the creator", async () => {
     const { cwd, read } = await game(
       {},
       {
@@ -384,21 +401,35 @@ ${lookalikes}`);
         "@air-jam/runtime": "~0.9.3",
         "@air-jam/cli": "0.9.x",
         "@air-jam/mcp-server": ">=0.9.0 <1.0.0",
-        "@air-jam/agent": "^1.0.0-beta.3",
+        "@air-jam/agent": ">=0.9.0 <2.0.0",
+        "@air-jam/core": "~ 0.9.3",
+        "@air-jam/ui": "^2.1.0",
         "@air-jam/server": "0.9.3",
         "@air-jam/devtools": "file:../devtools.tgz",
       },
     );
-    const report = await migrateGame({ cwd, dryRun: true, to: "1.0.0" });
+    const report = await migrateGame({
+      cwd,
+      dryRun: true,
+      to: "1.0.0-beta.30",
+    });
     expect(report.dependencies).toEqual([
-      { name: "@air-jam/sdk", from: "^0.9.3", to: "^1.0.0" },
-      { name: "@air-jam/runtime", from: "~0.9.3", to: "~1.0.0" },
-      { name: "@air-jam/cli", from: "0.9.x", to: "^1.0.0" },
-      { name: "@air-jam/mcp-server", from: ">=0.9.0 <1.0.0", to: "^1.0.0" },
+      { name: "@air-jam/sdk", from: "^0.9.3", to: "^1.0.0-beta.30" },
+      { name: "@air-jam/runtime", from: "~0.9.3", to: "~1.0.0-beta.30" },
+      { name: "@air-jam/cli", from: "0.9.x", to: "^1.0.0-beta.30" },
+      {
+        name: "@air-jam/mcp-server",
+        from: ">=0.9.0 <1.0.0",
+        to: "^1.0.0-beta.30",
+      },
+      // npm never matches a prerelease against a range of releases.
+      { name: "@air-jam/agent", from: ">=0.9.0 <2.0.0", to: "^1.0.0-beta.30" },
+      { name: "@air-jam/core", from: "~ 0.9.3", to: "~1.0.0-beta.30" },
     ]);
     expect(report.notes.map(({ message }) => message)).toEqual([
       expect.stringContaining("@air-jam/server is pinned"),
       expect.stringContaining("@air-jam/devtools is not a version range"),
+      expect.stringContaining("@air-jam/ui already requires"),
     ]);
     expect(
       JSON.parse(await read("package.json")).dependencies["@air-jam/sdk"],

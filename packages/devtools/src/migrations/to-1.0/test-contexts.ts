@@ -1,5 +1,6 @@
 import type * as TS from "typescript";
 import {
+  GAME_DECLARATION_CALLS,
   migrationGuide,
   type GameMigration,
   type SourceProject,
@@ -22,8 +23,21 @@ const MATCHERS = new Set([
 ]);
 const COMPARISONS = new Set(["===", "!==", "==", "!="]);
 
+// Whole paths of Air Jam's own return shapes; a path that merely ends like one is the game's.
+const HOST_RUNTIME_FACTORIES = new Set(
+  GAME_DECLARATION_CALLS.map((call) => `${call}().createHostRuntime`),
+);
+const LOGS = new Set([
+  "AirJamInputLog",
+  ...["replayAirJamInputLog()", "openAirJamReplay()", "AirJamReplay"].map(
+    (replay) => `${replay}.runtime.inputLog()`,
+  ),
+  ...[...HOST_RUNTIME_FACTORIES].map((factory) => `${factory}().inputLog()`),
+]);
+const SNAPSHOT_PROJECTION = "defineAirJamAgentContract().projectSnapshot";
+
 const isLog = (path: string | undefined) =>
-  path === "AirJamInputLog" || Boolean(path?.endsWith(".inputLog()"));
+  path !== undefined && LOGS.has(path);
 const isEntries = (path: string | undefined) =>
   Boolean(path?.endsWith(".entries")) &&
   isLog(path!.slice(0, -".entries".length));
@@ -219,7 +233,7 @@ export const recordingAlwaysOn: GameMigration = {
       const visit = (node: TS.Node) => {
         if (
           ts.isCallExpression(node) &&
-          project.sdkPath(node.expression)?.endsWith(".createHostRuntime")
+          HOST_RUNTIME_FACTORIES.has(project.sdkPath(node.expression) ?? "")
         ) {
           const options = node.arguments[1] && unwrap(ts, node.arguments[1]);
           const record =
@@ -265,9 +279,8 @@ export const snapshotKnowsPlayers: GameMigration = {
         if (
           context &&
           ts.isObjectLiteralExpression(context) &&
-          project
-            .sdkPath((node as TS.CallExpression).expression)
-            ?.endsWith(".projectSnapshot")
+          project.sdkPath((node as TS.CallExpression).expression) ===
+            SNAPSHOT_PROJECTION
         ) {
           const keys = properties(ts, context);
           if (

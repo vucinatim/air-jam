@@ -1,11 +1,12 @@
 import type * as TS from "typescript";
 import {
+  GAME_DECLARATION_CALLS,
   migrationGuide,
   type GameMigration,
   type SourceProject,
 } from "../source-project.js";
 
-const GAME_DECLARATIONS = new Set(["defineAirJamGame", "createAirJamApp"]);
+const GAME_DECLARATIONS = new Set(GAME_DECLARATION_CALLS);
 
 /**
  * A Stick throws at runtime unless the game declares joystick input, and a joystick

@@ -90,11 +90,13 @@ type ImportPlan = {
   after: string[];
 };
 
+/** The SDK calls that declare a game; their result carries the game's host runtime factory. */
+export const GAME_DECLARATION_CALLS = ["defineAirJamGame", "createAirJamApp"];
+
 const SDK_NAMESPACE = "*";
 const MODULE = "module:";
-/** Array methods whose result is the same items, and those whose result is one item. */
+/** Array methods whose result is the same items. */
 const ARRAY_KEEPS = new Set(["filter", "slice", "toSorted", "toReversed"]);
-const ARRAY_TAKES = new Set(["find", "findLast", "at"]);
 const ARRAY_CALLBACKS = new Set([
   "filter",
   "find",
@@ -504,9 +506,10 @@ export class SourceProject {
   }
 
   /**
-   * Where a value comes from in Air Jam's API, as a path from an @air-jam/* import such as
-   * `replayAirJamInputLog().runtime.inputLog().entries[]`. Undefined unless every step is
-   * proven through the game's own declarations, so lookalike code never matches.
+   * Where a value comes from, as a path from an @air-jam/* import such as
+   * `replayAirJamInputLog().runtime.inputLog().entries[]`; undefined unless every step is
+   * followed through the game's own declarations. A path proves where its root came from, not
+   * what its later members are: rules compare whole paths against Air Jam's known return shapes.
    */
   sdkPath(node: TS.Node): string | undefined {
     return this.trace(node, new Set());
@@ -565,10 +568,9 @@ export class SourceProject {
     }
     if (ts.isPropertyAccessExpression(callee)) {
       const method = callee.name.text;
-      if (ARRAY_KEEPS.has(method) || ARRAY_TAKES.has(method)) {
+      if (ARRAY_KEEPS.has(method)) {
         const base = this.trace(callee.expression, active);
-        if (!base || base.startsWith(MODULE)) return undefined;
-        return ARRAY_KEEPS.has(method) ? base : `${base}[]`;
+        return base && !base.startsWith(MODULE) ? base : undefined;
       }
     }
     const local = ts.isIdentifier(callee)
