@@ -59,9 +59,10 @@ This is the shortest correct workflow for building and testing an Air Jam game.
 The host declares its match phase with `useHostMatchPhase`: `lobby`,
 `countdown`, `playing` or `ended`, by what the screen shows. Studio pictures
 the game for its Arcade card a couple of seconds into `playing`, so that card
-is a stranger's first look at the game. A count, a title card, a caption over
-live play or a scoreboard is never `playing`, and only the final results are
-`ended`. The starters already declare it; keep the declaration true whenever
+is a stranger's first look at the game. The countdown before a round or serve,
+a round's title card or caption until it clears and the scores between rounds
+are `countdown`; timers and scores shown during live play are part of
+`playing`, and only the final results are `ended`. The starters already declare it; keep the declaration true whenever
 you add or change a screen. See `docs/airjam/generated/host-system.md`
 (Match Phase).
 

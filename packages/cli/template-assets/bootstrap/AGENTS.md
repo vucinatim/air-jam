@@ -124,7 +124,7 @@ When a clean-slate game stops being trivial:
 1. add `src/game/contracts/agent.ts` and wire it through `src/airjam.config.ts` `agent` once the game has named phases, semantic actions, or non-trivial lobby/setup rules
 2. prefer these small explicit agent seams over leaving important semantics trapped in UI-only flows
 3. make multiplayer games startable or ready-able from controllers; the host screen should not be the only place where play begins
-4. keep the host's `useHostMatchPhase` declaration true to what the screen shows whenever you add or change a screen: Studio pictures the game for its Arcade card while it declares `playing`, so counts, title cards, captions and scoreboards are never `playing` (`docs/airjam/agent-gold-path.md`)
+4. keep the host's `useHostMatchPhase` declaration true to what the screen shows whenever you add or change a screen: Studio pictures the game for its Arcade card while it declares `playing`, so the countdown before a round or serve, a round's title card or caption until it clears and the scores between rounds are `countdown`, while timers and scores during live play are `playing` (`docs/airjam/agent-gold-path.md`)
 
 ## Game Agent Contract Rule
 

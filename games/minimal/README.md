@@ -2,6 +2,8 @@
 
 The smallest possible Air Jam game. Everyone who joins gets a big TAP button
 on their phone; every tap bumps a shared count shown huge on the host screen.
+The join QR shows until the first tap, when the host declares the game
+`playing`; Reset clears the count and brings the QR back.
 
 Use this template when you want a clean slate to build on.
 

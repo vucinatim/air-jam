@@ -15,8 +15,8 @@
     {
       "path": "docs/airjam/agent-gold-path.md",
       "kind": "docs-local",
-      "size": 8975,
-      "sha256": "184cce44fd7c1a1700e69d3b6f9ef70738b545fc9e035f4538fb10185bb274e5"
+      "size": 9089,
+      "sha256": "8556e9d4aa9e5a6d2b3763f3f8836e2ac5df5139cb05e08951a4fc1a1c29ee8f"
     },
     {
       "path": "docs/airjam/agent-mcp.md",
@@ -93,8 +93,8 @@
     {
       "path": "docs/airjam/generated/host-system.md",
       "kind": "docs-generated",
-      "size": 11803,
-      "sha256": "c3fea9b9ac1cfe97b346c29fe096a3edc6425163a62b17be8872c3fcf1c9b5e5"
+      "size": 11901,
+      "sha256": "b1ba7d112a2da4f4be1de34085b4b02c008e664bfec46aa7323f802afbad10c0"
     },
     {
       "path": "docs/airjam/generated/input-system.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "bfb4a9c76706be133191340d7560e7d37e442e44b887bd9360c631075268383c"
+  "contentDigest": "5d11ff77673be459430e3affbc747acc80633aafbb5dec0c05ee643c937cd20a"
 }
