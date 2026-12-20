@@ -1,7 +1,10 @@
-import { useAirJamHost, useAirJamStore } from "@air-jam/sdk";
+import { useAirJamHost, useAirJamStore, useHostMatchPhase } from "@air-jam/sdk";
 import { useMemo } from "react";
 import { getSongById } from "../../game/content/song-bank";
-import { toShellMatchPhase } from "../../game/domain/match-phase";
+import {
+  toShellMatchPhase,
+  toStandardMatchPhase,
+} from "../../game/domain/match-phase";
 import { gameStore } from "../../game/stores";
 import { getYouTubeEmbedUrl, useYouTubePlayer } from "../youtube";
 import { useHostAudioCues } from "./use-host-audio-cues";
@@ -14,6 +17,7 @@ export function useHostRoundVideoRuntime() {
   const runtimeState = useAirJamHost((state) => state.runtimeState);
 
   const phase = useAirJamStore(gameStore, (state) => state.phase);
+  useHostMatchPhase(toStandardMatchPhase(phase));
   const revealDurationSec = useAirJamStore(
     gameStore,
     (state) => state.revealDurationSec,

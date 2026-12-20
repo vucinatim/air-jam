@@ -1,4 +1,8 @@
-import { useAirJamHost, type AirJamHostApi } from "@air-jam/sdk";
+import {
+  useAirJamHost,
+  useHostMatchPhase,
+  type AirJamHostApi,
+} from "@air-jam/sdk";
 import { useHostJoinControls } from "@air-jam/sdk/ui";
 import { useCallback, useMemo } from "react";
 import {
@@ -32,6 +36,7 @@ export function useOfficeHostSession(): OfficeHostSession {
   const connectionStatus = useAirJamHost((state) => state.connectionStatus);
   const runtimeState = useAirJamHost((state) => state.runtimeState);
   const matchPhase = useOfficeMatchPhase();
+  useHostMatchPhase(matchPhase);
   const storeActions = spaceStore.actions;
 
   const playerIds = useMemo(

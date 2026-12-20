@@ -27,7 +27,10 @@ import {
   publishRuntimeInspectionContract,
   readRuntimeInspectionContract,
 } from "./contracts/inspection";
-import { publishEmbeddedHostAgent } from "./host-agent-bridge";
+import {
+  publishEmbeddedHostAgent,
+  supportsEmbeddedHostAgent,
+} from "./host-agent-bridge";
 import { HostCaptureBoundary } from "./host-capture-boundary";
 import { HoldReveal, HostReveal } from "./host-reveal";
 import { LocalPlayersHost } from "./local-players";
@@ -94,21 +97,26 @@ const HostRuntimeInspectionPublisher = (): null => {
     );
   }, [topology]);
 
+  const roomId = inspection.roomId;
+  // Bound to the room, not each snapshot: a pending agent reply outlives the game's state changes.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return publishEmbeddedHostAgent(roomId, topology);
+  }, [roomId, topology]);
+
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
 
     publishRuntimeInspectionContract(window, inspection);
-    const hostAgent = publishEmbeddedHostAgent(inspection, topology);
     const stopPublishing = publishEmbeddedHostPreview(
       inspection,
       topology,
-      hostAgent.supported,
+      supportsEmbeddedHostAgent(topology),
     );
     return () => {
       stopPublishing();
-      hostAgent.close();
       if (readRuntimeInspectionContract(window)?.role === "host") {
         publishRuntimeInspectionContract(window, null);
       }

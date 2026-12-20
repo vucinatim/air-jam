@@ -262,6 +262,29 @@ host.resumeRuntime();
 // Controllers read controller.runtimeState and controller.controllerOrientation
 ```
 
+## Match Phase
+
+Only the game knows whether it is in its lobby, counting down, being played or
+over. Declare it from the host with the phase the game already keeps, in the
+SDK's words: `lobby`, `countdown`, `playing` and `ended`. The game keeps owning
+its phase in its own store; the SDK only reports what the game declares, and it
+stays separate from pausing the runtime.
+
+Map a game's own phases onto them by what the screen shows. `playing` is the
+game being played, including a dramatic reveal full of its characters.
+`countdown` covers the pauses around play: the start countdown, a round's
+title card and the scores between rounds. `ended` is only the final results.
+
+```tsx
+const matchPhase = useAirJamStore(gameStore, (state) => state.matchPhase);
+useHostMatchPhase(matchPhase);
+```
+
+Studio pictures the game for its Arcade artwork a few seconds into each
+stretch it declares `playing`, and agents read it from host observations
+(`host.matchPhase`, sampled before and after). A game that declares none is
+never taken to be in play.
+
 ## Error Handling
 
 ```tsx

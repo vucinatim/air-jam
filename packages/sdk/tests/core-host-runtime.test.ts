@@ -902,6 +902,7 @@ it.each(["frame", "step"])(
         environment.controlTarget,
         AIR_JAM_RUNTIME_CONTROL_KEY,
       ) as HostRuntimeControl;
+      store.getState().setMatchPhase("playing");
       const response = await control.agent({
         operation: "observe",
         roomId: "ROOM1",
@@ -910,9 +911,9 @@ it.each(["frame", "step"])(
         includeImage: false,
       });
       if (response.operation !== "observe") throw new Error("Expected observe");
-      expect(
-        hostObservationSchema.parse(response.observation).host?.after?.fault,
-      ).toEqual(runtime.fault);
+      const host = hostObservationSchema.parse(response.observation).host;
+      expect(host?.after?.fault).toEqual(runtime.fault);
+      expect(host?.matchPhase).toEqual({ before: "playing", after: "playing" });
     } finally {
       stop();
     }

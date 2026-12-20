@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { agentJson } from "../agent/agent-evaluator";
+import type { StandardMatchPhase } from "../lifecycle";
 import type {
   HostAgentRequest,
   HostAgentResponse,
@@ -97,6 +98,7 @@ export async function observeHostRuntime(
       now: (() => number) | null;
       capabilities: NonNullable<HostObservation["capabilities"]>;
       host: NonNullable<HostObservation["host"]>["before"];
+      matchPhase: StandardMatchPhase | null;
     };
   },
 ) {
@@ -175,7 +177,18 @@ export async function observeHostRuntime(
     sequence,
     scope: request.scope,
     controllerId: request.controllerId,
-    host: { before: beforeSample.host, after: afterSample.host },
+    host: {
+      before: beforeSample.host,
+      after: afterSample.host,
+      ...(beforeSample.matchPhase || afterSample.matchPhase
+        ? {
+            matchPhase: {
+              before: beforeSample.matchPhase,
+              after: afterSample.matchPhase,
+            },
+          }
+        : {}),
+    },
     capabilities: beforeSample.capabilities,
     actions: before.actions,
     capturedAt,

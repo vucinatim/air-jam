@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentActionDescriptorSchema } from "../../agent/agent-evaluator";
+import { standardMatchPhaseSchema } from "../../lifecycle";
 import { connectionStatusSchema } from "../../protocol/core";
 import { participantInputSchemaDescriptionSchema } from "../../protocol/leased-control";
 import { roomCodeSchema, runtimeStateSchema } from "../../room-protocol";
@@ -107,6 +108,17 @@ export const hostObservationSchema = z.object({
     .object({
       before: hostObservationPresentationSchema.nullable(),
       after: hostObservationPresentationSchema.nullable(),
+      /**
+       * The phase the game declares around the observation; absent while it declares none. It sits beside
+       * the strict samples, which readers that predate it would reject.
+       */
+      matchPhase: z
+        .object({
+          before: standardMatchPhaseSchema.nullable(),
+          after: standardMatchPhaseSchema.nullable(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   actions: z.array(agentActionDescriptorSchema).optional(),

@@ -1,4 +1,5 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
+import type { StandardMatchPhase } from "../lifecycle";
 import type {
   AirJamPlayer,
   ConnectionRole,
@@ -22,6 +23,8 @@ export interface AirJamConnectionState {
   mode: RunMode;
   runtimeState: RuntimeState;
   controllerOrientation: ControllerOrientation;
+  /** Host only: the phase the game declares with `useHostMatchPhase`; null while it declares none. */
+  matchPhase: StandardMatchPhase | null;
   players: AirJamPlayer[];
   lastError?: string;
   joinUrl: string;
@@ -36,6 +39,7 @@ export interface AirJamConnectionState {
   setMode: (mode: RunMode) => void;
   setRuntimeState: (state: RuntimeState) => void;
   setControllerOrientation: (orientation: ControllerOrientation) => void;
+  setMatchPhase: (phase: StandardMatchPhase | null) => void;
   setError: (message?: string) => void;
   setPlayers: (players: readonly AirJamPlayer[]) => void;
   resetRuntimeState: () => void;
@@ -62,6 +66,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     mode: "standalone",
     runtimeState: "playing",
     controllerOrientation: "portrait",
+    matchPhase: null,
     players: [],
     lastError: undefined,
     joinUrl: "",
@@ -76,6 +81,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     setRuntimeState: (runtimeState) => set({ runtimeState }),
     setControllerOrientation: (controllerOrientation) =>
       set({ controllerOrientation }),
+    setMatchPhase: (matchPhase) => set({ matchPhase }),
     setError: (message) => set({ lastError: message }),
     setPlayers: (players) => set({ players: [...players] }),
     resetRuntimeState: () =>

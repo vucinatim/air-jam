@@ -8,6 +8,7 @@ import {
   useAirJamHost,
   useAirJamStore,
   useHostAgentCapture,
+  useHostMatchPhase,
   useSimulationEvents,
   useSimulationFrame,
 } from "@air-jam/sdk";
@@ -31,6 +32,7 @@ import { usePongFeedback } from "./hooks/use-pong-feedback";
 export function HostView() {
   const players = useAirJamHost((state) => state.players);
   const matchPhase = useAirJamStore(pongStore, (state) => state.matchPhase);
+  useHostMatchPhase(matchPhase);
   const teamAssignments = useAirJamStore(
     pongStore,
     (state) => state.teamAssignments,

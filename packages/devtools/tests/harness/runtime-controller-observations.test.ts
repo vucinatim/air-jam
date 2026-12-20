@@ -27,6 +27,7 @@ function fixture() {
       controllers: [],
       mode: "standalone",
       runtimeState: "playing",
+      matchPhase: null,
     }),
   });
   const context = { harnessSessionId: randomUUID(), roomId: "ROOM" };

@@ -578,6 +578,11 @@ without a reported fault keeps the generic reason. Final input-release settling
 also retains a newly observed fault in its evidence error and `end.hostFault`,
 preserving the existing inconclusive verdict for a failed final capture.
 
+A game that declares its phase with `useHostMatchPhase` adds `host.matchPhase`
+(`{ before, after }`, each `lobby`, `countdown`, `playing`, `ended` or null),
+absent while it declares none. It sits beside the strict presentation samples, so
+readers that predate it still accept the observation and ignore the phase.
+
 `useHostAgentCapture((target, {maxEdge}) => drawAgentCanvas(source, target, {maxEdge}))`
 returns `captureFrame()`, which the game calls immediately after rendering its scene
 and HUD. The callback draws into the SDK's persistent canvas and returns whether a

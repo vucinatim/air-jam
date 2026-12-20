@@ -2,6 +2,7 @@ import {
   type PlayerProfile,
   useAirJamHost,
   useAirJamStore,
+  useHostMatchPhase,
 } from "@air-jam/sdk";
 import { useHostJoinControls } from "@air-jam/sdk/ui";
 import { useEffect, useMemo, useState } from "react";
@@ -21,6 +22,7 @@ export function useAirCaptureHostRuntime() {
     prototypeMatchStore,
     (state) => state.matchPhase,
   );
+  useHostMatchPhase(matchPhase);
   const pointsToWin = useAirJamStore(
     prototypeMatchStore,
     (state) => state.pointsToWin,

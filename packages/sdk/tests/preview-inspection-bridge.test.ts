@@ -50,6 +50,7 @@ describe("embedded host presentation inspection", () => {
         players: [],
         mode: "standalone",
         runtimeState: "playing",
+        matchPhase: null,
       });
       const close = publishEmbeddedHostPreview(inspection, topology);
       expect(parent.postMessage).toHaveBeenCalledWith(
@@ -98,6 +99,7 @@ describe("embedded host presentation inspection", () => {
       players: [],
       mode: "standalone",
       runtimeState: "playing",
+      matchPhase: null,
     });
     const cleanup = publishEmbeddedHostPreview(inspection, topology);
     const binding = { roomId: "ROOM", storeDomain: "game", invoke: vi.fn() };
@@ -161,15 +163,16 @@ describe("embedded host presentation inspection", () => {
       players: [],
       mode: "standalone",
       runtimeState: "paused",
+      matchPhase: "playing",
       controllerOrientation: "landscape",
     });
     const cleanup = publishEmbeddedHostPreview(inspection, topology);
-    const send = (source: Window, origin: string) =>
+    const send = (source: Window, origin: string, requestId?: string) =>
       window.dispatchEvent(
         new MessageEvent("message", {
           source,
           origin,
-          data: { type: "AIRJAM_HOST_PREVIEW_INSPECT" },
+          data: { type: "AIRJAM_HOST_PREVIEW_INSPECT", requestId },
         }),
       );
     expect(parent.postMessage).toHaveBeenCalledTimes(1);
@@ -193,10 +196,16 @@ describe("embedded host presentation inspection", () => {
       roomId: "ROOM",
       connectionStatus: "connected",
       controllerOrientation: "landscape",
+      matchPhase: "playing",
     });
+    // The answer names its request, so the editor knows every earlier snapshot has arrived.
+    send(parent, "https://studio.example", "shot");
+    expect(
+      vi.mocked(parent.postMessage).mock.calls.at(-1)?.[0].snapshot.requestId,
+    ).toBe("shot");
     cleanup();
     send(parent, "https://studio.example");
-    expect(parent.postMessage).toHaveBeenCalledTimes(2);
+    expect(parent.postMessage).toHaveBeenCalledTimes(3);
   });
 
   it("rejects spoofed senders, malformed state and cross-origin or different-room join URLs", () => {
@@ -223,6 +232,7 @@ describe("embedded host presentation inspection", () => {
         "https://game.example",
       );
     expect(read(snapshot)).not.toBeNull();
+    expect(read({ ...snapshot, matchPhase: "warmup" })).toBeNull();
     expect(
       read({ ...snapshot, joinUrl: "http://192.168.1.2:3101/join?room=ROOM" }),
     ).not.toBeNull();

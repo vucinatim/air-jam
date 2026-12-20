@@ -28,6 +28,7 @@ import type { HostRuntime } from "../core/host-runtime";
 import type { RoomActionAck } from "../core/room-action-ack";
 import type { SimulationClock } from "../core/simulation";
 import { createAirJamDiagnosticError } from "../diagnostics";
+import type { StandardMatchPhase } from "../lifecycle";
 import type {
   AirJamPlayer,
   ConnectionStatus,
@@ -118,6 +119,8 @@ export interface AirJamHostApi {
   runtimeState: RuntimeState;
   /** Controller orientation published by the authoritative game runtime. */
   controllerOrientation: ControllerOrientation;
+  /** The phase the game declares with `useHostMatchPhase`; null while it declares none. */
+  matchPhase: StandardMatchPhase | null;
   /** Pause the runtime for every connected surface. */
   pauseRuntime: () => void;
   /** Resume the runtime for every connected surface. */
@@ -188,6 +191,7 @@ export interface AirJamHostState {
   mode: RunMode;
   runtimeState: RuntimeState;
   controllerOrientation: ControllerOrientation;
+  matchPhase: StandardMatchPhase | null;
 }
 
 export type AirJamHostRuntimeControls = Pick<
@@ -221,6 +225,7 @@ const toHostState = (state: AirJamConnectionState): AirJamHostState => ({
   mode: state.mode,
   runtimeState: state.runtimeState,
   controllerOrientation: state.controllerOrientation,
+  matchPhase: state.matchPhase,
 });
 
 /**

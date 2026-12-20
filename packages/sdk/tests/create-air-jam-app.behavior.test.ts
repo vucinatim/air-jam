@@ -89,6 +89,7 @@ describe("createAirJamApp", () => {
       players: [],
       mode: "standalone",
       runtimeState: "playing",
+      matchPhase: null,
     });
 
     expect(target[AIR_JAM_RUNTIME_INSPECTION_KEY]).toMatchObject({

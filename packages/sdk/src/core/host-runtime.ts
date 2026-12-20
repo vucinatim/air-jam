@@ -1019,6 +1019,7 @@ export class HostRuntime {
           fault: this.frameFault,
         };
       },
+      readMatchPhase: () => this.store.getState().matchPhase,
       isParticipant: (controllerId) =>
         this.store
           .getState()
