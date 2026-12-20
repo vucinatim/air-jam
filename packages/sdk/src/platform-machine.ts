@@ -49,6 +49,7 @@ export const platformMachineDeviceGrantStatusValues = [
   "pending",
   "approved",
   "completed",
+  "denied",
 ] as const;
 
 export const platformMachineDeviceGrantStatusSchema = z.enum(
