@@ -19,6 +19,7 @@ import {
   useAirJamHost,
   useAirJamStore,
   useHostActionListener,
+  useHostMatchPhase,
 } from "@air-jam/sdk";
 import { HostPreviewControllerWorkspace } from "@air-jam/sdk/preview";
 import { RoomQrCode, SurfaceViewport } from "@air-jam/sdk/ui";
@@ -29,6 +30,9 @@ export function HostView() {
   const host = useAirJamHost();
   const totalCount = useAirJamStore(minimalStore, (state) => state.totalCount);
   const actions = minimalStore.actions;
+  // What the screen shows: the counter is being played once phones tap it. A
+  // grown game maps its own phases here (see README, "Add a game phase").
+  useHostMatchPhase(host.players.length > 0 ? "playing" : "lobby");
   const [hostNotice, setHostNotice] = useState<string | null>(null);
 
   // Host-only local UI effects should react here instead of going through

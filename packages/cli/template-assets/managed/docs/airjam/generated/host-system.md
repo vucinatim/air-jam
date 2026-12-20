@@ -264,14 +264,18 @@ stays separate from pausing the runtime.
 Map a game's own phases onto them by what the screen shows. `playing` is the
 game being played, including a dramatic reveal full of its characters.
 `countdown` covers the pauses around play: the start countdown, a round's
-title card and the scores between rounds. `ended` is only the final results.
+title card and the scores between rounds. A count, title or caption drawn over
+live play is `countdown` too until it clears, even while players can already
+move, and so is a count before each serve. `ended` is only the final results.
+When such a moment lives in the simulation rather than the store, derive the
+declared phase from both, as the Pong starter does for its serve countdown.
 
 ```tsx
 const matchPhase = useAirJamStore(gameStore, (state) => state.matchPhase);
 useHostMatchPhase(matchPhase);
 ```
 
-Studio pictures the game for its Arcade artwork a few seconds into each
+Studio pictures the game for its Arcade artwork a couple of seconds into each
 stretch it declares `playing`, and agents read it from host observations
 (`host.matchPhase`, sampled before and after). A game that declares none is
 never taken to be in play.

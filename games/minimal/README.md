@@ -57,7 +57,10 @@ Good places to grow from here:
 
 1. **Add a game phase.** Replace the flat counter with a 30-second round: add
    `matchPhase: "lobby" | "playing" | "ended"` to the store, a countdown on
-   the host, and a disabled state on the controller between rounds.
+   the host, and a disabled state on the controller between rounds. Declare
+   it with the host's `useHostMatchPhase`, calling the countdown `countdown`:
+   Studio pictures the game for its Arcade card a couple of seconds into
+   `playing`.
 2. **Add real input.** Turn the button into a held accelerator: declare
    `defineAirJamInput({ accelerate: button("held") })`, render a
    `ControlButton` for it, and read `input(playerId).accelerate` in a
