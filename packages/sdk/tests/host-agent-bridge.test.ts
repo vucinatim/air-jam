@@ -9,6 +9,7 @@ import {
   publishEmbeddedHostAgent,
   readHostAgentResult,
   requestHostAgent,
+  supportsEmbeddedHostAgent,
 } from "../src/runtime/host-agent-bridge";
 import { observationFixture } from "./fixtures/host-observation";
 
@@ -91,8 +92,11 @@ describe("delegated host agent requests", () => {
         configurable: true,
         value: referrer,
       });
-      const stop = publishEmbeddedHostAgent(game.inspection, game.topology);
-      expect(stop.supported).toBe(true);
+      const stop = publishEmbeddedHostAgent(
+        game.inspection.roomId,
+        game.topology,
+      );
+      expect(supportsEmbeddedHostAgent(game.topology)).toBe(true);
       game.send(game.parent, "https://game.example");
       expect(game.parent.postMessage).not.toHaveBeenCalled();
       game.send();
@@ -106,14 +110,17 @@ describe("delegated host agent requests", () => {
         }),
         "https://studio.example",
       );
-      stop.close();
+      stop();
       game.close();
     },
   );
 
   it("binds both message directions to exact origins and windows", async () => {
     const game = bridgeFixture();
-    const stop = publishEmbeddedHostAgent(game.inspection, game.topology);
+    const stop = publishEmbeddedHostAgent(
+      game.inspection.roomId,
+      game.topology,
+    );
     game.send(window);
     game.send(game.parent, "https://attacker.example");
     expect(game.parent.postMessage).not.toHaveBeenCalled();
@@ -143,13 +150,16 @@ describe("delegated host agent requests", () => {
     expect(
       readHostAgentResult(event, window, "https://attacker.example"),
     ).toBeNull();
-    stop.close();
+    stop();
     game.close();
   });
 
   it("reads live state and runs the game's own host action for its parent", async () => {
     const game = bridgeFixture();
-    const stop = publishEmbeddedHostAgent(game.inspection, game.topology);
+    const stop = publishEmbeddedHostAgent(
+      game.inspection.roomId,
+      game.topology,
+    );
     game.send(game.parent, "https://studio.example", {
       operation: "read",
       roomId: "ROOM",
@@ -191,7 +201,7 @@ describe("delegated host agent requests", () => {
         },
       },
     });
-    stop.close();
+    stop();
     game.close();
   });
 
@@ -202,9 +212,9 @@ describe("delegated host agent requests", () => {
       { ...game.topology, embedParentOrigin: "https://attacker.example" },
       { ...game.topology, runtimeMode: "hosted-release" as const },
     ]) {
-      const stop = publishEmbeddedHostAgent(game.inspection, topology);
+      const stop = publishEmbeddedHostAgent(game.inspection.roomId, topology);
       game.send();
-      stop.close();
+      stop();
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(game.parent.postMessage).not.toHaveBeenCalled();
@@ -213,7 +223,10 @@ describe("delegated host agent requests", () => {
 
   it("rejects the wrong room and suppresses an async response after unmount", async () => {
     const game = bridgeFixture();
-    const stop = publishEmbeddedHostAgent(game.inspection, game.topology);
+    const stop = publishEmbeddedHostAgent(
+      game.inspection.roomId,
+      game.topology,
+    );
     game.send(game.parent, "https://studio.example", {
       ...game.observe,
       roomId: "OTHER",
@@ -225,7 +238,7 @@ describe("delegated host agent requests", () => {
       },
     });
     game.send();
-    stop.close();
+    stop();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(game.parent.postMessage).toHaveBeenCalledTimes(1);
     game.close();

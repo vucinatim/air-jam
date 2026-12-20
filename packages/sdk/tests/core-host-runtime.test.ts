@@ -911,9 +911,9 @@ it.each(["frame", "step"])(
         includeImage: false,
       });
       if (response.operation !== "observe") throw new Error("Expected observe");
-      expect(
-        hostObservationSchema.parse(response.observation).host?.after,
-      ).toMatchObject({ fault: runtime.fault, matchPhase: "playing" });
+      const host = hostObservationSchema.parse(response.observation).host;
+      expect(host?.after?.fault).toEqual(runtime.fault);
+      expect(host?.matchPhase).toEqual({ before: "playing", after: "playing" });
     } finally {
       stop();
     }

@@ -82,8 +82,6 @@ export const hostObservationPresentationSchema = z
   .object({
     runtimeState: runtimeStateSchema,
     connectionStatus: connectionStatusSchema,
-    /** The phase the game declares; absent while it declares none. */
-    matchPhase: standardMatchPhaseSchema.optional(),
     fault: hostRuntimeFaultSchema.nullable().optional(),
   })
   .strict();
@@ -110,6 +108,17 @@ export const hostObservationSchema = z.object({
     .object({
       before: hostObservationPresentationSchema.nullable(),
       after: hostObservationPresentationSchema.nullable(),
+      /**
+       * The phase the game declares around the observation; absent while it declares none. It sits beside
+       * the strict samples, which readers that predate it would reject.
+       */
+      matchPhase: z
+        .object({
+          before: standardMatchPhaseSchema.nullable(),
+          after: standardMatchPhaseSchema.nullable(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   actions: z.array(agentActionDescriptorSchema).optional(),

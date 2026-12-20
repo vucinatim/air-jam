@@ -11,6 +11,7 @@ import {
 import type { HostInput } from "../../core/host-input";
 import type { AirJamInputLog, AirJamInputLogCut } from "../../core/input-log";
 import type { HostSettings, SettingsValues } from "../../core/settings";
+import type { StandardMatchPhase } from "../../lifecycle";
 import type { AirJamActionInvocationResult } from "../../protocol/actions";
 import type {
   ControllerLeasedControl,
@@ -93,6 +94,8 @@ type ParticipantReceiver = {
   /** The host clock that command deadlines and input leases run on. */
   now: () => number;
   readState: () => NonNullable<NonNullable<HostObservation["host"]>["before"]>;
+  /** The phase the game declares with `useHostMatchPhase`; null while it declares none. */
+  readMatchPhase: () => StandardMatchPhase | null;
   isParticipant: (controllerId: string) => boolean;
   input?: Pick<
     HostInput,
@@ -242,6 +245,7 @@ function controlEntry(target: object) {
                   identity: readHostRuntimeIdentity(target, request.roomId),
                   now: receiver?.now ?? null,
                   host: receiver?.readState() ?? null,
+                  matchPhase: receiver?.readMatchPhase() ?? null,
                   capabilities: {
                     participantControl: {
                       ...(input

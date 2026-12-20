@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RoomCode } from "../protocol/core";
 import {
   isLocalDevControlSurfaceTopology,
   type ResolvedAirJamRuntimeTopology,
@@ -12,7 +13,6 @@ import {
   AIR_JAM_RUNTIME_CONTROL_KEY,
   type HostRuntimeControl,
 } from "./contracts/control";
-import type { HostRuntimeInspectionContract } from "./contracts/inspection";
 import { embeddedRuntimeParent } from "./embedded-parent";
 
 export function requestHostAgent(
@@ -38,19 +38,26 @@ export function readHostAgentResult(
   return result.success ? result.data : null;
 }
 
+/** Whether this document answers the development editor that embeds it. */
+export const supportsEmbeddedHostAgent = (
+  topology: ResolvedAirJamRuntimeTopology,
+) =>
+  embeddedRuntimeParent(topology) !== null &&
+  isLocalDevControlSurfaceTopology(topology);
+
 /**
  * Answers the development editor that embeds this host: observations, live
  * state reads and the game's own semantic actions, for this document's room
  * only. The editor decides who may ask; this document only checks that the
- * request comes from its configured parent.
+ * request comes from its configured parent. Returns the function that stops answering.
  */
 export function publishEmbeddedHostAgent(
-  inspection: HostRuntimeInspectionContract,
+  roomId: RoomCode,
   topology: ResolvedAirJamRuntimeTopology,
-) {
+): () => void {
   const embedding = embeddedRuntimeParent(topology);
   if (!embedding || !isLocalDevControlSurfaceTopology(topology))
-    return { supported: false, close: () => {} };
+    return () => {};
   const parent = embedding.window;
   const parentOrigin = embedding.origin;
   let closed = false;
@@ -77,7 +84,7 @@ export function publishEmbeddedHostAgent(
       });
       return;
     }
-    if (request.roomId !== inspection.roomId) {
+    if (request.roomId !== roomId) {
       respond(requestId, {
         ok: false,
         error: "runtime_replaced: This document owns another room.",
@@ -117,11 +124,8 @@ export function publishEmbeddedHostAgent(
     })();
   };
   window.addEventListener("message", listener);
-  return {
-    supported: true,
-    close: () => {
-      closed = true;
-      window.removeEventListener("message", listener);
-    },
+  return () => {
+    closed = true;
+    window.removeEventListener("message", listener);
   };
 }

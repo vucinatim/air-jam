@@ -80,6 +80,7 @@ export function observationFixture(
         seats: () => null,
         now: () => performance.now(),
         readState: () => ({ ...hostState }),
+        readMatchPhase: () => null,
         isParticipant: () => true,
         ...options,
       }),

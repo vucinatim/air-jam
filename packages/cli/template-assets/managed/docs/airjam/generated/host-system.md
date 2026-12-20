@@ -272,8 +272,9 @@ useHostMatchPhase(matchPhase);
 ```
 
 Studio pictures the game for its Arcade artwork a few seconds into each
-stretch it declares `playing`, and agents read the phase from host observations (`host.after.matchPhase`). A
-game that declares none is never taken to be in play.
+stretch it declares `playing`, and agents read it from host observations
+(`host.matchPhase`, sampled before and after). A game that declares none is
+never taken to be in play.
 
 ## Error Handling
 

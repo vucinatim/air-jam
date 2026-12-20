@@ -24,6 +24,11 @@ const snapshotSchema = z.object({
   /** The phase the game declares; absent while it declares none and from hosts on older SDKs. */
   matchPhase: standardMatchPhaseSchema.optional(),
   documentId: z.string().min(1).max(128).optional(),
+  /**
+   * Echoes the request this snapshot answers. The document sends its snapshots in order, so every earlier
+   * one has arrived by the time its answer does.
+   */
+  requestId: z.string().min(1).max(64).optional(),
   stateEpochs: z
     .array(hostStateEpochSchema)
     .max(64)
@@ -106,9 +111,23 @@ export function readHostPreviewSnapshot(
   return snapshot;
 }
 
-export function requestHostPreviewSnapshot(target: Window, origin: string) {
-  target.postMessage({ type: requestType }, origin);
+export function requestHostPreviewSnapshot(
+  target: Window,
+  origin: string,
+  requestId?: string,
+) {
+  target.postMessage(
+    requestId ? { type: requestType, requestId } : { type: requestType },
+    origin,
+  );
 }
+
+const snapshotRequestSchema = z
+  .object({
+    type: z.literal(requestType),
+    requestId: z.string().min(1).max(64).optional(),
+  })
+  .strict();
 
 // Presentation inspection only: no callable host actions or game state cross this bridge.
 export function publishEmbeddedHostPreview(
@@ -118,13 +137,14 @@ export function publishEmbeddedHostPreview(
 ) {
   const parent = embeddedRuntimeParent(topology);
   if (!parent) return () => {};
-  const publish = () => {
+  const publish = (requestId?: string) => {
     const snapshot: HostPreviewSnapshot = {
       hostAgentSupported,
       hostReveal: true,
       controllerOrientation: inspection.controllerOrientation,
       ...(inspection.matchPhase ? { matchPhase: inspection.matchPhase } : {}),
       documentId: inspection.documentId,
+      ...(requestId ? { requestId } : {}),
       stateEpochs: inspection.stateEpochs,
       roomId: inspection.roomId,
       joinUrl: inspection.joinUrl,
@@ -146,16 +166,11 @@ export function publishEmbeddedHostPreview(
   const inspect = (event: MessageEvent<unknown>) => {
     if (event.source !== parent.window || event.origin !== parent.origin)
       return;
-    if (
-      z
-        .object({ type: z.literal(requestType) })
-        .strict()
-        .safeParse(event.data).success
-    )
-      publish();
+    const request = snapshotRequestSchema.safeParse(event.data);
+    if (request.success) publish(request.data.requestId);
   };
   window.addEventListener("message", inspect);
-  const unsubscribe = subscribeHostStateOwners(window, publish);
+  const unsubscribe = subscribeHostStateOwners(window, () => publish());
   publish();
   return () => {
     unsubscribe();

@@ -167,12 +167,12 @@ describe("embedded host presentation inspection", () => {
       controllerOrientation: "landscape",
     });
     const cleanup = publishEmbeddedHostPreview(inspection, topology);
-    const send = (source: Window, origin: string) =>
+    const send = (source: Window, origin: string, requestId?: string) =>
       window.dispatchEvent(
         new MessageEvent("message", {
           source,
           origin,
-          data: { type: "AIRJAM_HOST_PREVIEW_INSPECT" },
+          data: { type: "AIRJAM_HOST_PREVIEW_INSPECT", requestId },
         }),
       );
     expect(parent.postMessage).toHaveBeenCalledTimes(1);
@@ -198,9 +198,14 @@ describe("embedded host presentation inspection", () => {
       controllerOrientation: "landscape",
       matchPhase: "playing",
     });
+    // The answer names its request, so the editor knows every earlier snapshot has arrived.
+    send(parent, "https://studio.example", "shot");
+    expect(
+      vi.mocked(parent.postMessage).mock.calls.at(-1)?.[0].snapshot.requestId,
+    ).toBe("shot");
     cleanup();
     send(parent, "https://studio.example");
-    expect(parent.postMessage).toHaveBeenCalledTimes(2);
+    expect(parent.postMessage).toHaveBeenCalledTimes(3);
   });
 
   it("rejects spoofed senders, malformed state and cross-origin or different-room join URLs", () => {
