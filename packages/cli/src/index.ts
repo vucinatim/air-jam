@@ -90,6 +90,7 @@ import { registerGameAppIdCommands } from "./game-app-id";
 import { registerGameMediaCommands } from "./game-media";
 import { registerGameSettingsCommand } from "./game-settings";
 import { runMcpConfig, runMcpDoctor, runMcpInit } from "./mcp";
+import { registerMigrateCommand } from "./migrate";
 import { configurePlatformSelection } from "./platform-options";
 import { registerRoomsCommand } from "./rooms";
 import {
@@ -2204,6 +2205,7 @@ const buildProgram = () => {
   sessionCommand.action(() => sessionCommand.outputHelp());
 
   registerRoomsCommand(program);
+  registerMigrateCommand(program);
 
   program
     .command("status")

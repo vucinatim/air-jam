@@ -424,9 +424,25 @@ That order usually sharpens the guide fastest:
 
 ## From 0.9 To 1.0
 
-Games written against the 0.9 SDK, including agent-made Studio games, move
-mechanically with the mappings below. Each removal fails typecheck, so work
-through the compiler errors with this section open.
+Games written against the 0.9 SDK, including agent-made Studio games, start
+with one command in the game's directory:
+
+```bash
+pnpm exec airjam migrate --from 0.9.3
+```
+
+It applies every mapping below that needs no judgment, raises the game's
+`@air-jam/*` version ranges, and names each remaining place as a decision that
+links to the section explaining it. It rewrites only code it can trace to an
+Air Jam import, so the game's own data and methods that merely share a name
+stay as they are. It never deletes or stubs code it does not recognise, and it
+changes nothing that is already in the 1.0 shape, so running it again, or
+without `--from` after installing, is safe. While any decision is open it
+writes nothing, and every decision's line refers to the files as they are:
+decide them, then run it again. The Studio runs the same migrations when it
+updates an older game. Each section says what migrate does for it; work
+through the decisions and any remaining compiler errors with this section
+open.
 
 ### The game is declared in core
 
@@ -461,6 +477,15 @@ profile's manually created model policy; the name is reserved and fails with
 `AJ_TEST_POLICY_RESERVED` when authored. Visual packs no longer declare their
 own agent. Tools read the game through `airjam.inspect_game` and its
 `declaration.agent` field.
+
+`airjam migrate` makes this move when `airjam.config.ts` calls
+`createAirJamApp` with one options object: the options become
+`defineAirJamGame`, `runtime` moves to `createAirJamApp(airjam, { runtime })`
+in the file that renders `airjam.Host` and `airjam.Controller`, and agent
+helpers move to core imports. It also gives agent snapshot contexts an empty
+`players` list. It stops on options
+`defineAirJamGame` has no field for and on a declaration whose imports reach
+React, the SDK root, TSX or CSS.
 
 Remove capacity from runtime options. `metadata.maxPlayers` is the capacity
 for both browser and headless rooms: a four-player game refuses a fifth phone.
@@ -497,6 +522,10 @@ defineAirJamGame({ stores: [gameStore], ... });
 | `createAirJamStore(init, { storeDomain })`                                                                      | unchanged, from `@air-jam/sdk/core`                              |
 | `Date.now()` inside an action                                                                                   | `ctx.now`, the game time the action runs at                      |
 
+`airjam migrate` rewrites each of these uses for a store it finds being called
+as a hook, and adds the store to `stores`. It keeps the store's name; rename a
+`useGameStore` at your leisure.
+
 Shells that compose runtimes themselves, such as the Arcade, pass their
 stores to `AirJamHostRuntime` and `AirJamControllerRuntime` from
 `@air-jam/sdk/arcade/runtime` with the `stores` prop.
@@ -527,6 +556,11 @@ Socket.IO event names with room events: `seat` (join, update or disconnect),
 and 2 logs must be recorded again; changing only the version field is not a
 conversion.
 
+`airjam migrate` moves empty logs and expectations on a log's version to 3,
+renames `airjam:settings` checks to `settings` and removes `record: true`, since
+host runtimes always record. It stops on a log with recorded entries and on
+other version 2 event names.
+
 See [Game Settings](./settings.md) for declarations, host hooks and CLI
 commands.
 
@@ -548,6 +582,14 @@ game's playback lifecycle. For external music players such as YouTube, use
 `useMusicVolume()` from `@air-jam/sdk`: it returns the effective music level,
 including room volume and mute. A zero level silences the player; do not keep
 a separate mute preference.
+
+`airjam migrate` removes `HostMuteButton` with the props that only fed it.
+Where the game's own mute preference fed `useAudio`'s `mute` or a
+`MusicPlaylist` prop, it reads as never muted, since room mute now silences
+that audio, and the preference goes once nothing else uses it. It stops where
+the preference's toggle or value goes anywhere else, such as the game's own
+audio component or a speech announcer, because only the game knows whether
+that sound should follow room mute.
 
 ### Assets and theme are declared
 
@@ -603,6 +645,12 @@ defineAirJamGame({ simulation, ... });
 | UI state derived from the world              | `useSimulationSelector((sim) => value)`                                                                                                                      |
 | one-off feedback such as sounds              | `emit` in `step`, `useSimulationEvents` in a component                                                                                                       |
 
+Moving per-step logic into a simulation decides how the game runs, so
+`airjam migrate` names each use of these hooks as a decision rather than
+rewriting it. It does move an image capture to `useHostAgentCapture` drawing
+with `drawAgentCanvas`, calling the returned function after each simulation
+frame.
+
 ### Input Is Declared
 
 The `input: { schema, behavior }` config, controller send loops and the host's
@@ -654,27 +702,36 @@ step: (sim, { input, players }) => {
 
 Choices, menus and other taps that are not per-step play stay store actions.
 
+Choosing controls decides how the game plays, so `airjam migrate` names an
+`input: { schema }` declaration and each send loop or `getInput` use as a
+decision rather than rewriting it. It does declare `joystick` input for a
+controller that renders a `Stick`, which 1.0 requires and which gives the phone
+a landscape controller. A joystick game's `SurfaceViewport` asking for any
+other orientation throws, so migrate names it as a decision: lay that screen
+out in landscape and remove its `orientation`.
+
 ### Removed Exports
 
 These exports are gone; use the replacement.
 
-| Removed                                                                                                                                                                                | Use instead                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `@air-jam/sdk/arcade`, `@air-jam/sdk/arcade/bridge`                                                                                                                                    | the leaf that owns the concept, such as `@air-jam/sdk/arcade/bridge/host`                      |
-| `useHostTick`, `HostTickInfo`, `HostTickOptions`, `HostFrameInfo`                                                                                                                      | a declared simulation, above                                                                   |
-| `useHostAgentObservation`                                                                                                                                                              | the simulation's `observe` and `useHostAgentCapture`                                           |
-| `AirJamSyncedStoreHook`                                                                                                                                                                | `AirJamStore` from `@air-jam/sdk/core`                                                         |
-| `useConnectionStatus()`                                                                                                                                                                | `useAirJamHost((s) => s.connectionStatus)` or `useAirJamController((s) => s.connectionStatus)` |
-| `usePlayers()`                                                                                                                                                                         | `useAirJamHost((s) => s.players)`                                                              |
-| `isActiveMatchPhase`, `isEndedMatchPhase`, `isStandardMatchPhase`, `standardMatchPhases`                                                                                               | compare the phase directly; `toShellMatchPhase` stays                                          |
-| `AirJamErrorBoundary`, `PlatformSettingsBoundary`                                                                                                                                      | nothing: `createAirJamApp` and the session runtimes mount both                                 |
-| `getEffectiveAudioVolume`, `useAudioCategoryVolume`, `mergeRoomPlatformSettingsSnapshot`                                                                                               | `useMusicVolume`, `useAirJamSurfaceSettings`                                                   |
-| `parseAirJamGameMetadata`                                                                                                                                                              | `airJamGameMetadataSchema.safeParse`                                                           |
-| `RoomCode`, `RunMode`, `SignalPayload`, `SignalType`, `ControllerStatePayload`, `ControllerUpdatePlayerProfileAck`, `AirJamActionAccepted`, `AirJamActionRejected` from `@air-jam/sdk` | the same types from `@air-jam/sdk/protocol`                                                    |
-| `isInternalActionName`, `resolveControllerJoinSource`, `JoinUrlStatus` from `@air-jam/sdk/core`                                                                                        | internal; `JoinUrlStatus` comes from `@air-jam/sdk`                                            |
-| `buttonVariants`, `getPlayerAvatarImageUrl`, `resolvePlayerAvatarSeed` from `@air-jam/sdk/ui`                                                                                          | `Button`, `PlayerAvatar`                                                                       |
-| `useInputWriter`, `useControllerTick`, `ControllerTickInfo`, `ControllerTickOptions`                                                                                                   | declared controls and the SDK's phone controls, above                                          |
-| `useGetInput`, the host's `getInput`                                                                                                                                                   | `input(playerId)` in a simulation step                                                         |
+| Removed                                                                                         | Use instead                                                                                    |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `@air-jam/sdk/arcade`, `@air-jam/sdk/arcade/bridge`                                             | the leaf that owns the concept, such as `@air-jam/sdk/arcade/bridge/host`                      |
+| `useHostTick`, `HostTickInfo`, `HostTickOptions`, `HostFrameInfo`                               | a declared simulation, above                                                                   |
+| `useHostAgentObservation`                                                                       | the simulation's `observe` and `useHostAgentCapture`                                           |
+| `AirJamSyncedStoreHook`                                                                         | `AirJamStore` from `@air-jam/sdk/core`                                                         |
+| `useConnectionStatus()`                                                                         | `useAirJamHost((s) => s.connectionStatus)` or `useAirJamController((s) => s.connectionStatus)` |
+| `usePlayers()`                                                                                  | `useAirJamHost((s) => s.players)`                                                              |
+| `isActiveMatchPhase`, `isEndedMatchPhase`, `isStandardMatchPhase`, `standardMatchPhases`        | compare the phase directly; `toShellMatchPhase` stays                                          |
+| `AirJamErrorBoundary`, `PlatformSettingsBoundary`                                               | nothing: `createAirJamApp` and the session runtimes mount both                                 |
+| `getEffectiveAudioVolume`, `useAudioCategoryVolume`, `mergeRoomPlatformSettingsSnapshot`        | `useMusicVolume`, `useAirJamSurfaceSettings`                                                   |
+| `parseAirJamGameMetadata`                                                                       | `airJamGameMetadataSchema.safeParse`                                                           |
+| `RoomCode`, `RunMode`, `AirJamActionAccepted`, `AirJamActionRejected` from `@air-jam/sdk`       | the same types from `@air-jam/sdk/protocol`                                                    |
+| `SignalPayload`, `SignalType`, `ControllerStatePayload`, `ControllerUpdatePlayerProfileAck`     | nothing: games talk through stores, signals and declared input                                 |
+| `isInternalActionName`, `resolveControllerJoinSource`, `JoinUrlStatus` from `@air-jam/sdk/core` | internal; `JoinUrlStatus` comes from `@air-jam/sdk`                                            |
+| `buttonVariants`, `getPlayerAvatarImageUrl`, `resolvePlayerAvatarSeed` from `@air-jam/sdk/ui`   | `Button`, `PlayerAvatar`                                                                       |
+| `useInputWriter`, `useControllerTick`, `ControllerTickInfo`, `ControllerTickOptions`            | declared controls and the SDK's phone controls, above                                          |
+| `useGetInput`, the host's `getInput`                                                            | `input(playerId)` in a simulation step                                                         |
 
 Tool and platform paths also dropped helpers only the SDK itself used:
 `arcade/bridge/controller` (`AIRJAM_CONTROLLER_BRIDGE_RESPONSE`,
@@ -687,6 +744,10 @@ settings sync messages), `arcade/surface` (implicit store domain resolution),
 `runtime-inspection`, `agent-tooling` and `metadata`. The
 [architecture guide](./architecture.md) lists what each path
 keeps.
+
+`airjam migrate` moves imports whose names kept their meaning, removes unused
+imports of removed names, and names every remaining use of a removed export as
+a decision.
 
 ## Related Docs
 

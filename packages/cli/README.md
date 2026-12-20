@@ -293,6 +293,27 @@ result contains `file` and `kept: [{ key, from, to }]`; equal values are reporte
 unchanged and write nothing. Unknown keys, invalid values and ambiguous or
 computed defaults fail with an `AJ_*` refusal before any source is written.
 
+## Moving a game to a new Air Jam release
+
+```bash
+airjam migrate --dir ./my-game --from 0.9.3
+```
+
+Each breaking Air Jam release ships migrations for the API it changed, and this
+command runs those between `--from` and the CLI's own version. Without `--from`
+it checks every migration up to this release; each one changes only code still
+in its old shape, so the order you install and migrate in does not matter. It
+edits source in place, preserving formatting, and raises `@air-jam/*` version
+ranges in `package.json`; exact pins and `file:` or `workspace:` specifiers are
+reported for you to change. The game must have its own `typescript` dependency.
+
+Where a change needs a judgment about how the game should behave, migrate never
+guesses: it names each place as a decision with the section of
+[Migrating Legacy Games](https://airjam.io/docs/getting-started/migrating-legacy-games)
+that explains it, and exits non-zero. `--dry-run` reports without writing.
+`--json` prints `{ from, to, applied, decisions, notes, dependencies }`, where a
+decision has `migration`, `file`, `line`, `column`, `message` and `guide`.
+
 ## License
 
 FSL-1.1-MIT with the
