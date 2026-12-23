@@ -9,10 +9,8 @@ This template ships with a local project operating pack for humans and coding ag
 Start here:
 
 1. `AGENTS.md` for the repo contract
-2. `plan.md` for the active work ledger
-3. `suggestions.md` for durable follow-ups
-4. `docs/docs-index.md` for the local docs pack
-5. `skills/index.md` for task-specific workflow modules
+2. `docs/airjam/docs-index.md` for the local docs pack
+3. `skills/index.md` for task-specific workflow modules
 
 Use local files first.
 
@@ -388,6 +386,11 @@ Use your self-hosted deployment URL only for private preview, staging, or custom
 VITE_AIR_JAM_APP_ID=your_app_id_here
 VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
 ```
+
+Your host's own environment settings are the place for these. If you build on your
+own computer, put them in `.env.production.local`: only builds read it, so
+`pnpm run dev` keeps using your local server. They are baked in, so build and
+deploy again after changing them.
 
 Add your site's origin (for example `https://my-game.example`) to the
 allowed origins in your game's **Security** section in Create. A new game's list

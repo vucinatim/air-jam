@@ -203,6 +203,11 @@ it with Air Jam so the runtime has a stable hosted identity.
     VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
     ```
 
+Your host's own environment settings are the place for these. If you build on your
+own computer, put them in `.env.production.local`: only builds read it, so
+`pnpm run dev` keeps using your local server. They are baked in, so build and
+deploy again after changing them.
+
 Add your site's origin (for example `https://my-game.example`) to the
 allowed origins in your game's **Security** section in Create. A new game's list
 is empty, and an App ID opens rooms only on the origins in its list, so no room
