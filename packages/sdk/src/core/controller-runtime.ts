@@ -85,6 +85,8 @@ export class ControllerRuntime {
   private avatarId = "";
   private currentSession: PhoneRoomSession | null = null;
   private running = false;
+  /** This phone held a place in the room, on this page or before a reload. */
+  private seated = false;
 
   constructor(
     dependencies: ControllerRuntimeDependencies,
@@ -136,16 +138,19 @@ export class ControllerRuntime {
     this.updateDevLogContext();
     if (!roomId) {
       state.setStatus("idle");
+      state.setSituation({ kind: "settled" });
       return () => {
         this.running = false;
       };
     }
     state.setStatus("connecting");
+    state.setSituation({ kind: "joining" });
     const binding = this.environment.readBinding(roomId);
     const key = binding?.key ?? this.environment.createKey();
     // The key is kept before the first connection, so a reload before the
     // welcome joins with it again instead of taking a second seat.
     if (!binding) this.environment.writeBinding(roomId, { key });
+    this.seated = Boolean(binding?.instance);
     const profile = this.joinProfile();
     this.emitRuntimeEvent({
       event: AIRJAM_DEV_LOG_EVENTS.runtime.roomStatus,
@@ -184,6 +189,7 @@ export class ControllerRuntime {
     };
     const releases = [
       session.on("status", (status) => this.followStatus(roomId, key, status)),
+      session.on("host", () => this.followScreen(session)),
       session.on("seats", (seats) => this.store.getState().setPlayers(seats)),
       session.on("state", ({ channel, document }) => {
         if (channel === presentation) applyPresentation(document);
@@ -363,9 +369,13 @@ export class ControllerRuntime {
       case "connecting":
       case "waiting":
         state.setStatus("connecting");
+        state.setSituation({ kind: "joining" });
         return;
       case "reconnecting":
         state.setStatus("reconnecting");
+        state.setSituation({
+          kind: this.seated ? "reconnecting" : "unreachable",
+        });
         return;
       case "open": {
         const instance = session?.instance;
@@ -374,6 +384,8 @@ export class ControllerRuntime {
         state.setControllerId(seat);
         state.setError(undefined);
         state.setStatus("connected");
+        this.seated = true;
+        if (session) this.followScreen(session);
         this.updateDevLogContext();
         return;
       }
@@ -382,11 +394,29 @@ export class ControllerRuntime {
         if (!KEEPS_BINDING.has(status.reason))
           this.environment.clearBinding(roomId);
         state.setStatus("disconnected");
+        // A phone that comes back naming a place the room no longer has gets
+        // the answer a wrong code gets; only this side knows the difference.
+        if (status.reason !== "owner")
+          state.setSituation(
+            status.reason === "left"
+              ? { kind: "left" }
+              : status.reason === "not-found" && this.seated
+                ? { kind: "place-freed" }
+                : { kind: "ended", reason: status.reason },
+          );
         state.resetRuntimeState();
         if (status.reason !== "owner" && status.reason !== "left")
           state.setError(`The room closed the connection: ${status.reason}.`);
         return;
     }
+  }
+
+  /** While seated, the one thing worth telling is whether the screen is here. */
+  private followScreen(session: PhoneRoomSession): void {
+    if (session.status.phase === "open")
+      this.store
+        .getState()
+        .setSituation({ kind: session.host ? "settled" : "screen-away" });
   }
 
   private vibrate(payload: HapticSignalPayload): void {

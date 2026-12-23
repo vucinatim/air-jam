@@ -89,6 +89,12 @@ export {
   type CreateAirJamStoreOptions,
 } from "./core/replicated-store";
 export {
+  describeRoomSituation,
+  type RoomNotice,
+  type RoomSituation,
+  type RoomSurface,
+} from "./core/room-situation";
+export {
   airJamSettingSchema,
   airJamSettingsValuesSchema,
   defineAirJamSettings,

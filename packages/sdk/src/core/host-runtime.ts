@@ -220,6 +220,10 @@ export class HostRuntime {
   private running = false;
   private currentRoom: HostRoom | null = null;
   private roomLocked = false;
+  /** This page had a room open, so a lost link is an interruption and not a first try. */
+  private hadRoom = false;
+  /** The last room ended with players in it; they need this one's code. */
+  private renewed = false;
   private releaseRoom: (() => void) | null = null;
   /** The room's copies from this page's first welcome, taken back once. */
   private restorable: ReadonlyMap<string, ChannelCopy> | null = null;
@@ -744,13 +748,23 @@ export class HostRuntime {
     switch (status.phase) {
       case "connecting":
         state.setStatus("connecting");
+        state.setSituation({ kind: this.hadRoom ? "reconnecting" : "joining" });
         return;
       case "waiting":
         state.setStatus("connecting");
         state.setQueuePosition(status.position);
+        state.setSituation({ kind: "queued", position: status.position });
         return;
       case "reconnecting":
         state.setStatus("reconnecting");
+        state.setQueuePosition(null);
+        state.setSituation({
+          kind: this.hadRoom
+            ? "reconnecting"
+            : status.reason === "try-later"
+              ? "busy"
+              : "unreachable",
+        });
         // Before its first room a host has nothing to come back to: say what it
         // waits for, past a first miss that the next try repairs.
         if (
@@ -770,6 +784,8 @@ export class HostRuntime {
         state.setError(undefined);
         state.setRoomId(code);
         state.setStatus("connected");
+        this.hadRoom = true;
+        state.setSituation({ kind: this.renewed ? "renewed" : "settled" });
         this.environment.writeResume({ key, code, instance });
         this.environment.setDevLogContext({ role: "host", roomId: code });
         if (this.restorable === null) {
@@ -797,10 +813,12 @@ export class HostRuntime {
         ) {
           this.closeRoom();
           this.environment.writeResume(null);
+          this.renewed ||= this.knownSeats.size > 0;
           this.followSeats([]);
           this.openRoom(null);
           return;
         }
+        state.setSituation({ kind: "ended", reason: status.reason });
         const message =
           this.grantRefusal ??
           (status.reason === "unauthorised" && !this.environment.embedded
@@ -840,7 +858,13 @@ export class HostRuntime {
       this.options.onPlayerLeave?.(id);
     }
     this.knownSeats = next;
-    this.store.getState().setPlayers(seats);
+    const state = this.store.getState();
+    state.setPlayers(seats);
+    if (this.renewed && seats.length > 0) {
+      this.renewed = false;
+      if (state.situation.kind === "renewed")
+        state.setSituation({ kind: "settled" });
+    }
   }
 
   /** Answers a phone's request on a channel this host holds; others are not its to answer. */
