@@ -189,6 +189,24 @@ const selectTemplate = async ({
     : null;
 };
 
+/** Installs a new project's dependencies, or says what stood in the way. */
+const installWithPnpm = (
+  targetDir: string,
+): "installed" | "no-pnpm" | "failed" => {
+  try {
+    execSync("pnpm --version", { stdio: "ignore" });
+  } catch {
+    return "no-pnpm";
+  }
+  console.log(kleur.cyan("Installing dependencies...\n"));
+  try {
+    execSync("pnpm install", { cwd: targetDir, stdio: "inherit" });
+    return "installed";
+  } catch {
+    return "failed";
+  }
+};
+
 export const runScaffoldCommand = async (
   projectName: string | undefined,
   options: ScaffoldCommandOptions,
@@ -222,10 +240,13 @@ export const runScaffoldCommand = async (
   }
 
   if (fs.existsSync(targetDir)) {
+    const history = fs.existsSync(path.join(targetDir, ".git"))
+      ? ", its git history included,"
+      : "";
     const response = await prompts({
       type: "confirm",
       name: "overwrite",
-      message: `Directory "${projectInput}" already exists. Overwrite?`,
+      message: `"${projectInput}" already exists. Delete everything in it${history} and start over?`,
       initial: false,
     });
     if (!response.overwrite) {
@@ -312,20 +333,34 @@ export const runScaffoldCommand = async (
     );
   }
 
-  console.log(kleur.green("✓ Project created successfully!\n"));
-  if (!options.skipInstall) {
-    console.log(kleur.cyan("Installing dependencies...\n"));
-    execSync("pnpm install", { cwd: targetDir, stdio: "inherit" });
-  } else {
+  console.log(kleur.green("✓ Project files created.\n"));
+  const install = options.skipInstall ? "skipped" : installWithPnpm(targetDir);
+  if (install === "installed") {
+    console.log(kleur.green("\n✓ Dependencies installed.\n"));
+  } else if (install === "skipped") {
     console.log(kleur.yellow("Skipped dependency installation.\n"));
+  } else {
+    process.exitCode = 1;
+    console.log(
+      kleur.yellow(
+        install === "no-pnpm"
+          ? "Your game is here, but its dependencies aren't yet: they need pnpm, which isn't on this computer.\n"
+          : "\nYour game is here, but its dependencies didn't install. pnpm's reason is above.\n",
+      ),
+    );
   }
 
   console.log("Next steps:\n");
+  if (install === "no-pnpm")
+    console.log(kleur.cyan("  npm install --global pnpm"));
   console.log(kleur.cyan(`  cd ${projectInput}`));
+  if (install !== "installed") console.log(kleur.cyan("  pnpm install"));
   console.log(kleur.cyan("  cp .env.example .env.local"));
   console.log(kleur.cyan("  pnpm run dev"));
   console.log(
-    kleur.dim("Then open http://localhost:5173 and scan the QR code."),
+    kleur.dim(
+      'Then open http://localhost:5173 and scan the QR code with a phone on the same Wi-Fi. If none shows, press "QR code".',
+    ),
   );
   console.log(
     `\nTo publish, sign in to ${hosted.platformOrigin}${hosted.name === "beta" ? " (Air Jam beta, a prerelease)" : ""}:`,
