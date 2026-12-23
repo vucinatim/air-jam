@@ -11,6 +11,7 @@ export * from "./components/join-url-field";
 export * from "./components/lifecycle-action-group";
 export * from "./components/player-avatar";
 export * from "./components/player-avatar-strip";
+export * from "./components/room-notice-layer";
 export * from "./components/room-qr-code";
 export * from "./components/runtime-shell-header";
 export * from "./components/surface-viewport";
