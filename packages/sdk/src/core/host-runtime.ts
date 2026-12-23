@@ -758,7 +758,9 @@ export class HostRuntime {
           !this.environment.embedded &&
           status.attempt > 1
         )
-          state.setError(describeUnopenedRoom(this.topology));
+          state.setError(
+            this.grantRefusal ?? describeUnopenedRoom(this.topology),
+          );
         return;
       case "open": {
         const code = room.code;
