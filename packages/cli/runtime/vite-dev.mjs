@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseIdleBundler } from "./idle-bundler.mjs";
 import { registerLiveDevTopology } from "./live-dev-topology.mjs";
+import { remoteRoomErrorsPlugin } from "./remote-room-errors.mjs";
 import { sourceFencePlugin } from "./source-fence.mjs";
 
 // Resolve the game's Vite, keeping it an app dependency rather than a CLI copy.
@@ -12,7 +13,7 @@ releaseIdleBundler(vitePath);
 const { createServer } = await import(pathToFileURL(vitePath).href);
 const host = process.env.AIR_JAM_BIND_HOST?.trim();
 const server = await createServer({
-  plugins: [sourceFencePlugin()],
+  plugins: [sourceFencePlugin(), remoteRoomErrorsPlugin()],
   ...(host ? { server: { host } } : {}),
 });
 await server.listen();
