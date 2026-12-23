@@ -123,8 +123,9 @@ VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
 ```
 
 Add your site's origin (for example `https://my-game.example`) to the
-allowed origins in your game's **Security** section in Create. When your page
-opens a room, the SDK asks Air Jam for a short-lived host grant for your App
+allowed origins in your game's **Security** section in Create. A new game's list
+is empty, and an App ID opens rooms only on the origins in its list, so no room
+opens on your site until you add it. When your page opens a room, the SDK asks Air Jam for a short-lived host grant for your App
 ID. Air Jam signs one only for an active App ID, asked from one of its allowed
 origins exactly, and the grant names that one origin. You do not mint tokens or
 add auth code to your game.

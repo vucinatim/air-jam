@@ -93,8 +93,8 @@
     {
       "path": "docs/airjam/generated/host-system.md",
       "kind": "docs-generated",
-      "size": 11901,
-      "sha256": "b1ba7d112a2da4f4be1de34085b4b02c008e664bfec46aa7323f802afbad10c0"
+      "size": 12087,
+      "sha256": "9ffd707eba09fa6664ff4e38010afe91e295997ba6e079236c220ea6164a752b"
     },
     {
       "path": "docs/airjam/generated/input-system.md",
@@ -129,8 +129,8 @@
     {
       "path": "docs/airjam/generated/quick-start.md",
       "kind": "docs-generated",
-      "size": 12802,
-      "sha256": "4bb4fcb14678aa5ff8d16ca676e26532e6fdfe4490a5838804a8f7f4d64770c8"
+      "size": 13967,
+      "sha256": "d250fd756b9fcf7ba851615973033d16d3cfe0b41b81b092b235ee1f6d64b92e"
     },
     {
       "path": "docs/airjam/generated/sdk-hooks.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "0df86bd4457946d0c3a50c1c158364e236e5419ebc679e87ea29fbdb6b552788"
+  "contentDigest": "4f33ecc089db5e386c79e12f7de809ba308c3182f82e3a3a084484f8260ce49e"
 }
