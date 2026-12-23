@@ -84,6 +84,10 @@ export const resolveAirJamBrowserConsoleCategory = (
   return "app";
 };
 
+/** Where a page in development posts its log, and the largest batch any receiver takes. */
+export const AIRJAM_DEV_BROWSER_LOGS_PATH = "/__airjam/dev/browser-logs";
+export const AIRJAM_DEV_BROWSER_LOGS_LIMIT_BYTES = 512 * 1024;
+
 export const AIRJAM_DEV_LOG_EVENTS = {
   server: {
     started: "server.started",

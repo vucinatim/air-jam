@@ -9,6 +9,7 @@ import type {
   AirJamDevLogEventName,
 } from "../protocol";
 import {
+  AIRJAM_DEV_BROWSER_LOGS_PATH,
   AIRJAM_DEV_LOG_EVENTS,
   resolveAirJamBrowserConsoleCategory,
 } from "../protocol";
@@ -144,6 +145,12 @@ const resolveEndpointBase = ({
   BrowserLogSinkOptions,
   "backendOrigin" | "appOrigin" | "proxyStrategy"
 >): string | null => {
+  // The dev server that served this page relays its log. The page may be open on
+  // localhost while the topology names the Wi-Fi address phones use.
+  if (proxyStrategy === "dev-proxy") {
+    return resolveDevProxyBaseUrl() ?? appOrigin?.replace(/\/$/, "") ?? null;
+  }
+
   if (proxyStrategy && proxyStrategy !== "none") {
     return (appOrigin ?? resolveDevProxyBaseUrl())?.replace(/\/$/, "") ?? null;
   }
@@ -175,7 +182,7 @@ const resolveLogEndpoint = (options: BrowserLogSinkOptions): string | null => {
   if (!baseUrl) {
     return null;
   }
-  return `${baseUrl}/__airjam/dev/browser-logs`;
+  return `${baseUrl}${AIRJAM_DEV_BROWSER_LOGS_PATH}`;
 };
 
 const resolveUnloadEndpoint = (

@@ -222,6 +222,17 @@ describe("browser log sink", () => {
     );
   });
 
+  it("posts to the dev server that served the page, whatever address the phones use", async () => {
+    ensureDevBrowserLogSink({
+      appOrigin: "http://192.168.0.33:5173",
+      proxyStrategy: "dev-proxy",
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
+      `${window.location.origin}/__airjam/dev/browser-logs`,
+    );
+  });
+
   it("keeps logs through a network outage and sends them once it is back", async () => {
     const fetchMock = vi.mocked(fetch);
     const reported = vi.fn();
