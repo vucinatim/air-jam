@@ -12,6 +12,8 @@ import { JoinUrlField } from "./join-url-field";
 export interface JoinUrlControlsProps {
   value: string | null | undefined;
   status?: JoinUrlStatus;
+  /** Why the room isn't open, as the host's `lastError`; shown instead of the link. */
+  error?: string;
   label?: ReactNode;
   helperText?: ReactNode;
   copied?: boolean;
@@ -27,6 +29,7 @@ export interface JoinUrlControlsProps {
 export const JoinUrlControls = ({
   value,
   status = "ready",
+  error,
   label = "Controller link",
   helperText,
   copied = false,
@@ -40,6 +43,19 @@ export const JoinUrlControls = ({
 }: JoinUrlControlsProps): JSX.Element | null => {
   // An embedding parent such as the Arcade owns the room's join address and code.
   if (readEmbeddedHostChildSession()) return null;
+
+  if (error)
+    return (
+      <p
+        role="alert"
+        className={cn(
+          "text-left text-sm leading-relaxed [overflow-wrap:anywhere] text-white/90",
+          className,
+        )}
+      >
+        {error}
+      </p>
+    );
 
   const joinUrl = status === "ready" ? resolvePhoneJoinUrl(value) : null;
   if (status !== "loading" && !joinUrl)

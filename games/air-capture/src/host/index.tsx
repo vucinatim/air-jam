@@ -170,6 +170,7 @@ export const HostView = (): JSX.Element => {
               {hostRuntime.matchPhase === "lobby" ? (
                 <LobbyOverlay
                   joinUrlStatus={hostRuntime.host.joinUrlStatus}
+                  lastError={hostRuntime.lastError}
                   joinQrValue={hostRuntime.joinControls.joinUrlValue}
                   copiedJoinUrl={hostRuntime.joinControls.copied}
                   onCopyJoinUrl={hostRuntime.joinControls.handleCopy}

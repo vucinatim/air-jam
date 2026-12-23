@@ -87,7 +87,11 @@ export function HostView() {
                   Scan to join
                 </div>
               )}
-              {host.joinUrlStatus !== "loading" ? (
+              {host.lastError ? (
+                <p role="alert" className="max-w-xl text-sm text-neutral-300">
+                  {host.lastError}
+                </p>
+              ) : host.joinUrlStatus !== "loading" ? (
                 <RoomQrCode value={host.joinUrl} size={180} />
               ) : (
                 <div className="text-sm text-neutral-500">Connecting…</div>

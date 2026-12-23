@@ -102,6 +102,7 @@ const TeamCard = ({ teamId, players, botCount }: TeamCardProps) => {
 
 interface LobbyOverlayProps {
   joinUrlStatus: JoinUrlStatus;
+  lastError?: string;
   joinQrValue: string;
   copiedJoinUrl: boolean;
   onCopyJoinUrl: () => void | Promise<void>;
@@ -119,6 +120,7 @@ interface LobbyOverlayProps {
 
 export const LobbyOverlay = ({
   joinUrlStatus,
+  lastError,
   joinQrValue,
   copiedJoinUrl,
   onCopyJoinUrl,
@@ -169,6 +171,7 @@ export const LobbyOverlay = ({
         <JoinUrlControls
           value={joinQrValue}
           status={joinUrlStatus}
+          error={lastError}
           label="Controller link"
           copied={copiedJoinUrl}
           onCopy={onCopyJoinUrl}

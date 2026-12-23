@@ -72,6 +72,7 @@ export interface AirJamHostEnvironment {
   createKey(): string;
   readResume(): AirJamHostResume | null;
   writeResume(resume: AirJamHostResume | null): void;
+  /** Rejects with an error whose message tells the developer why there is no grant. */
   requestHostGrant(
     endpoint: string,
     appId: string | undefined,

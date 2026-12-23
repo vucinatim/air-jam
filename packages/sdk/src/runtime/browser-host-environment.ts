@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AirJamConfig } from "../core/config";
 import type { AirJamHostEnvironment } from "../core/environment";
+import { describeHostGrantRefusal } from "../core/host-grant-refusal";
 import {
   airJamSettingsValuesSchema,
   type SettingsValues,
@@ -110,15 +111,26 @@ export const createBrowserHostEnvironment = (
       }
     },
     requestHostGrant: async (endpoint, appId) => {
+      const refused = (status: number | null) =>
+        new Error(
+          describeHostGrantRefusal({
+            endpoint,
+            appId,
+            pageOrigin: window.location.origin,
+            status,
+          }),
+        );
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(appId ? { appId } : {}),
+      }).catch(() => {
+        throw refused(null);
       });
-      if (!response.ok)
-        throw new Error(`Failed to fetch host grant (${response.status})`);
-      const parsed = hostGrantResponseSchema.safeParse(await response.json());
-      if (!parsed.success) throw new Error("Invalid host grant response");
+      const parsed = hostGrantResponseSchema.safeParse(
+        response.ok ? await response.json().catch(() => null) : null,
+      );
+      if (!parsed.success) throw refused(response.status);
       return parsed.data.hostGrant;
     },
     controllerUrls: async (roomId, topology) => {

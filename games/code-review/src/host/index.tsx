@@ -58,6 +58,7 @@ export function HostView() {
             <LobbyScreen
               joinUrl={host.joinUrl}
               joinUrlStatus={host.joinUrlStatus}
+              lastError={host.lastError}
               roomId={host.roomId}
               connectionStatus={host.connectionStatus}
               players={host.players}

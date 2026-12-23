@@ -57,6 +57,8 @@ export function OfficeHostLobbyOverlay({
           <JoinUrlControls
             value={joinControls.joinUrlValue}
             status={session.host.joinUrlStatus}
+            error={session.host.lastError}
+            className="text-inherit"
             label={
               <span className="text-xs tracking-[0.2em] text-[var(--airjam-color-button)] uppercase">
                 Controller link

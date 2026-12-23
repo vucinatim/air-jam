@@ -13,6 +13,7 @@ import type { CodeReviewHostTeams } from "../hooks/use-code-review-host-teams";
 interface LobbyScreenProps {
   joinUrl: string;
   joinUrlStatus: JoinUrlStatus;
+  lastError?: string;
   roomId: string | null;
   connectionStatus: string;
   players: PlayerProfile[];
@@ -23,6 +24,7 @@ interface LobbyScreenProps {
 export const LobbyScreen = ({
   joinUrl,
   joinUrlStatus,
+  lastError,
   roomId,
   connectionStatus,
   players,
@@ -74,6 +76,7 @@ export const LobbyScreen = ({
                   <JoinUrlControls
                     value={hostJoinControls.joinUrlValue}
                     status={joinUrlStatus}
+                    error={lastError}
                     label="Join URL"
                     copied={hostJoinControls.copied}
                     onCopy={hostJoinControls.handleCopy}
