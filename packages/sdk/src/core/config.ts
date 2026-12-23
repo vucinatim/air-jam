@@ -51,7 +51,12 @@ export const createAirJamConfig = ({
   reportError?: RuntimeErrorReporter;
   presentationChannel?: string;
 }): AirJamConfig => {
-  const hosted = findHostedEnvironment(topology.socketOrigin);
+  // The dev server relays the socket, so there the backend says whose rooms these are.
+  const hosted = findHostedEnvironment(
+    topology.proxyStrategy === "dev-proxy"
+      ? topology.backendOrigin
+      : topology.socketOrigin,
+  );
   return {
     topology,
     appId,

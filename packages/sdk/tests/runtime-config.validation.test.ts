@@ -1,5 +1,6 @@
 import {
   AIR_JAM_RUNTIME_TOPOLOGY_WINDOW_KEY,
+  resolveProjectRuntimeTopology,
   resolveRuntimeTopology,
   runtimeTopologyToQueryParams,
 } from "@air-jam/sdk/runtime-topology";
@@ -126,6 +127,19 @@ describe("runtime config validation", () => {
     expect(hostOn("https://rooms.my-game.example")).toBeUndefined();
   });
 
+  it("knows hosted rooms behind the dev server's relay", () => {
+    const { hostGrantEndpoint } = resolveAirJamConfig({
+      topology: resolveProjectRuntimeTopology({
+        runtimeMode: "standalone-dev",
+        surfaceRole: "host",
+        appOrigin: "http://192.168.0.20:5173",
+        backendOrigin: "https://rooms.airjam.io",
+      }),
+      resolveEnv: false,
+    });
+    expect(hostGrantEndpoint).toBe("https://airjam.io/api/airjam/host-grant");
+  });
+
   it("sends crash reports to the platform only on Air Jam's hosted rooms", () => {
     const reporterOn = (backendOrigin: string) =>
       resolveAirJamConfig({
@@ -203,6 +217,26 @@ describe("runtime config validation", () => {
       hostGrantEndpoint: "https://example.com/api/airjam/host-grant",
       resolveEnv: false,
     });
+  });
+
+  it("takes a deployed game's address from its page, and its rooms from the build", () => {
+    globalThis.window = {
+      location: { origin: "https://my-game.example", search: "" },
+    } as unknown as Window & typeof globalThis;
+
+    const config = resolveAirJamConfig(
+      env.vite({ VITE_AIR_JAM_SERVER_URL: "https://rooms.airjam.io" }),
+    );
+
+    expect(config.topology).toMatchObject({
+      runtimeMode: "self-hosted-production",
+      appOrigin: "https://my-game.example",
+      socketOrigin: "https://rooms.airjam.io",
+      publicHost: "https://my-game.example",
+    });
+    expect(config.hostGrantEndpoint).toBe(
+      "https://airjam.io/api/airjam/host-grant",
+    );
   });
 
   it("prefers an explicit window bootstrap topology over runtime inference", () => {
