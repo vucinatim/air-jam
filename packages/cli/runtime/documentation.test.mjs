@@ -54,6 +54,23 @@ test("the public snapshot owns every creator page without private imports", asyn
   }
 });
 
+test("games carry the framework pages, never the pages about the app", async () => {
+  const appPages = catalog.filter(({ page }) => page.audience === "studio");
+  assert.ok(appPages.length > 0);
+  const generatedRoot = path.join(
+    packageRoot,
+    "template-assets/managed/docs/airjam/generated",
+  );
+  const generated = await fs.readdir(generatedRoot);
+  assert.deepEqual(
+    generated.sort(),
+    catalog
+      .filter((entry) => !appPages.includes(entry))
+      .map((entry) => entry.output)
+      .sort(),
+  );
+});
+
 test("documentation discovery and reads have clean JSON output", async () => {
   const list = await execute(process.execPath, [
     path.join(packageRoot, "bin/airjam.mjs"),

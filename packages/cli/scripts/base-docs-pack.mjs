@@ -19,12 +19,16 @@ export const outputDocsRoot = path.join(
 const catalog = JSON.parse(
   await fs.readFile(path.join(canonicalDocsRoot, "catalog.json"), "utf8"),
 );
-export const exportedDocs = catalog.map(({ source, output, page }) => ({
-  slug: page.href.replace(/^\/docs\//, ""),
-  source,
-  output,
-  title: page.title,
-}));
+// Pages for people creating in the app say nothing about a game's code, so games
+// don't carry them; links to them go to the hosted docs.
+export const exportedDocs = catalog
+  .filter(({ page }) => page.audience !== "studio")
+  .map(({ source, output, page }) => ({
+    slug: page.href.replace(/^\/docs\//, ""),
+    source,
+    output,
+    title: page.title,
+  }));
 
 const localDocPathBySlug = new Map(
   exportedDocs.map((entry) => [entry.slug, entry.output]),

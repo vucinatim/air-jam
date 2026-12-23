@@ -1,12 +1,59 @@
 [
   {
+    "source": "create/your-first-game/page.mdx",
+    "page": {
+      "title": "Create Your First Game",
+      "href": "/docs/create/your-first-game",
+      "description": "Describe a party game in the Air Jam desktop app, play it with phones and share it. No code.",
+      "section": "Create in the app",
+      "icon": "rocket",
+      "keywords": [
+        "desktop app",
+        "create a game",
+        "no code",
+        "Claude",
+        "ChatGPT",
+        "publish"
+      ],
+      "docType": "guide",
+      "order": 0,
+      "stability": "evolving",
+      "audience": "studio",
+      "sinceVersion": "1.0.0",
+      "lastVerifiedVersion": "1.0.0"
+    }
+  },
+  {
+    "source": "create/when-something-stops/page.mdx",
+    "page": {
+      "title": "When Something Stops",
+      "href": "/docs/create/when-something-stops",
+      "description": "What to do when the Air Jam app, your game or a phone stops: wait, try again or tell your partner.",
+      "section": "Create in the app",
+      "icon": "info",
+      "keywords": [
+        "desktop app",
+        "help",
+        "troubleshooting",
+        "phone cannot join",
+        "undo"
+      ],
+      "docType": "guide",
+      "order": 1,
+      "stability": "evolving",
+      "audience": "studio",
+      "sinceVersion": "1.0.0",
+      "lastVerifiedVersion": "1.0.0"
+    }
+  },
+  {
     "source": "getting-started/introduction/page.mdx",
     "output": "introduction.md",
     "page": {
       "title": "Introduction",
       "href": "/docs/getting-started/introduction",
       "description": "Overview of Air Jam and core concepts.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "info",
       "keywords": [
         "getting started",
@@ -30,7 +77,7 @@
       "title": "Quick Start",
       "href": "/docs/getting-started/quick-start",
       "description": "Set up and launch your first host.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "rocket",
       "keywords": ["install", "setup", "host", "provider", "first game"],
       "docType": "guide",
@@ -48,7 +95,7 @@
       "title": "Debugging and Logs",
       "href": "/docs/getting-started/debugging",
       "description": "Where to look when local Air Jam development is not behaving as expected.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "zap",
       "keywords": [
         "debugging",
@@ -72,7 +119,7 @@
       "title": "Unified Dev Logs",
       "href": "/docs/getting-started/dev-logs",
       "description": "How to use Air Jam's canonical local observability stream for server, host, controller, and runtime debugging.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "network",
       "keywords": [
         "dev logs",
@@ -98,7 +145,7 @@
       "title": "Game Ideas",
       "href": "/docs/getting-started/game-ideas",
       "description": "Inspiration and patterns for multiplayer game concepts.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "lightbulb",
       "keywords": ["ideas", "examples", "patterns", "game design"],
       "docType": "guide",
@@ -116,7 +163,7 @@
       "title": "Migrating Legacy Games",
       "href": "/docs/getting-started/migrating-legacy-games",
       "description": "How to move older Air Jam games onto the current v1 app shape cleanly.",
-      "section": "Getting Started",
+      "section": "Write it yourself",
       "icon": "layers",
       "keywords": [
         "migration",
