@@ -231,11 +231,14 @@ export const resolvePlatformTarget = async (
   return platforms[0] ?? null;
 };
 
+const signInHint = (platformUrl: string) =>
+  `Sign in with: pnpm exec airjam auth login --platform-url ${platformUrl}`;
+
 const requirePlatformTarget = async (platformUrl?: string) => {
   const target = await resolvePlatformTarget(platformUrl);
   if (!target)
     throw new Error(
-      "Choose an Air Jam platform with --environment beta|production or --platform-url <url> (or AIRJAM_PLATFORM_URL).",
+      "No Air Jam platform is chosen, and none is signed in. Add --environment production (or beta, the next release), or --platform-url <url> (or AIRJAM_PLATFORM_URL). To sign in: pnpm exec airjam auth login --environment production",
     );
   return target;
 };
@@ -289,7 +292,7 @@ export const requestPlatformMachineApi = async <T>({
         code: parsedError.data.error,
         message:
           parsedError.data.error === "invalid_token"
-            ? `${parsedError.data.message} Run airjam auth login to sign in again.`
+            ? `${parsedError.data.message} ${signInHint(platformUrl.origin)}`
             : parsedError.data.message,
         status: response.status,
         details: parsedError.data.details,
@@ -535,7 +538,7 @@ const resolvePlatformMachineAuthUnlocked = async ({
   );
   if (!stored) {
     throw new Error(
-      "No stored Air Jam platform session was found. Run airjam auth login to sign in.",
+      `No stored Air Jam platform session was found. ${signInHint(platformUrl)}`,
     );
   }
   const baseUrl = platformUrl;
