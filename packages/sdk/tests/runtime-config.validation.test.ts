@@ -225,7 +225,11 @@ describe("runtime config validation", () => {
     } as unknown as Window & typeof globalThis;
 
     const config = resolveAirJamConfig(
-      env.vite({ VITE_AIR_JAM_SERVER_URL: "https://rooms.airjam.io" }),
+      env.vite({
+        VITE_AIR_JAM_SERVER_URL: "https://rooms.airjam.io",
+        // Blank, as copying .env.example leaves it.
+        VITE_AIR_JAM_HOST_GRANT_ENDPOINT: "",
+      }),
     );
 
     expect(config.topology).toMatchObject({

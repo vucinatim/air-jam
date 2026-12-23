@@ -166,7 +166,7 @@ describe("core host runtime", () => {
       );
       expect(store.getState()).toMatchObject({
         connectionStatus: "disconnected",
-        lastError: "The room closed the connection: unauthorised.",
+        lastError: expect.stringContaining("VITE_AIR_JAM_HOST_GRANT_ENDPOINT"),
       });
     } finally {
       stop();

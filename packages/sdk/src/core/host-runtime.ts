@@ -80,6 +80,10 @@ import {
   type AirJamSimulation,
   type AirJamSimulationDeclaration,
 } from "./simulation";
+import {
+  describeUnauthorisedRoom,
+  describeUnopenedRoom,
+} from "./unopened-room";
 
 export interface HostRuntimeOptions {
   roomId?: string;
@@ -754,9 +758,7 @@ export class HostRuntime {
           !this.environment.embedded &&
           status.attempt > 1
         )
-          state.setError(
-            `No room yet: can't open one at ${this.topology.backendOrigin}. Trying again…`,
-          );
+          state.setError(describeUnopenedRoom(this.topology));
         return;
       case "open": {
         const code = room.code;
@@ -799,7 +801,12 @@ export class HostRuntime {
         }
         const message =
           this.grantRefusal ??
-          `The room closed the connection: ${status.reason}.`;
+          (status.reason === "unauthorised" && !this.environment.embedded
+            ? describeUnauthorisedRoom(
+                this.topology,
+                Boolean(this.config.hostGrantEndpoint),
+              )
+            : `The room closed the connection: ${status.reason}.`);
         emitAirJamDiagnostic({
           code: "AJ_HOST_BOOTSTRAP_FAILED",
           severity: "error",

@@ -78,7 +78,8 @@ const toViteEnvLike = (source?: ViteEnvSource): ViteEnvLike | undefined => {
 
   const readString = (key: keyof ViteEnvLike): string | undefined => {
     const value = source[key];
-    return typeof value === "string" ? value : undefined;
+    // A blank line, as .env.example has them, sets nothing.
+    return typeof value === "string" && value.trim() ? value : undefined;
   };
 
   return {
