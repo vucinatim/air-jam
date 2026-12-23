@@ -69,6 +69,14 @@ test("games carry the framework pages, never the pages about the app", async () 
       .map((entry) => entry.output)
       .sort(),
   );
+  const forAgents = await fs.readFile(
+    path.join(generatedRoot, "for-agents.md"),
+    "utf8",
+  );
+  assert.match(
+    forAgents,
+    /\]\(https:\/\/airjam\.io\/docs\/create\/your-first-game\)/,
+  );
 });
 
 test("documentation discovery and reads have clean JSON output", async () => {

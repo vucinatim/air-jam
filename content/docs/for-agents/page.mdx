@@ -4,15 +4,18 @@ This page is the fastest entrypoint for LLM agents and automation tools.
 
 ## What Air Jam Is
 
-Air Jam is an open AI-native framework for multiplayer games controlled by
-phones.
+Air Jam is a source-available, AI-native framework for multiplayer games
+controlled by phones.
 Hosts run in your game, inputs are routed through the Air Jam server, and both
 humans and agents work against typed controller, runtime, state, and release
 surfaces instead of guessing through UI only.
 
-Air Jam is the harness around your existing coding agent, not a separate hosted
-editor. Local project instructions, CLI commands, MCP tools, runtime observations,
-and hosted release services form one development path.
+There are two ways to create a game. People who don't write code describe it in
+the Air Jam desktop app; send them to
+[Create Your First Game](/docs/create/your-first-game). Everything else on this
+page is for a coding agent working in a game project: local project instructions,
+CLI commands, MCP tools, runtime observations, and hosted release services form one
+development path.
 
 ## Connect to a Project
 
@@ -42,6 +45,20 @@ registrations. Confirm that the connected client discovers Air Jam's tools befor
 treating the connection as working.
 
 [Supported Agents](/docs/for-agents/supported-agents) lists the clients tested end to end.
+
+## Connect to the Air Jam App
+
+A person who creates in the app can let their own agent work on the same game:
+
+1. Open the project, open the **⋯** menu beside **History** and choose **Connect
+   your own agent…**.
+2. Choose **Claude Code**, **Codex** or **Other**, then follow the steps it shows.
+   **Other** gives the address for any agent with MCP settings.
+3. Ask the agent for a change. Its steps appear in the app's chat, and it saves a
+   version when it is done.
+
+The connection works while the project is open in the app, for up to 24 hours.
+Anyone who has the copied text can edit the project, so keep it private.
 
 ## Operate and Evaluate
 
