@@ -4,7 +4,7 @@
 # Supported Agents
 
 Any coding agent that can run terminal commands or start a local stdio MCP
-server can build with Air Jam. Tested means the agent made a game through Air
+server can build with Air Jam. Tested means the agent created a game through Air
 Jam's CLI and MCP, played it with two phones and released it.
 
 | Agent                              | Status                 | Notes                                   |

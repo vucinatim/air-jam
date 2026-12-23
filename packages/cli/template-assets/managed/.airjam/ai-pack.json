@@ -57,8 +57,8 @@
     {
       "path": "docs/airjam/generated/architecture.md",
       "kind": "docs-generated",
-      "size": 12249,
-      "sha256": "6fd0abd0ddbf07ea7e9ae113ef7792cccdfc43c7b78496759fe1ccfb4df1d4ca"
+      "size": 12261,
+      "sha256": "29b213f9e47fa324dc21a9e397341002ba2e03e4339048843ed1e450e7c92895"
     },
     {
       "path": "docs/airjam/generated/assets-and-theme.md",
@@ -105,14 +105,14 @@
     {
       "path": "docs/airjam/generated/introduction.md",
       "kind": "docs-generated",
-      "size": 6545,
-      "sha256": "3e8d5ec9b3a9dadc48e9d0f91509c6a1c070498ea5ca7408f2a13c2b1a20860d"
+      "size": 6557,
+      "sha256": "803e3da47e5f568f58a7e67fa21a4a5856e61fdfdadb665948756f4a9721bd4b"
     },
     {
       "path": "docs/airjam/generated/migrating-legacy-games.md",
       "kind": "docs-generated",
-      "size": 35328,
-      "sha256": "ea576939b3a56cc4cc00bfa53db4e898dbf574f7e2a91a313f4ec670ec1bb575"
+      "size": 35339,
+      "sha256": "40b22a161600217bb823544384d8fd0ef644ac641dd85de91aa722f2fa3f3a7a"
     },
     {
       "path": "docs/airjam/generated/networked-state.md",
@@ -153,8 +153,8 @@
     {
       "path": "docs/airjam/generated/supported-agents.md",
       "kind": "docs-generated",
-      "size": 1492,
-      "sha256": "2452bf09b3b75ea9c34437e4df8bac6e58813049600c6a2e036cae312705372d"
+      "size": 1495,
+      "sha256": "1b34e5c0c3c272c8729450f0754f002fa79341e275c7e44045594a3adedb567f"
     },
     {
       "path": "docs/airjam/generated/ui-components.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "0df86bd4457946d0c3a50c1c158364e236e5419ebc679e87ea29fbdb6b552788"
+  "contentDigest": "da56d26079a383474a93ef1ebececf7559a342a9f77bbe8d3ca65276fc2658b7"
 }

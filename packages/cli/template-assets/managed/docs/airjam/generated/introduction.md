@@ -3,8 +3,8 @@
 
 # Introduction
 
-Air Jam is an open **AI-native framework for multiplayer games controlled by
-phones**. A computer or TV acts as the host display, smartphones become the
+Air Jam is a source-available, **AI-native framework for multiplayer games
+controlled by phones**. A computer or TV acts as the host display, smartphones become the
 controllers, and both humans and coding agents build against the same runtime,
 input, state, and release model.
 

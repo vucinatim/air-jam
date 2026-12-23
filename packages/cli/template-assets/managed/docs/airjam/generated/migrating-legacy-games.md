@@ -424,7 +424,7 @@ That order usually sharpens the guide fastest:
 
 ## From 0.9 To 1.0
 
-Games written against the 0.9 SDK, including agent-made Studio games, start
+Games written against the 0.9 SDK, including games agents created in the Studio, start
 with one command in the game's directory:
 
 ```bash
