@@ -620,8 +620,23 @@ export const buildToolDefinitions = ({
         runId: startTestGameRunSchema.shape.runId,
         target: startTestGameRunSchema.shape.target,
       }),
-      run: async (input) =>
-        withJsonText(await startGameRun(startGameRunSchema.parse(input))),
+      run: async (input) => {
+        const notices: string[] = [];
+        const result = withJsonText(
+          await startGameRun(
+            startGameRunSchema.parse(input),
+            undefined,
+            (notice) => notices.push(notice),
+          ),
+        );
+        // The agent is the only one who can pass these words on to the creator.
+        for (const notice of notices)
+          result.content.push({
+            type: "text",
+            text: `Tell the creator:\n${notice}`,
+          });
+        return result;
+      },
     },
     "airjam.read_game_run": {
       description:

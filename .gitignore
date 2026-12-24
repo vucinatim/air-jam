@@ -12,6 +12,12 @@ dist
 dist-ssr
 .bundle-analyze
 *.local
+.env
+.env.*
+!.env.example
+.envrc
+.direnv/
+coverage/
 
 # Editor directories and files
 .vscode/*

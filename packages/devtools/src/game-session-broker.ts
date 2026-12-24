@@ -60,9 +60,15 @@ export type AirJamGameSessionBrokerHealth = {
   draining: boolean;
   processScopeError: string | null;
   gameRunProtocolVersion: number;
+  ownerRevision: number;
   cleanupFailures: Array<{ gameSessionId: string; message: string }>;
 };
 
+/**
+ * Raise when an owner left running across an update must not take new work from the updated client.
+ * Unlike the run protocol, Studio never compares it with a game's installed runtime.
+ */
+const OWNER_REVISION = 1;
 const SESSION_IDLE_MS = 15 * 60_000;
 const SESSION_MAXIMUM_MS = 60 * 60_000;
 const EMPTY_OWNER_IDLE_MS = 5 * 60_000;
@@ -156,22 +162,28 @@ export async function readGameSessionBrokerHealth(
   }
 }
 
-function requireCurrentOwnerProtocol(health: AirJamGameSessionBrokerHealth) {
-  if (health.gameRunProtocolVersion !== GAME_RUN_PROTOCOL_VERSION)
-    throw new Error(
-      "owner_protocol_mismatch: Stop the existing game session owner before using the updated runtime.",
-    );
-}
-export async function ensureGameSessionBroker(projectDir: string) {
+const speaksCurrentProtocol = (health: AirJamGameSessionBrokerHealth) =>
+  health.gameRunProtocolVersion === GAME_RUN_PROTOCOL_VERSION;
+const isCurrentOwner = (health: AirJamGameSessionBrokerHealth) =>
+  speaksCurrentProtocol(health) && health.ownerRevision === OWNER_REVISION;
+
+/** Without `newWork`, an outdated owner is still reached, so what it runs can always be cancelled. */
+export async function ensureGameSessionBroker(
+  projectDir: string,
+  { newWork = true }: { newWork?: boolean } = {},
+) {
   const state = await readGameSessionBrokerState(projectDir);
   if (state) {
     const health = await readGameSessionBrokerHealth(state);
-    if (health) {
-      requireCurrentOwnerProtocol(health);
+    if (!health)
+      throw new Error(
+        `broker_unresponsive: Owner ${state.instanceId} (pid ${state.pid}) is unavailable. Run airjam session broker stop --dir ${projectDir} before restarting it.`,
+      );
+    if (isCurrentOwner(health) || (!newWork && speaksCurrentProtocol(health)))
       return state;
-    }
+    // Only the owner could tell that it is idle and stop in one step, so a client never stops it unasked.
     throw new Error(
-      `broker_unresponsive: Owner ${state.instanceId} (pid ${state.pid}) is unavailable. Run airjam session stop --dir ${projectDir} before restarting it.`,
+      "owner_outdated: Air Jam was updated while its test helper kept running, and that helper still runs the old version. Stop it, then try again; this ends any test or game session still running in it: pnpm exec airjam session broker stop",
     );
   }
   const statePath = resolveGameSessionBrokerStatePath(projectDir);
@@ -204,10 +216,7 @@ export async function ensureGameSessionBroker(projectDir: string) {
     const current = await readGameSessionBrokerState(projectDir);
     if (current) {
       const health = await readGameSessionBrokerHealth(current);
-      if (health) {
-        requireCurrentOwnerProtocol(health);
-        return current;
-      }
+      if (health && isCurrentOwner(health)) return current;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -463,6 +472,7 @@ export async function runGameSessionBroker({
             draining,
             processScopeError,
             gameRunProtocolVersion: GAME_RUN_PROTOCOL_VERSION,
+            ownerRevision: OWNER_REVISION,
             cleanupFailures: [...sessions].flatMap(([gameSessionId, lease]) =>
               lease.cleanupFailure
                 ? [{ gameSessionId, message: lease.cleanupFailure }]

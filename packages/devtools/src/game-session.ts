@@ -25,6 +25,7 @@ import {
   gameSessionOperationSchemas,
 } from "./game-session-protocol.js";
 import type { createGameSessionRuntime } from "./game-session-runtime.js";
+import { keepEvidenceOutOfGit } from "./private-evidence.js";
 import type { AirJamTestProfileDescription } from "./testing.js";
 import type {
   AirJamGameSessionInspection,
@@ -92,7 +93,9 @@ async function request<TResult>(
     operation === "run.start" ||
     operation === "run.cancel" ||
     operation === "run.profiles"
-      ? await ensureGameSessionBroker(projectDir)
+      ? await ensureGameSessionBroker(projectDir, {
+          newWork: operation !== "run.cancel",
+        })
       : await readGameSessionBrokerState(projectDir);
   if (!state && operation === "run.stop-all") return [] as TResult;
   if (!state)
@@ -157,10 +160,33 @@ export const captureGameSessionVisuals = (
 export const closeGameSession = (input: CloseGameSessionOptions) =>
   request<CloseGameSessionResult>("close", input, input.cwd);
 
-export const startGameRun = (
+/**
+ * `onNotice` receives words for the creator that are no part of the run's record.
+ * They are said only once, so a refused start carries them in its error instead.
+ */
+export const startGameRun = async (
   input: StartGameRunOptions,
   attachment?: CurrentRoomAttachment,
-) => request<AirJamGameRunRecord>("run.start", input, input.cwd, attachment);
+  onNotice?: (notice: string) => void,
+) => {
+  const { rootDir } = (await inspectProject({ cwd: input.cwd })).context;
+  const notice = await keepEvidenceOutOfGit(rootDir);
+  try {
+    const record = await request<AirJamGameRunRecord>(
+      "run.start",
+      input,
+      input.cwd,
+      attachment,
+    );
+    if (notice) onNotice?.(notice);
+    return record;
+  } catch (error) {
+    if (!notice || !(error instanceof Error)) throw error;
+    throw new Error(`${error.message}\n\nTell the creator: ${notice}`, {
+      cause: error.cause,
+    });
+  }
+};
 export const readGameRun = (input: z.infer<typeof gameRunAddressSchema>) =>
   request<AirJamGameRunRecord>("run.read", input, input.cwd);
 export const waitGameRun = (input: z.input<typeof gameRunWaitSchema>) =>

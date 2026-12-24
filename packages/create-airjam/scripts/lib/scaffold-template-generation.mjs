@@ -59,22 +59,20 @@ const shouldExclude = ({ relativePath, basename, manifestExcludes }) => {
 // Case-folded like the archive extractor, since macOS and Windows volumes treat Agents.md as AGENTS.md.
 const portableName = (name) => name.normalize("NFC").toLowerCase();
 
-// Templates keep their own ignore file; every other bootstrap entry is agent guidance the CLI owns.
-const BOOTSTRAP_AGENT_GUIDANCE = new Set(
-  fs
-    .readdirSync(path.join(repoRoot, "packages/cli/template-assets/bootstrap"))
-    .filter((entry) => entry !== "_gitignore")
-    .map(portableName),
+// The CLI owns these files in every scaffolded project; a template's copy would drift from them.
+const BOOTSTRAP_FILES = new Set(
+  [
+    ...fs.readdirSync(
+      path.join(repoRoot, "packages/cli/template-assets/bootstrap"),
+    ),
+    ".gitignore",
+  ].map(portableName),
 );
 
-const assertNoBootstrapAgentGuidance = ({
-  gameDir,
-  templateId,
-  manifestExcludes,
-}) => {
+const assertNoBootstrapFiles = ({ gameDir, templateId, manifestExcludes }) => {
   const shadowing = fs.readdirSync(gameDir).filter(
     (entry) =>
-      BOOTSTRAP_AGENT_GUIDANCE.has(portableName(entry)) &&
+      BOOTSTRAP_FILES.has(portableName(entry)) &&
       !shouldExclude({
         relativePath: entry,
         basename: entry,
@@ -83,7 +81,7 @@ const assertNoBootstrapAgentGuidance = ({
   );
   if (shadowing.length > 0) {
     throw new Error(
-      `Template "${templateId}" ships ${shadowing.join(", ")}, which would replace the Air Jam guide every scaffolded project's agents read first (packages/cli/template-assets/bootstrap). Put template-specific notes in the template's README.md instead.`,
+      `Template "${templateId}" ships ${shadowing.join(", ")}, which every scaffolded project gets from packages/cli/template-assets/bootstrap: the guide its agents read first and the ignore file that keeps its keys out of Git. Put template-specific notes in the template's README.md, and ignore rules in the bootstrap's _gitignore.`,
     );
   }
 };
@@ -102,7 +100,7 @@ export const generateScaffoldTemplates = async ({ outputRoot, templates }) => {
     const manifestExcludes = (manifest.export?.exclude ?? []).map(
       normalizePath,
     );
-    assertNoBootstrapAgentGuidance({
+    assertNoBootstrapFiles({
       gameDir,
       templateId: manifest.id,
       manifestExcludes,

@@ -1864,6 +1864,7 @@ const buildProgram = () => {
               }),
         }),
         attachment,
+        (notice) => process.stderr.write(`${notice}\n`),
       );
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     });

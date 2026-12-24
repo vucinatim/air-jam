@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, createWriteStream, openSync, writeSync } from "node:fs";
+import { closeSync, openSync, writeSync } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -13,8 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { finished, pipeline } from "node:stream/promises";
-import { ZipFile } from "yazl";
+import { finished } from "node:stream/promises";
 import type { installDependencies } from "./dependencies.js";
 import {
   gameBuildManifestSchema,
@@ -37,8 +36,9 @@ import {
   spawnScopedProcess,
   type ProcessScopeObserver,
 } from "./managed-process-scope.js";
+import { archiveSource } from "./source-archive.js";
 import {
-  isDigestOnlySourceFile,
+  SOURCE_ARCHIVE_LEFT_OUT,
   SOURCE_ARCHIVE_MANIFEST,
 } from "./source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "./source-tree.js";
@@ -146,53 +146,6 @@ export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
     );
 }
 
-/** Archives the pinned tree itself, so its manifest reproduces the run's source hash by construction. */
-async function archiveSource(
-  rootDir: string,
-  source: Awaited<ReturnType<typeof readSourceTree>>,
-  target: string,
-) {
-  const archive = new ZipFile();
-  const writing = pipeline(
-    archive.outputStream,
-    createWriteStream(target, { flags: "wx", mode: 0o600 }),
-  );
-  const mtime = new Date("2000-01-01T00:00:00Z");
-  for (const entry of source.entries) {
-    if (entry.kind === "directory")
-      archive.addEmptyDirectory(entry.path, {
-        mode: 0o40000 | entry.mode,
-        mtime,
-      });
-    else if (entry.kind === "link")
-      archive.addBuffer(Buffer.from(entry.target), entry.path, {
-        mode: 0o120000 | entry.mode,
-        mtime,
-      });
-    else if (!isDigestOnlySourceFile(entry))
-      archive.addFile(path.join(rootDir, entry.path), entry.path, {
-        mode: 0o100000 | entry.mode,
-        mtime,
-      });
-  }
-  archive.addBuffer(
-    Buffer.from(JSON.stringify(source)),
-    SOURCE_ARCHIVE_MANIFEST,
-    {
-      mode: 0o100600,
-      mtime,
-    },
-  );
-  archive.end();
-  await writing;
-  const content = await readFile(target);
-  if (content.length > 16 * 1024 * 1024)
-    throw new Error(
-      "build_source_archive_too_large: Compressed source exceeds the 16 MiB evidence limit.",
-    );
-  return { bytes: content.length, sha256: digest(content) };
-}
-
 /** Called inside the admitted build scope; IO and arbitrary build scripts stay contained. */
 export async function materializeGameBuild(options: {
   projectDir: string;
@@ -240,10 +193,11 @@ export async function materializeGameBuild(options: {
   try {
     let rootDir = path.join(temporary, "source");
     const source = await copySourceTree(options.projectDir, rootDir);
-    if (source.entries.some((entry) => entry.path === SOURCE_ARCHIVE_MANIFEST))
-      throw new Error(
-        `build_source_invalid: ${SOURCE_ARCHIVE_MANIFEST} is reserved for source evidence.`,
-      );
+    for (const reserved of [SOURCE_ARCHIVE_MANIFEST, SOURCE_ARCHIVE_LEFT_OUT])
+      if (source.entries.some((entry) => entry.path === reserved))
+        throw new Error(
+          `build_source_invalid: ${reserved} is reserved for source evidence.`,
+        );
     const lockfileHash = digest(
       await readFile(path.join(rootDir, "pnpm-lock.yaml")),
     );

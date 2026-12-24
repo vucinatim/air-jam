@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { denyGeneratedState } from "./generated-state.mjs";
 import { buildStandaloneGameTopology } from "./runtime-topology.mjs";
 
 test("the Vite launcher honors bind host overrides and records topology in the game directory", async () => {
@@ -22,6 +24,9 @@ test("the Vite launcher honors bind host overrides and records topology in the g
       `
       import fs from "node:fs";
       import path from "node:path";
+      export async function resolveConfig() {
+        return { server: { fs: { deny: [".env"] } } };
+      }
       export async function createServer(config) {
         const root = path.join(process.cwd(), "web");
         return {
@@ -30,7 +35,7 @@ test("the Vite launcher honors bind host overrides and records topology in the g
           printUrls() {
             const record = JSON.parse(fs.readFileSync(".airjam/devtools/dev-topology.json", "utf8"));
             console.log(JSON.stringify({
-              server: config.server ?? null,
+              server: config.server,
               topology: record.topology,
               viteRootRecord: fs.existsSync(path.join(root, ".airjam/devtools/dev-topology.json")),
             }));
@@ -45,9 +50,10 @@ test("the Vite launcher honors bind host overrides and records topology in the g
       publicHost: "http://10.0.0.2:53417",
       backendOrigin: "http://127.0.0.1:43400",
     });
+    const fs = { deny: [".env", "**/.airjam/**"] };
     for (const [input, expected] of [
-      ["", null],
-      [" 127.0.0.1 ", { host: "127.0.0.1" }],
+      ["", { fs }],
+      [" 127.0.0.1 ", { fs, host: "127.0.0.1" }],
     ]) {
       const output = execFileSync(
         process.execPath,
@@ -70,5 +76,56 @@ test("the Vite launcher honors bind host overrides and records topology in the g
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the dev server refuses keys and test copies, even for a game that lives under .airjam", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "airjam-vite-deny-"));
+  const { createServer, resolveConfig } = await import(
+    pathToFileURL(
+      createRequire(
+        new URL("../../../games/pong/package.json", import.meta.url),
+      ).resolve("vite"),
+    ).href
+  );
+  try {
+    for (const root of [join(folder, "game"), join(folder, ".airjam/a (b)")]) {
+      const zip = ".airjam/artifacts/runs/id/source.zip";
+      await mkdir(join(root, ".airjam/artifacts/runs/id"), { recursive: true });
+      await writeFile(join(root, zip), "planted");
+      await writeFile(join(root, ".env.local"), "KEY=planted");
+      await writeFile(join(root, "game.js"), "export const score = 7;");
+      const server = await createServer({
+        configFile: false,
+        root,
+        logLevel: "silent",
+        server: {
+          host: "127.0.0.1",
+          port: 0,
+          fs: { deny: await denyGeneratedState(resolveConfig, root) },
+        },
+      });
+      try {
+        await server.listen();
+        const status = async (path) =>
+          (
+            await fetch(
+              `http://127.0.0.1:${server.httpServer.address().port}${path}`,
+            )
+          ).status;
+        assert.equal(await status("/game.js"), 200);
+        for (const path of [
+          "/.env.local",
+          `/${zip}`,
+          `/${zip}?raw`,
+          encodeURI(`/@fs${root}/${zip}`),
+        ])
+          assert.equal(await status(path), 403, path);
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
 });
