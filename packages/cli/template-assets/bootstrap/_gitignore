@@ -13,10 +13,17 @@ build/
 *.local
 .envrc
 .direnv/
-*.pem
-*.key
-*.p12
-*.pfx
+*.[pP][eE][mM]
+*.[kK][eE][yY]
+*.[pP]12
+*.[pP][fF][xX]
+*.[jJ][kK][sS]
+*.[kK][eE][yY][sS][tT][oO][rR][eE]
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+.netrc
 
 # Air Jam's local logs, test copies and sign-in
 .airjam/

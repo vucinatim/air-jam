@@ -1,7 +1,10 @@
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { denyGeneratedState } from "./generated-state.mjs";
+import {
+  assertPublicFolderIsApart,
+  denyGeneratedState,
+} from "./generated-state.mjs";
 import { releaseIdleBundler } from "./idle-bundler.mjs";
 import { registerLiveDevTopology } from "./live-dev-topology.mjs";
 import { remoteRoomErrorsPlugin } from "./remote-room-errors.mjs";
@@ -22,6 +25,7 @@ const server = await createServer({
     ...(host ? { host } : {}),
   },
 });
+assertPublicFolderIsApart(server.config.publicDir);
 await server.listen();
 if (process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY) {
   const cleanup = registerLiveDevTopology({

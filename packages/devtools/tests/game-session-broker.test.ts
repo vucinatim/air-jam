@@ -278,6 +278,7 @@ it("streams a watched surface and closes only that producer when its viewer disc
       activeSessionCount: 0,
       draining: false,
       gameRunProtocolVersion: 5,
+      ownerRevision: 1,
     });
   } finally {
     watching.mockRestore();

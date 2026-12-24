@@ -91,51 +91,7 @@ const createProject = async () => {
   return projectDir;
 };
 
-test("source evidence keeps code whole and records large static assets by digest", async () => {
-  const projectDir = await createProject();
-  try {
-    await mkdir(path.join(projectDir, "public/models"), { recursive: true });
-    await writeFile(
-      path.join(projectDir, "public/models/ship.glb"),
-      randomBytes(400 * 1024),
-    );
-    await writeFile(
-      path.join(projectDir, "public/icon.png"),
-      randomBytes(1024),
-    );
-    const build = await buildProject(projectDir);
-    const entries = await archiveEntries(build.sourceArchivePath);
-    expect(entries.get("airjam.config.ts")?.toString()).toBe(
-      "export const game = 1;",
-    );
-    expect(entries.has("public/icon.png")).toBe(true);
-    expect(entries.has("public/models/ship.glb")).toBe(false);
-    const manifest = sourceTreeSchema.parse(
-      JSON.parse(entries.get(SOURCE_ARCHIVE_MANIFEST)!.toString()),
-    );
-    expect(manifest.hash).toBe(build.manifest.sourceHash);
-    expect(
-      execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, "-", "fold"], {
-        input: entries.get(SOURCE_ARCHIVE_MANIFEST),
-        encoding: "utf8",
-      }),
-    ).toBe(build.manifest.sourceHash);
-    expect(manifest.entries).toContainEqual(
-      expect.objectContaining({
-        path: "public/models/ship.glb",
-        kind: "file",
-        size: 400 * 1024,
-      }),
-    );
-    expect((await readFile(build.sourceArchivePath)).length).toBe(
-      build.manifest.sourceArchive.bytes,
-    );
-  } finally {
-    await rm(projectDir, { recursive: true, force: true });
-  }
-});
-
-test("source evidence leaves out private and ignored files, says so, and still pins them", async () => {
+test("source evidence leaves out private, ignored and large files, says so, and still pins them", async () => {
   const projectDir = await createProject();
   try {
     const files = {
@@ -146,6 +102,8 @@ test("source evidence leaves out private and ignored files, says so, and still p
       "keys/gcp.json": "planted",
       "src/game.ts": "export const score = 7;",
       ".gitignore": "keys/\n",
+      "public/models/ship.glb": randomBytes(400 * 1024),
+      "public/icon.png": randomBytes(1024),
     };
     for (const [name, content] of Object.entries(files)) {
       await mkdir(path.dirname(path.join(projectDir, name)), {
@@ -155,24 +113,41 @@ test("source evidence leaves out private and ignored files, says so, and still p
     }
     const build = await buildProject(projectDir);
     const entries = await archiveEntries(build.sourceArchivePath);
+    expect([...entries.keys()].sort()).toEqual([
+      SOURCE_ARCHIVE_MANIFEST,
+      ".env.example",
+      ".gitignore",
+      SOURCE_ARCHIVE_LEFT_OUT,
+      "airjam.config.ts",
+      "package.json",
+      "pnpm-lock.yaml",
+      "public/icon.png",
+      "src/game.ts",
+    ]);
+    expect(entries.get("src/game.ts")?.toString()).toBe(files["src/game.ts"]);
+    expect(entries.get(SOURCE_ARCHIVE_LEFT_OUT)!.toString()).toMatch(
+      /names often hold keys[^:]*:\n {2}\.env\.local\n {2}\.git\n {2}server\/service\.PEM\n\n.*\.gitignore[^:]*:\n {2}keys\n\n.*large:\n {2}public\/models\/ship\.glb\n/,
+    );
     const manifest = sourceTreeSchema.parse(
       JSON.parse(entries.get(SOURCE_ARCHIVE_MANIFEST)!.toString()),
     );
-    const note = entries.get(SOURCE_ARCHIVE_LEFT_OUT)!.toString();
-    expect(
-      [...entries]
-        .filter(([, content]) => content.includes("planted"))
-        .map(([name]) => name),
-    ).toEqual([]);
-    expect([...entries.keys()]).toEqual(
-      expect.arrayContaining([".env.example", ".gitignore", "src/game.ts"]),
-    );
-    expect(note).toMatch(
-      /names often hold keys[^:]*:\n {2}\.env\.local\n {2}\.git\n {2}server\/service\.PEM\n\n.*\.gitignore[^:]*:\n {2}keys\n/,
+    expect(manifest.entries.map((entry) => entry.path)).toEqual(
+      expect.arrayContaining([
+        ".env.local",
+        ".git/config",
+        "keys/gcp.json",
+        "public/models/ship.glb",
+      ]),
     );
     expect(manifest.hash).toBe(build.manifest.sourceHash);
-    expect(manifest.entries.map((entry) => entry.path)).toEqual(
-      expect.arrayContaining([".env.local", ".git/config", "keys/gcp.json"]),
+    expect(
+      execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, "-", "fold"], {
+        input: entries.get(SOURCE_ARCHIVE_MANIFEST),
+        encoding: "utf8",
+      }),
+    ).toBe(build.manifest.sourceHash);
+    expect((await readFile(build.sourceArchivePath)).length).toBe(
+      build.manifest.sourceArchive.bytes,
     );
     // The tested build still reads its environment from the pinned copy.
     expect(await readFile(path.join(build.rootDir, ".env.local"), "utf8")).toBe(

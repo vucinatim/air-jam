@@ -336,7 +336,14 @@ can confirm a guess, so it hides a real API key but not a short password.
 The local cache keeps the complete pinned source, environment files included,
 because the build reads them and every reuse verifies the whole tree against its
 source hash. `.airjam/artifacts` and `.airjam/devtools` ignore themselves in Git,
-and `airjam dev` refuses to serve anything under `.airjam`. This is a verified project-local cache, not cross-tenant storage or protection from hostile code in the same
+and `airjam dev` refuses to serve anything under `.airjam`. Vite serves its public
+folder whole, so `airjam dev` does not start with one that contains `.airjam`.
+
+A session owner outlives the client that started it, and an update of the game's
+packages. Its health reports an `ownerRevision`; an updated client gives an owner
+of another revision no new work. It stops that owner once it is idle and starts
+its own, or fails with `owner_outdated` while a test or session still runs there.
+Reading, stopping and cancelling keep reaching the outdated owner. This is a verified project-local cache, not cross-tenant storage or protection from hostile code in the same
 container.
 
 A policy can declare an `artifacts` manifest path within pinned source. The
