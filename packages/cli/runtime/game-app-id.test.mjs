@@ -112,7 +112,7 @@ test("readable inspection includes key, policy, active state and timestamps", as
   await run(["app-id", "inspect", "--game", "game-1"]);
   for (const value of [
     "aj_app_original",
-    "unrestricted",
+    "none yet, so this App ID opens no rooms",
     "false",
     game.createdAt,
     "never",
@@ -143,7 +143,7 @@ test("repeated --origin flags replace the complete policy", async () => {
   ]);
   assert.deepEqual(JSON.parse(output()), result);
 });
-test("--clear explicitly removes origin restrictions", async () => {
+test("--clear explicitly empties the allowed origins", async () => {
   endpoint("/api/cli/games/game-1/app-id/origins", appId, {
     method: "POST",
     body: { allowedOrigins: [] },

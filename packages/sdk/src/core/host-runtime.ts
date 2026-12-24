@@ -80,6 +80,10 @@ import {
   type AirJamSimulation,
   type AirJamSimulationDeclaration,
 } from "./simulation";
+import {
+  describeUnauthorisedRoom,
+  describeUnopenedRoom,
+} from "./unopened-room";
 
 export interface HostRuntimeOptions {
   roomId?: string;
@@ -231,6 +235,8 @@ export class HostRuntime {
   >();
   private knownSeats = new Map<SeatId, AirJamPlayer>();
   private joinUrlKey: string | null = null;
+  /** Why the current room's last grant request failed. */
+  private grantRefusal: string | null = null;
   private topology: ResolvedAirJamRuntimeTopology;
   private releaseRoomControl: (() => void) | null = null;
   private releaseObservation: (() => void) | null = null;
@@ -669,6 +675,7 @@ export class HostRuntime {
     const endpoint = this.environment.embedded
       ? undefined
       : this.config.hostGrantEndpoint;
+    this.grantRefusal = null;
     const key = resume?.key ?? this.environment.createKey();
     const room = this.environment.openRoom({
       key,
@@ -678,8 +685,7 @@ export class HostRuntime {
       ...(this.input ? { input: this.input.declaration } : {}),
       ...(endpoint
         ? {
-            credential: () =>
-              this.environment.requestHostGrant(endpoint, this.config.appId),
+            credential: () => this.requestHostGrant(endpoint),
           }
         : {}),
     });
@@ -701,6 +707,19 @@ export class HostRuntime {
       room.close();
     };
     this.followStatus(room, key, room.status);
+  }
+
+  private async requestHostGrant(endpoint: string): Promise<string> {
+    this.grantRefusal = null;
+    try {
+      return await this.environment.requestHostGrant(
+        endpoint,
+        this.config.appId,
+      );
+    } catch (error) {
+      if (error instanceof Error) this.grantRefusal = error.message;
+      throw error;
+    }
   }
 
   private closeRoom(): void {
@@ -732,6 +751,14 @@ export class HostRuntime {
         return;
       case "reconnecting":
         state.setStatus("reconnecting");
+        // Before its first room a host has nothing to come back to: say what it
+        // waits for, past a first miss that the next try repairs.
+        if (
+          state.roomId === null &&
+          !this.environment.embedded &&
+          status.attempt > 1
+        )
+          state.setError(describeUnopenedRoom(this.topology));
         return;
       case "open": {
         const code = room.code;
@@ -772,7 +799,14 @@ export class HostRuntime {
           this.openRoom(null);
           return;
         }
-        const message = `The room closed the connection: ${status.reason}.`;
+        const message =
+          this.grantRefusal ??
+          (status.reason === "unauthorised" && !this.environment.embedded
+            ? describeUnauthorisedRoom(
+                this.topology,
+                Boolean(this.config.hostGrantEndpoint),
+              )
+            : `The room closed the connection: ${status.reason}.`);
         emitAirJamDiagnostic({
           code: "AJ_HOST_BOOTSTRAP_FAILED",
           severity: "error",

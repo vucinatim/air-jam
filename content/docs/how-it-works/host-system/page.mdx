@@ -305,8 +305,11 @@ if (host.queuePosition !== null) {
   showQueue(host.queuePosition);
 }
 
-// Check for errors
+// A room that can't open says why, and what its developer can do about it
 if (host.lastError) {
   showError(host.lastError);
 }
 ```
+
+`JoinUrlControls` shows that reason in place of the join link when you pass it
+`error={host.lastError}`, as the starter games do.

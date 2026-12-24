@@ -22,6 +22,14 @@ export const resolveAirJamBootstrapAssetsDir = (): string =>
 
 export { AIRJAM_PROJECT_MCP_FILE, createProjectLocalMcpConfig };
 
+/** An error as the terminal shows it: what happened, with the stack only under DEBUG. */
+export const describeCliError = (error: unknown): unknown => {
+  if (process.env.DEBUG || !(error instanceof Error)) return error;
+  return error.cause instanceof Error && error.cause.message
+    ? `${error.message} (${error.cause.message})`
+    : error.message;
+};
+
 /**
  * The hosted Air Jam a new game publishes to: a prerelease scaffolder builds
  * against beta, a release against production.

@@ -1,4 +1,8 @@
-import { AIRJAM_DEV_LOG_EVENTS } from "@air-jam/sdk/protocol";
+import {
+  AIRJAM_DEV_BROWSER_LOGS_LIMIT_BYTES,
+  AIRJAM_DEV_BROWSER_LOGS_PATH,
+  AIRJAM_DEV_LOG_EVENTS,
+} from "@air-jam/sdk/protocol";
 import {
   DEFAULT_ROOM_LIMITS,
   parseRoomPath,
@@ -77,7 +81,6 @@ export interface RoomServerRuntime {
   flushDevLogs(): Promise<void>;
 }
 
-const BODY_LIMIT_BYTES = 512 * 1024;
 /**
  * What may wait to leave for one socket. A device that stops reading while
  * still answering pings is cut off past it; its seat or host is held, and
@@ -109,7 +112,7 @@ const readBody = (request: IncomingMessage): Promise<string | null> =>
     let length = 0;
     request.on("data", (chunk: Buffer) => {
       length += chunk.byteLength;
-      if (length > BODY_LIMIT_BYTES) {
+      if (length > AIRJAM_DEV_BROWSER_LOGS_LIMIT_BYTES) {
         resolve(null);
         request.destroy();
       } else chunks.push(chunk);
@@ -263,7 +266,7 @@ export const createRoomServer = (
         ok: !envConfig.maintenanceMode,
         maintenance: envConfig.maintenanceMode,
       });
-    if (request.method === "POST" && path === "/__airjam/dev/browser-logs") {
+    if (request.method === "POST" && path === AIRJAM_DEV_BROWSER_LOGS_PATH) {
       const body = await readBody(request);
       if (body === null) return answer(response, 413, { ok: false });
       return answerDevLog(

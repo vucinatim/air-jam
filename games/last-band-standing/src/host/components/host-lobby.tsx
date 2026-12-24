@@ -36,7 +36,6 @@ const playerCardVariants = {
 export const HostLobby = () => {
   const host = useAirJamHost();
   const roomId = useAirJamHost((state) => state.roomId);
-  const lastError = useAirJamHost((state) => state.lastError);
   const players = useAirJamHost((state) => state.players);
   const phase = useAirJamStore(gameStore, (state) => state.phase);
   const playerOrder = useAirJamStore(gameStore, (state) => state.playerOrder);
@@ -115,11 +114,6 @@ export const HostLobby = () => {
                 layout: { type: "spring", stiffness: 300, damping: 30 },
               }}
             >
-              {lastError && (
-                <p className="text-destructive max-w-[340px] text-center text-xs">
-                  {lastError}
-                </p>
-              )}
               <p
                 className={cn(
                   "text-muted-foreground",
@@ -133,6 +127,7 @@ export const HostLobby = () => {
               <JoinUrlControls
                 value={hostJoinControls.joinUrlValue}
                 status={host.joinUrlStatus}
+                error={host.lastError}
                 label="Controller link"
                 copied={hostJoinControls.copied}
                 onCopy={hostJoinControls.handleCopy}
@@ -140,7 +135,7 @@ export const HostLobby = () => {
                 qrVisible={hostJoinControls.joinQrVisible}
                 onToggleQr={hostJoinControls.toggleJoinQr}
                 helperText="Copy or open the controller URL for quick joins."
-                className="w-full"
+                className="text-foreground w-full"
                 inputClassName="border-border/30 bg-card/40 text-foreground"
                 buttonClassName="border-border/30 bg-background/60 text-foreground hover:bg-background/80"
               />

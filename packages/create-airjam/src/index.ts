@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { describeCliError } from "@air-jam/cli/scaffold";
 import { Command, type OptionValues } from "commander";
 import kleur from "kleur";
 import {
@@ -57,6 +58,6 @@ const main = async (): Promise<void> => {
 };
 
 main().catch((error) => {
-  console.error(kleur.red("Error:"), error);
+  console.error(kleur.red("Error:"), describeCliError(error));
   process.exitCode = 1;
 });

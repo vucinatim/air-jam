@@ -160,10 +160,25 @@ const formatProcessSummary = (summary) => {
   return `pid ${summary.pid}${age}${command}`;
 };
 
+/** A port that answers may belong to anyone; only an Air Jam server has rooms to give. */
+export const requireAirJamServer = async (serverPort, summary) => {
+  const health = await fetch(`http://127.0.0.1:${serverPort}/health`, {
+    signal: AbortSignal.timeout(2_000),
+  })
+    .then((response) => response.json())
+    .catch(() => null);
+  if (typeof health?.rooms === "number" && typeof health.seats === "number")
+    return;
+  throw new Error(
+    `Port ${serverPort} is taken by something that isn't an Air Jam server (${formatProcessSummary(summary)}), so this game could open no room there. Stop it, or set AIR_JAM_SERVER_PORT=${serverPort + 1} in .env.local, and run this again.`,
+  );
+};
+
 const startServerIfNeeded = async (processGroup, serverPort, env) => {
   const hasExistingServer = await isPortOpen(serverPort);
   if (hasExistingServer) {
     const summary = readProcessSummary(readListeningPid(serverPort));
+    await requireAirJamServer(serverPort, summary);
     console.warn(
       `[dev] Reusing existing server on :${serverPort} (${formatProcessSummary(summary)}). If this looks stale, run "pnpm exec airjam reset local".`,
     );
@@ -216,6 +231,7 @@ const ensurePreviewManagedServer = async ({ cwd, serverPort, env }) => {
   const hasExistingServer = await isPortOpen(serverPort);
   if (hasExistingServer) {
     const summary = readProcessSummary(readListeningPid(serverPort));
+    await requireAirJamServer(serverPort, summary);
     console.warn(
       `[dev] Reusing existing preview-managed server on :${serverPort} (${formatProcessSummary(summary)}). If this looks stale, run "pnpm exec airjam reset local".`,
     );

@@ -46,7 +46,7 @@ Open your browser and visit:
 You should see the Pong template game. You can now:
 
 1.  Open the game in your browser (Host view)
-2.  Scan the QR code with your phone (Controller view)
+2.  Press **QR code** and scan it with a phone on the same Wi-Fi (Controller view)
 3.  Play the game!
 
 ## Optional: HTTPS for Motion Sensors
@@ -143,6 +143,9 @@ pnpm exec airjam ai-pack repair --dir .
 
 ### Local port already in use
 
+If port 4000 belongs to another program, `pnpm run dev` names it and stops. Quit that
+program, or set `AIR_JAM_SERVER_PORT=4001` in `.env.local`.
+
 Each parallel agent or project can run an isolated stack without stopping another one:
 
 ```bash
@@ -158,14 +161,16 @@ pnpm run dev
 
 1. Ensure `VITE_AIR_JAM_APP_ID` is set in your host platform.
 2. Ensure the server URL points at your real Air Jam backend.
-3. Ensure your site's exact origin is in the game's allowed origins in Create.
-4. Re-copy the App ID from your game's page in Create if the room is refused.
+3. Read the lobby: a room that can't open says why there and in the browser's console.
+4. Ensure your site's exact origin is in the game's allowed origins in Create. A new game's list is empty, and then no site can open rooms.
+5. Check that your site uses the App ID shown on the game's Security page in Create.
 
 ### QR / controller join URL issues
 
 1. Confirm host and controller are on the same room code.
-2. If testing on phone outside localhost, set `VITE_AIR_JAM_PUBLIC_HOST` (or use `pnpm run dev -- --secure`).
-3. For SPA hosting, ensure rewrites route `/controller?room=XXXX` to your app entry.
+2. Put the phone on the same Wi-Fi as this computer. Guest networks and firewalls can keep the two apart; `--secure` doesn't change that.
+3. If the link names the wrong address for this computer, set `VITE_AIR_JAM_PUBLIC_HOST`.
+4. For SPA hosting, ensure rewrites route `/controller?room=XXXX` to your app entry.
 
 ## 5. Connect Your Game To Air Jam Services
 
@@ -178,10 +183,11 @@ it with Air Jam so the runtime has a stable hosted identity.
     ```bash
     pnpm exec airjam auth login --environment production
     pnpm exec airjam game create --dir . --name "My Game" --slug my-game
-    pnpm exec airjam game inspect --game my-game
+    pnpm exec airjam game app-id inspect --game my-game
     ```
 
-    Copy the **App ID** from the response. Your game also appears in [Create](/studio)
+    The last command prints your game's **App ID** and the sites where it may open
+    rooms: none yet. Your game also appears in [Create](/studio)
     at `/studio/games/<id>`, with **Releases**, **Media**, **Analytics** and **Security**.
     Studio projects create their game record on the first release.
 
@@ -196,12 +202,25 @@ it with Air Jam so the runtime has a stable hosted identity.
     VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
     ```
 
+Your host's own environment settings are the place for these. If you build on your
+own computer, put them in `.env.production.local`: only builds read it, so
+`pnpm run dev` keeps using your local server. They are baked in, so build and
+deploy again after changing them.
+
 Add your site's origin (for example `https://my-game.example`) to the
-allowed origins in your game's **Security** section in Create. When your page
-opens a room, the SDK asks Air Jam for a short-lived host grant for your App
+allowed origins in your game's **Security** section in Create. A new game's list
+is empty, and an App ID opens rooms only on the origins in its list, so no room
+opens on your site until you add it. When your page opens a room, the SDK asks Air Jam for a short-lived host grant for your App
 ID. Air Jam signs one only for an active App ID, asked from one of its allowed
 origins exactly, and the grant names that one origin. You do not mint tokens or
 add auth code to your game.
+
+From the terminal, name every site the App ID should work on, since this replaces
+the whole list:
+
+```bash
+pnpm exec airjam game app-id origins --game my-game --origin https://my-game.example --origin http://localhost:5173
+```
 
 The origin check keeps other websites from opening rooms under your App ID in
 players' browsers. It is not a secret: a script outside a browser can claim any
@@ -286,7 +305,9 @@ pnpm exec airjam game media archive --game my-game --asset-id <asset-id> --json
 pnpm exec airjam game update --game my-game --arcade-visibility listed
 ```
 
-Publishing a release and listing its game are separate decisions. A processing
+Publishing a release and listing its game are separate decisions. Listing asks for
+a place in the public Arcade: Air Jam reviews each version before it appears there,
+and its link plays meanwhile. A processing
 timeout does not cancel the background job: inspect the same release rather
 than submitting another copy. CLI responses retain the release and generation
 identities needed to resume work.
@@ -307,4 +328,6 @@ Alternatively, upload the zip produced by `airjam release bundle` above:
 4. Upload thumbnail, cover, and preview media in **Media**.
 5. Set the game's Arcade visibility to listed.
 
-Your game is now live in the public Arcade on Air Jam-hosted infrastructure.
+Your game now plays from its own link on Air Jam-hosted infrastructure, and waits for
+Air Jam's approval to appear in the public Arcade. **Arcade** on its page in Create says
+when it is approved. Each new version is reviewed again.

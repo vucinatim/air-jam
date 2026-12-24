@@ -9,10 +9,8 @@ This template ships with a local project operating pack for humans and coding ag
 Start here:
 
 1. `AGENTS.md` for the repo contract
-2. `plan.md` for the active work ledger
-3. `suggestions.md` for durable follow-ups
-4. `docs/docs-index.md` for the local docs pack
-5. `skills/index.md` for task-specific workflow modules
+2. `docs/airjam/docs-index.md` for the local docs pack
+3. `skills/index.md` for task-specific workflow modules
 
 Use local files first.
 
@@ -91,7 +89,9 @@ If you prefer to use the official Air Jam server instead of running locally:
    VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
    VITE_AIR_JAM_APP_ID=your-app-id-here
    ```
-   and add `http://localhost:5173` to the game's allowed origins in Create.
+   and add `http://localhost:5173` to the game's allowed origins in Create,
+   under **Security**. Open the game at that exact address: rooms open only where
+   the list says.
 3. Start web-only mode:
    ```bash
    pnpm run dev -- --web-only
@@ -133,7 +133,7 @@ pnpm run dev -- --secure --secure-mode=tunnel
 ## Playing the Game
 
 1. Open the game URL in your browser (host view)
-2. Scan the QR code with your phone to open the controller / open the controller view in your browser
+2. Press **QR code** and scan it with your phone, on the same Wi-Fi, to open the controller / open the controller view in your browser
 3. Use the controller to play Pong!
 
 ### Lobby Flow (Template Defaults)
@@ -314,26 +314,32 @@ See `.env.example` for all available environment variables. Key variables:
 
 1. Ensure `VITE_AIR_JAM_APP_ID` is set in your hosting provider.
 2. Ensure `VITE_AIR_JAM_SERVER_URL` points to your production Air Jam backend.
-3. Re-copy/rotate your App ID from the Air Jam platform if needed.
+3. Read the lobby: a room that can't open says why there and in the browser's console.
+4. Add your site's exact origin to the game's allowed origins in Create. A new game's list is empty, and then no site can open rooms.
+5. Check that your site uses the App ID shown on the game's Security page.
 
 ### Controller join URL / QR issues
 
 1. Confirm the room code on host and phone matches.
-2. If testing on a phone outside localhost, set `VITE_AIR_JAM_PUBLIC_HOST` or use `pnpm run dev -- --secure`.
-3. Ensure SPA rewrites are enabled so `/controller?room=XXXX` resolves to your app (`vercel.json` is included).
+2. Put the phone on the same Wi-Fi as this computer. Guest networks and firewalls can keep the two apart; `--secure` doesn't change that.
+3. If the link names the wrong address for this computer, set `VITE_AIR_JAM_PUBLIC_HOST`.
+4. Ensure SPA rewrites are enabled so `/controller?room=XXXX` resolves to your app (`vercel.json` is included).
 
 ## Production Deployment
 
 ### Deploying to Vercel
 
 1. Set environment variables in Vercel:
-   - `VITE_AIR_JAM_SERVER_URL` - Your official Air Jam server URL
+   - `VITE_AIR_JAM_SERVER_URL` - `https://rooms.airjam.io`
    - `VITE_AIR_JAM_APP_ID` - Your app ID from the Air Jam platform
 
 2. Deploy:
+
    ```bash
    vercel
    ```
+
+3. Add the address Vercel gives you to the game's allowed origins in Create, under **Security**. No room opens there before that.
 
 The game will connect to the official Air Jam server - no local server needed!
 `vercel.json` is included in this template so `/controller?room=XXXX` and other SPA routes resolve correctly.
@@ -370,7 +376,7 @@ If you want custom routes or a marketing site at `/`, keep using self-hosted mod
 2. Upload the zip created by `pnpm exec airjam release bundle --dir .`.
 3. Make the validated release live.
 4. Upload managed thumbnail, cover, and preview media in the Dashboard.
-5. Set Arcade visibility to listed.
+5. Set Arcade visibility to listed. Air Jam reviews each version before it appears in the public Arcade; its link plays meanwhile.
 
 Use your self-hosted deployment URL only for private preview, staging, or custom route setups. Use the hosted artifact lane for the public Arcade.
 
@@ -381,9 +387,15 @@ VITE_AIR_JAM_APP_ID=your_app_id_here
 VITE_AIR_JAM_SERVER_URL=https://rooms.airjam.io
 ```
 
+Your host's own environment settings are the place for these. If you build on your
+own computer, put them in `.env.production.local`: only builds read it, so
+`pnpm run dev` keeps using your local server. They are baked in, so build and
+deploy again after changing them.
+
 Add your site's origin (for example `https://my-game.example`) to the
-allowed origins in your game's **Security** section in Create. When your page
-opens a room, the SDK asks Air Jam for a short-lived host grant for your App
+allowed origins in your game's **Security** section in Create. A new game's list
+is empty, and an App ID opens rooms only on the origins in its list, so no room
+opens on your site until you add it. When your page opens a room, the SDK asks Air Jam for a short-lived host grant for your App
 ID. Air Jam signs one only for an active App ID, asked from one of its allowed
 origins exactly, and the grant names that one origin. You do not mint tokens or
 add auth code to your game.

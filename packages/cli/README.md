@@ -108,7 +108,7 @@ analytics and release operations. Use only one selector.
 Selection is explicit option, then `AIRJAM_PLATFORM_URL`, then the sole stored
 login if exactly one exists. With several saved platforms and no selector, the
 command fails and names the platforms to choose from. With no saved login,
-choose a platform before signing in; there is no implicit local default.
+name a platform when signing in; there is no implicit local default.
 
 Each origin (scheme, host and port) has its own login under `~/.airjam/auth/`
 (or `$AIRJAM_STATE_DIR/auth/`). Signing in, refreshing or logging out affects only
@@ -276,7 +276,9 @@ airjam game slug-available --slug new-name --game my-game --json
 
 Inspection returns the key, allowed origins, active state, creation time and last
 use. Origins replace the full allowlist; URLs are normalized to origins and
-deduplicated by the platform. `--clear` removes restrictions. Regeneration breaks
+deduplicated by the platform. An App ID opens rooms only on the origins in this
+list: a new game's list is empty, and `--clear` empties it again, so until you add
+your site no room opens there. Regeneration breaks
 deployed games using the previous key and refuses without `--yes`.
 Slug availability returns `{ "available": true | false }`; omit `--game` for a
 new game, or supply an owned slug or ID to exclude that game when renaming.

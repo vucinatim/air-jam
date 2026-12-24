@@ -149,6 +149,7 @@ export const LobbyScreen = () => {
               <JoinUrlControls
                 value={joinControls.joinUrlValue}
                 status={host.joinUrlStatus}
+                error={host.lastError}
                 label="Controller link"
                 copied={joinControls.copied}
                 onCopy={joinControls.handleCopy}

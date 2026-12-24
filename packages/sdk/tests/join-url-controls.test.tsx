@@ -50,6 +50,14 @@ describe("join url controls", () => {
     },
   );
 
+  it("shows why a room isn't open instead of waiting for its link", () => {
+    render(
+      <JoinUrlControls value="" status="loading" error="Add this site." />,
+    );
+    expect(screen.getByRole("alert").textContent).toBe("Add this site.");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
   it("disables copy and open buttons when no join url exists", () => {
     render(<JoinUrlActionButtons hasValue={false} />);
 

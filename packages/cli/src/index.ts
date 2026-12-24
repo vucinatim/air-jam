@@ -93,6 +93,7 @@ import { runMcpConfig, runMcpDoctor, runMcpInit } from "./mcp";
 import { registerMigrateCommand } from "./migrate";
 import { configurePlatformSelection } from "./platform-options";
 import { registerRoomsCommand } from "./rooms";
+import { describeCliError } from "./scaffold";
 import {
   captureSessionVisuals,
   closeSession,
@@ -2403,6 +2404,6 @@ main().catch((err) => {
     return;
   }
 
-  console.error(kleur.red("Error:"), err);
+  console.error(kleur.red("Error:"), describeCliError(err));
   process.exit(1);
 });

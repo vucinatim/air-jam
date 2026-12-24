@@ -166,11 +166,40 @@ describe("core host runtime", () => {
       );
       expect(store.getState()).toMatchObject({
         connectionStatus: "disconnected",
-        lastError: "The room closed the connection: unauthorised.",
+        lastError: expect.stringContaining("VITE_AIR_JAM_HOST_GRANT_ENDPOINT"),
       });
     } finally {
       stop();
       stopListening();
+    }
+  });
+
+  it("gives the page the reason its grant was refused", async () => {
+    const { environment, memory } = createMemoryEnvironment();
+    const store = createConnectionStore();
+    const openRoom = vi.fn(environment.openRoom);
+    const runtime = new HostRuntime({
+      config: { ...config, hostGrantEndpoint: "https://play.test/grant" },
+      store,
+      environment: {
+        ...environment,
+        openRoom,
+        requestHostGrant: async () => {
+          throw new Error("Add this site first.");
+        },
+      },
+      stores: [],
+    });
+    const stop = runtime.start();
+    try {
+      await vi.waitFor(() => expect(openRoom).toHaveBeenCalled());
+      await expect(
+        openRoom.mock.lastCall?.[0].credential?.(),
+      ).rejects.toThrow();
+      memory.setStatus({ phase: "closed", reason: "unauthorised" });
+      expect(store.getState().lastError).toBe("Add this site first.");
+    } finally {
+      stop();
     }
   });
 

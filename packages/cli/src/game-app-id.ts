@@ -17,7 +17,9 @@ const printAppId = (
   } else {
     console.log(`App ID: ${result.key}`);
     console.log(
-      `Allowed origins: ${result.allowedOrigins?.join(", ") ?? "unrestricted"}`,
+      result.allowedOrigins?.length
+        ? `Allowed origins: ${result.allowedOrigins.join(", ")}`
+        : "Allowed origins: none yet, so this App ID opens no rooms. Add your site with: airjam game app-id origins --game <slug-or-id> --origin <url>",
     );
     console.log(`Active: ${result.isActive}`);
     console.log(`Created: ${result.createdAt}`);
@@ -48,12 +50,14 @@ export const registerGameAppIdCommands = (gameCommand: Command) => {
 
   appId
     .command("origins")
-    .description("Replace allowed origins, or clear restrictions")
+    .description(
+      "Replace the sites where this App ID may open rooms, or clear them",
+    )
     .requiredOption("--game <slug-or-id>", "Owned game slug or ID")
     .addOption(
       new Option(
         "--origin <url>",
-        "Allowed origin; repeat for multiple origins",
+        "Site to allow, like https://my-game.example; repeat for each, since this replaces the whole list",
       )
         .argParser((value: string, previous: string[] = []) => [
           ...previous,
@@ -61,7 +65,12 @@ export const registerGameAppIdCommands = (gameCommand: Command) => {
         ])
         .conflicts("clear"),
     )
-    .addOption(new Option("--clear", "Allow any origin").conflicts("origin"))
+    .addOption(
+      new Option(
+        "--clear",
+        "Allow no site: the App ID opens no rooms until one is added",
+      ).conflicts("origin"),
+    )
     .option("--platform-url <url>", "Hosted Air Jam platform base URL")
     .option("--json", "Print one machine-readable JSON document", false)
     .action(

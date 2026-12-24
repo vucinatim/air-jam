@@ -78,7 +78,8 @@ const toViteEnvLike = (source?: ViteEnvSource): ViteEnvLike | undefined => {
 
   const readString = (key: keyof ViteEnvLike): string | undefined => {
     const value = source[key];
-    return typeof value === "string" ? value : undefined;
+    // A blank line, as .env.example has them, sets nothing.
+    return typeof value === "string" && value.trim() ? value : undefined;
   };
 
   return {
@@ -105,6 +106,13 @@ const readViteEnv = (): ViteEnvLike | null => {
   return null;
 };
 
+/** The http origin this page is served from, where there is one. */
+const readPageOrigin = (): string | undefined => {
+  const origin =
+    typeof window === "undefined" ? undefined : window.location?.origin;
+  return origin?.startsWith("http") ? origin : undefined;
+};
+
 export const env = {
   auto: (): ResolveAirJamConfigInput => ({
     resolveEnv: true,
@@ -114,22 +122,22 @@ export const env = {
     const explicitTopology = viteEnv?.VITE_AIR_JAM_RUNTIME_TOPOLOGY
       ? parseRuntimeTopology(viteEnv.VITE_AIR_JAM_RUNTIME_TOPOLOGY)
       : null;
+    // A deployed game knows its own address: only the page's backend needs configuring.
+    const publicHost = viteEnv?.VITE_AIR_JAM_PUBLIC_HOST || readPageOrigin();
+    const secure = publicHost?.startsWith("https://") ?? false;
     const projectTopology =
-      !explicitTopology && viteEnv?.VITE_AIR_JAM_PUBLIC_HOST
+      !explicitTopology && viteEnv && publicHost
         ? resolveProjectRuntimeTopology({
             runtimeMode: viteEnv.DEV
-              ? viteEnv.VITE_AIR_JAM_PUBLIC_HOST.startsWith("https://")
+              ? secure
                 ? "standalone-secure"
                 : "standalone-dev"
               : "self-hosted-production",
             surfaceRole: "host",
-            appOrigin: viteEnv.VITE_AIR_JAM_PUBLIC_HOST,
-            backendOrigin:
-              viteEnv.VITE_AIR_JAM_SERVER_URL ||
-              viteEnv.VITE_AIR_JAM_PUBLIC_HOST,
-            publicHost: viteEnv.VITE_AIR_JAM_PUBLIC_HOST,
-            secureTransport:
-              viteEnv.VITE_AIR_JAM_PUBLIC_HOST.startsWith("https://"),
+            appOrigin: publicHost,
+            backendOrigin: viteEnv.VITE_AIR_JAM_SERVER_URL || publicHost,
+            publicHost,
+            secureTransport: secure,
           })
         : null;
     const topology = resolveEnvironmentRuntimeTopology(
