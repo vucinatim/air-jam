@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import * as yauzl from "yauzl";
 import { materializeGameBuild } from "../src/game-build.js";
 import {
+  SOURCE_ARCHIVE_LEFT_OUT,
   SOURCE_ARCHIVE_MANIFEST,
   SOURCE_TREE_PROGRAM,
 } from "../src/source-tree-contract.js";
@@ -128,6 +129,54 @@ test("source evidence keeps code whole and records large static assets by digest
     );
     expect((await readFile(build.sourceArchivePath)).length).toBe(
       build.manifest.sourceArchive.bytes,
+    );
+  } finally {
+    await rm(projectDir, { recursive: true, force: true });
+  }
+});
+
+test("source evidence leaves out private and ignored files, says so, and still pins them", async () => {
+  const projectDir = await createProject();
+  try {
+    const files = {
+      ".env.local": "planted",
+      ".env.example": "KEY=",
+      ".git/config": "planted",
+      "server/service.PEM": "planted",
+      "keys/gcp.json": "planted",
+      "src/game.ts": "export const score = 7;",
+      ".gitignore": "keys/\n",
+    };
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(projectDir, name)), {
+        recursive: true,
+      });
+      await writeFile(path.join(projectDir, name), content);
+    }
+    const build = await buildProject(projectDir);
+    const entries = await archiveEntries(build.sourceArchivePath);
+    const manifest = sourceTreeSchema.parse(
+      JSON.parse(entries.get(SOURCE_ARCHIVE_MANIFEST)!.toString()),
+    );
+    const note = entries.get(SOURCE_ARCHIVE_LEFT_OUT)!.toString();
+    expect(
+      [...entries]
+        .filter(([, content]) => content.includes("planted"))
+        .map(([name]) => name),
+    ).toEqual([]);
+    expect([...entries.keys()]).toEqual(
+      expect.arrayContaining([".env.example", ".gitignore", "src/game.ts"]),
+    );
+    expect(note).toMatch(
+      /names often hold keys[^:]*:\n {2}\.env\.local\n {2}\.git\n {2}server\/service\.PEM\n\n.*\.gitignore[^:]*:\n {2}keys\n/,
+    );
+    expect(manifest.hash).toBe(build.manifest.sourceHash);
+    expect(manifest.entries.map((entry) => entry.path)).toEqual(
+      expect.arrayContaining([".env.local", ".git/config", "keys/gcp.json"]),
+    );
+    // The tested build still reads its environment from the pinned copy.
+    expect(await readFile(path.join(build.rootDir, ".env.local"), "utf8")).toBe(
+      "planted",
     );
   } finally {
     await rm(projectDir, { recursive: true, force: true });

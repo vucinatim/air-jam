@@ -1,4 +1,7 @@
-/** Source identity also defines the files preserved by Studio recovery. */
+/**
+ * Source identity, and the files Studio recovery preserves, private ones included.
+ * What a shareable archive leaves out is isPrivateSourceName's question, never this list's.
+ */
 export const SOURCE_EXCLUDES = [
   "node_modules/",
   ".airjam/logs/",
@@ -14,6 +17,16 @@ export const SOURCE_EXCLUDES = [
 
 /** Source evidence archives carry the full source tree manifest under this name. */
 export const SOURCE_ARCHIVE_MANIFEST = ".airjam-source.json";
+
+/** The archive's own plain account of what it leaves out, for whoever opens it. */
+export const SOURCE_ARCHIVE_LEFT_OUT = "AIRJAM-LEFT-OUT.txt";
+
+/** Names that commonly hold secrets or private history; an archive never carries their contents. */
+export const isPrivateSourceName = (name: string) =>
+  !/^\.env\.(example|sample|template)$/i.test(name) &&
+  /^(\.git|\.env(\..+)?|\.envrc|\.npmrc|\.netrc|\.cloudflared|id_(rsa|dsa|ecdsa|ed25519)|.+\.(pem|key|p12|pfx|jks|keystore))$/i.test(
+    name,
+  );
 
 /**
  * Large static assets (models, audio, video, images, fonts) are recorded in

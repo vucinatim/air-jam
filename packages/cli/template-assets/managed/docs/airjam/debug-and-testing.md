@@ -65,6 +65,16 @@ Use direct file reads or broader filtering when you need:
 3. add focused tests when changing real behavior
 4. prefer observable behavior over implementation details
 
+## Keys In Test Copies
+
+Each sealed test keeps a `source.zip` of the game under `.airjam/artifacts/runs/<runId>/`. It leaves out
+environment files, key files, Git history and everything the game's `.gitignore` ignores;
+`AIRJAM-LEFT-OUT.txt` inside it lists them. A key written into any other file is still in there.
+
+Copies made before Air Jam 1.0 can hold the keys from `.env.local`. If
+`git ls-files .airjam/artifacts .airjam/devtools` lists any and the repository was ever pushed, tell the
+creator to replace those keys: deleting the files does not remove them from the history.
+
 ## Decision-model Playtesting
 
 Declare an `AirJamPlayerContract` from `@air-jam/devtools/testing` with `brief`

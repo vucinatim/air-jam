@@ -39,8 +39,8 @@
     {
       "path": "docs/airjam/debug-and-testing.md",
       "kind": "docs-local",
-      "size": 3997,
-      "sha256": "efe08e5221067069d649605ed64ce7544453ddfcd3055b68c30bd07eb63c6afb"
+      "size": 4580,
+      "sha256": "75d3137f036b6d16a5fd72a62f7726d3accd21cfe6d4615b356d50d0943bc041"
     },
     {
       "path": "docs/airjam/development-loop.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "b3069482a0a619a6eba60b5922f299edc4d0a2b3ecd3659400f0b5f8d33ada1b"
+  "contentDigest": "8aa0c8dcef6a95a6849988ef46a3d72e34fc3225bb57f0332eb49c7984d240f4"
 }

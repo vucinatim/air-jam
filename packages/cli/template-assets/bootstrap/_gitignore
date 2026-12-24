@@ -1,6 +1,38 @@
-node_modules
-dist
-.env.local
-.airjam
-.cloudflared
+# Dependencies and builds
+node_modules/
+dist/
+dist-ssr/
+build/
+*.tgz
+*.tsbuildinfo
+
+# Keys and local settings
+.env
+.env.*
+!.env.example
+*.local
+.envrc
+.direnv/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Air Jam's local logs, test copies and sign-in
+.airjam/
+.cloudflared/
+
+# Logs, caches and test output
+logs/
+*.log
+.cache/
+coverage/
+.nyc_output/
+
+# Editors and systems
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
 .DS_Store
+Thumbs.db

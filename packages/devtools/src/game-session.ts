@@ -25,6 +25,7 @@ import {
   gameSessionOperationSchemas,
 } from "./game-session-protocol.js";
 import type { createGameSessionRuntime } from "./game-session-runtime.js";
+import { keepEvidenceOutOfGit } from "./private-evidence.js";
 import type { AirJamTestProfileDescription } from "./testing.js";
 import type {
   AirJamGameSessionInspection,
@@ -157,10 +158,22 @@ export const captureGameSessionVisuals = (
 export const closeGameSession = (input: CloseGameSessionOptions) =>
   request<CloseGameSessionResult>("close", input, input.cwd);
 
-export const startGameRun = (
+/** `onNotice` receives words for the creator that are no part of the run's record. */
+export const startGameRun = async (
   input: StartGameRunOptions,
-  attachment?: CurrentRoomAttachment,
-) => request<AirJamGameRunRecord>("run.start", input, input.cwd, attachment);
+  attachment: CurrentRoomAttachment | undefined,
+  onNotice: (notice: string) => void,
+) => {
+  const { rootDir } = (await inspectProject({ cwd: input.cwd })).context;
+  const notice = await keepEvidenceOutOfGit(rootDir);
+  if (notice) onNotice(notice);
+  return request<AirJamGameRunRecord>(
+    "run.start",
+    input,
+    input.cwd,
+    attachment,
+  );
+};
 export const readGameRun = (input: z.infer<typeof gameRunAddressSchema>) =>
   request<AirJamGameRunRecord>("run.read", input, input.cwd);
 export const waitGameRun = (input: z.input<typeof gameRunWaitSchema>) =>

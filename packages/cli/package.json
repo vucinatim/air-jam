@@ -52,6 +52,7 @@
     "runtime/remote-room-errors.mjs",
     "runtime/public-assets.mjs",
     "runtime/vite-dev.mjs",
+    "runtime/generated-state.mjs",
     "runtime/idle-bundler.mjs",
     "runtime/live-dev-topology.mjs",
     "runtime/vite-config.d.mts",

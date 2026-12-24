@@ -326,8 +326,17 @@ archive carries `.airjam-source.json`, the full source tree manifest whose
 per-file digests reproduce the source hash; large static assets (models, audio,
 video, images and fonts of 256 KiB or more) are recorded there by size and
 digest instead of being copied, so asset-heavy games fit while staying pinned.
-The archive is therefore evidence, not a full backup: omitted assets are
-restored from the source revision. This is a verified project-local cache, not cross-tenant storage or protection from hostile code in the same
+Files that can hold secrets or private history (`.git`, `.env` and its variants
+except `.env.example`, `.npmrc`, key files) and whatever the game's own
+`.gitignore` ignores are left out the same way: named and pinned by digest, their
+contents never copied. `AIRJAM-LEFT-OUT.txt` in the archive lists what is missing
+and why. The archive therefore proves exactly which files were tested; it is not
+a full backup, and omitted files are restored from the source revision. A digest
+can confirm a guess, so it hides a real API key but not a short password.
+The local cache keeps the complete pinned source, environment files included,
+because the build reads them and every reuse verifies the whole tree against its
+source hash. `.airjam/artifacts` and `.airjam/devtools` ignore themselves in Git,
+and `airjam dev` refuses to serve anything under `.airjam`. This is a verified project-local cache, not cross-tenant storage or protection from hostile code in the same
 container.
 
 A policy can declare an `artifacts` manifest path within pinned source. The
