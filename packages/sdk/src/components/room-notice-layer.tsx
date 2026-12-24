@@ -23,7 +23,7 @@ const LEAVE_MS = 180;
 // Drawn with its own rules rather than a game's stylesheet: every game shows
 // it, whatever that game styles with.
 const styles = `
-.airjam-notice{position:absolute;inset:0;z-index:2147482000;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;opacity:0;transition:opacity ${LEAVE_MS}ms ease-out;-webkit-user-select:none;user-select:none;pointer-events:none}
+.airjam-notice{position:absolute;inset:0;z-index:2147482000;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));color:#fff;opacity:0;transition:opacity ${LEAVE_MS}ms ease-out;-webkit-user-select:none;user-select:none;pointer-events:none}
 .airjam-notice *{box-sizing:border-box}
 .airjam-notice[data-shown=true]{opacity:1;transition-duration:260ms}
 .airjam-notice[data-layout=cover]{background:rgb(5 5 8/.88);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}

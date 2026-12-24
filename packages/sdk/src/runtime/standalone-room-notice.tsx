@@ -21,6 +21,8 @@ const OverPage = ({ children }: { children: JSX.Element }) =>
         inset: 0,
         zIndex: 2147482000,
         pointerEvents: "none",
+        fontFamily:
+          'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
       }}
     >
       {children}
