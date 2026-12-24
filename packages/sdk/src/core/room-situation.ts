@@ -86,14 +86,14 @@ const screenWords = (
         title: "Air Jam is full right now",
         detail:
           situation.position <= 1
-            ? "You’re next. This screen opens by itself."
-            : `You’re number ${situation.position} in line. This screen opens by itself.`,
+            ? "You’re next. Your room opens by itself."
+            : `You’re number ${situation.position} in line. Your room opens by itself.`,
         waiting: true,
       };
     case "busy":
       return {
         title: "Air Jam is busy right now",
-        detail: "This screen keeps trying and opens by itself.",
+        detail: "Still trying. Your room opens by itself.",
         waiting: true,
       };
     case "renewed":
