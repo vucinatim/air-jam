@@ -1,0 +1,147 @@
+import { useEffect, useState, type JSX } from "react";
+import { createPortal } from "react-dom";
+import { RoomNoticeLayer } from "../components/room-notice-layer";
+import { RoomQrCode } from "../components/room-qr-code";
+import type { RoomNotice } from "../core/room-situation";
+import { useAirJamHost } from "../hooks/use-air-jam-host";
+import { useRoomNotice } from "../hooks/use-room-notice";
+import {
+  readEmbeddedControllerChildSession,
+  readEmbeddedHostChildSession,
+} from "./embedded-runtime-adapters";
+
+const reload = () => window.location.reload();
+
+/** Over the whole page, above anything the game draws. */
+const OverPage = ({ children }: { children: JSX.Element }) =>
+  createPortal(
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 2147482000,
+        pointerEvents: "none",
+        fontFamily:
+          'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+
+/** The room's own words over a game's screen on its own page; an embedding shell says them itself. */
+export const StandaloneScreenNotice = (): JSX.Element | null => {
+  const [embedded] = useState(() => readEmbeddedHostChildSession() !== null);
+  return embedded ? null : <ScreenNotice />;
+};
+
+/** On its own page a game's room can be refused for a reason only its developer can mend, so the notice says it. */
+const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
+  notice.situation.kind === "unreachable" ||
+  (notice.situation.kind === "ended" &&
+    notice.situation.reason === "unauthorised")
+    ? { ...notice, detail: reason }
+    : notice;
+
+const ScreenNotice = () => {
+  const situation = useRoomNotice();
+  const { joinUrl, roomId, lastError } = useAirJamHost();
+  const notice =
+    situation && lastError ? withReason(situation, lastError) : situation;
+  const renewed = notice?.situation.kind === "renewed";
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (!renewed) return setDismissed(false);
+    const dismiss = () => setDismissed(true);
+    window.addEventListener("keydown", dismiss);
+    window.addEventListener("pointerdown", dismiss);
+    return () => {
+      window.removeEventListener("keydown", dismiss);
+      window.removeEventListener("pointerdown", dismiss);
+    };
+  }, [renewed]);
+  return (
+    <OverPage>
+      <RoomNoticeLayer
+        notice={renewed && dismissed ? null : notice}
+        // A game that lost its room mid-match is still worth looking at.
+        layout={notice?.situation.kind === "reconnecting" ? "float" : "cover"}
+        onAction={reload}
+      >
+        {renewed && joinUrl ? (
+          <>
+            <RoomQrCode
+              value={joinUrl}
+              size={640}
+              padding={1}
+              foregroundColor="#05070a"
+              alt={`QR code to join room ${roomId}`}
+              style={{
+                width: "min(60vw, 40vh)",
+                height: "auto",
+                aspectRatio: "1 / 1",
+                marginTop: 28,
+                borderRadius: 24,
+                background: "#fff",
+                padding: 14,
+              }}
+            />
+            <p
+              style={{
+                margin: "20px 0 0",
+                fontSize: "clamp(2rem, 5vw, 4.5rem)",
+                lineHeight: 1,
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                color: "#00d3f3",
+              }}
+            >
+              {roomId}
+            </p>
+          </>
+        ) : null}
+      </RoomNoticeLayer>
+    </OverPage>
+  );
+};
+
+/** The room's own words over a game's controller on its own page. */
+export const StandalonePhoneNotice = (): JSX.Element | null => {
+  const [embedded] = useState(
+    () => readEmbeddedControllerChildSession() !== null,
+  );
+  return embedded ? null : <PhoneNotice />;
+};
+
+const PhoneNotice = () => {
+  const notice = useRoomNotice();
+  return (
+    <OverPage>
+      <RoomNoticeLayer
+        notice={notice && standalonePhoneWords(notice)}
+        // The page's address names the room, so loading it again joins afresh.
+        onAction={reload}
+      />
+    </OverPage>
+  );
+};
+
+/** A game's own page has nowhere to type a code; the screen's QR code is the way in. */
+const standalonePhoneWords = (notice: RoomNotice): RoomNotice =>
+  notice.asksForCode
+    ? { ...notice, detail: scanInstead(notice.situation) }
+    : notice;
+
+const scanInstead = (situation: RoomNotice["situation"]): string => {
+  switch (situation.kind) {
+    case "screen-away":
+      return "Still waiting for it. If it’s back with a new code, scan that one.";
+    case "place-freed":
+      return "Same code on the big screen? Join again. If it’s a new one, scan it.";
+    default:
+      return situation.kind === "ended" && situation.reason === "closed"
+        ? "If it’s on again, scan the new code it shows."
+        : "Scan the code on the big screen again.";
+  }
+};

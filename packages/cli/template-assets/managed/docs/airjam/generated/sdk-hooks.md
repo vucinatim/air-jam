@@ -242,14 +242,6 @@ const ControllerView = () => {
     input, // This player's declared controls, which phone controls fill
   } = controller;
 
-  if (connectionStatus === "connecting") {
-    return <div>Connecting to room {roomId}...</div>;
-  }
-
-  if (connectionStatus === "reconnecting") {
-    return <div>Reconnecting…</div>;
-  }
-
   return (
     <div className="flex h-dvh flex-col bg-zinc-950 p-4 text-white">
       <div className="mb-2 text-xs uppercase">Room {roomId}</div>
@@ -265,6 +257,23 @@ const ControllerView = () => {
 
 Phone controls send the declared controls themselves; a controller runs no
 send loop.
+
+### Connection messages
+
+A game draws no message of its own for a lost connection. On a game's own page
+the SDK says it over the screen and the phone: what happened, and whether to
+wait, scan again or press something. In the Arcade, the Arcade says it. Short
+interruptions stay quiet.
+
+`useRoomNotice()` gives the same words to a surface that wants to place them
+itself. It returns `null` while there is nothing worth saying.
+
+```tsx
+import { useRoomNotice } from "@air-jam/sdk";
+
+const notice = useRoomNotice();
+// notice?.title, notice?.detail, and notice?.waiting when it mends by itself
+```
 
 ### Game simulation
 

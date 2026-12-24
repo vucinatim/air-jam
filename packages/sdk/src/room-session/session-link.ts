@@ -18,12 +18,26 @@ export type RoomSessionStatus =
   /** The room server queued this host's room; `position` is its place. */
   | { readonly phase: "waiting"; readonly position: number }
   | { readonly phase: "open" }
-  | { readonly phase: "reconnecting"; readonly attempt: number }
+  /** `reason` is what the room said as it closed the last link; null when the link just died. */
+  | {
+      readonly phase: "reconnecting";
+      readonly attempt: number;
+      readonly reason: RoomCloseReason | null;
+    }
   /** For good: the room said not to come back, or the session's owner closed it. */
   | {
       readonly phase: "closed";
       readonly reason: RoomCloseReason | "owner";
     };
+
+/**
+ * Thrown by a host's credential source that could not be asked: the network
+ * dropped or its server had a bad moment. The link tries again, as after any
+ * lost connection; every other failure is a refusal and ends the session.
+ */
+export class RoomCredentialUnavailableError extends Error {
+  override readonly name = "RoomCredentialUnavailableError";
+}
 
 /**
  * Calls `wake` whenever the device may have its network back: it came back
@@ -185,8 +199,12 @@ export class SessionLink {
           (frame) => {
             if (this.link === link) this.greet(link, frame);
           },
-          () => {
-            if (this.link === link) this.end("unauthorised");
+          (error: unknown) => {
+            if (this.link !== link) return;
+            if (!(error instanceof RoomCredentialUnavailableError))
+              return this.end("unauthorised");
+            link.close();
+            this.lost(ABNORMAL_CLOSE_CODE);
           },
         );
       },
@@ -228,7 +246,7 @@ export class SessionLink {
     if (reason !== null && roomCloseCodes[reason].terminal)
       return this.finish(reason);
     this.attempt += 1;
-    this.setStatus({ phase: "reconnecting", attempt: this.attempt });
+    this.setStatus({ phase: "reconnecting", attempt: this.attempt, reason });
     const ceiling = Math.min(
       this.retry.maximumDelayMs,
       this.retry.firstDelayMs * 2 ** (this.attempt - 1),

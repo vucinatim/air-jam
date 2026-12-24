@@ -7,6 +7,7 @@ import type {
   RunMode,
 } from "../protocol";
 import type { ControllerOrientation, RuntimeState } from "../room-protocol";
+import type { RoomSituation } from "./room-situation";
 
 /** Whether a host's controller join link can be shown yet. */
 export type JoinUrlStatus = "loading" | "ready" | "unavailable";
@@ -20,6 +21,8 @@ export interface AirJamConnectionState {
   connectionStatus: ConnectionStatus;
   /** This host's place in the server's queue while its room waits to open. */
   queuePosition: number | null;
+  /** How this surface stands with its room, for whoever tells the person. */
+  situation: RoomSituation;
   mode: RunMode;
   runtimeState: RuntimeState;
   controllerOrientation: ControllerOrientation;
@@ -36,6 +39,7 @@ export interface AirJamConnectionState {
   setControllerId: (controllerId: string | null) => void;
   setStatus: (status: ConnectionStatus) => void;
   setQueuePosition: (position: number | null) => void;
+  setSituation: (situation: RoomSituation) => void;
   setMode: (mode: RunMode) => void;
   setRuntimeState: (state: RuntimeState) => void;
   setControllerOrientation: (orientation: ControllerOrientation) => void;
@@ -63,6 +67,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     controllerId: null,
     connectionStatus: "idle",
     queuePosition: null,
+    situation: { kind: "settled" },
     mode: "standalone",
     runtimeState: "playing",
     controllerOrientation: "portrait",
@@ -77,6 +82,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     setControllerId: (controllerId) => set({ controllerId }),
     setStatus: (connectionStatus) => set({ connectionStatus }),
     setQueuePosition: (queuePosition) => set({ queuePosition }),
+    setSituation: (situation) => set({ situation }),
     setMode: (mode) => set({ mode }),
     setRuntimeState: (runtimeState) => set({ runtimeState }),
     setControllerOrientation: (controllerOrientation) =>

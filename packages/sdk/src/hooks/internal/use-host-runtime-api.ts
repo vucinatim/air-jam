@@ -12,6 +12,8 @@ import {
 import { airJamSettingsValuesSchema } from "../../core/settings";
 import type { RoomCode } from "../../protocol";
 import { createBrowserHostEnvironment } from "../../runtime/browser-host-environment";
+import { readEmbeddedHostChildSession } from "../../runtime/embedded-runtime-adapters";
+import { keepScreenAwake } from "../../runtime/screen-wake-lock";
 import type {
   AirJamHostOptions,
   AirJamHostRuntimeControls,
@@ -110,6 +112,16 @@ export const useHostRuntimeApi = (
   }, [runtime, options.roomId, options.onPlayerJoin, options.onPlayerLeave]);
 
   useEffect(() => runtime.start(), [runtime]);
+
+  // Nobody touches the big screen while phones play, so nothing else keeps it on.
+  useEffect(() => {
+    if (readEmbeddedHostChildSession()) return;
+    return keepScreenAwake(() =>
+      store
+        .getState()
+        .players.some((player) => player.connected && player.kind === "phone"),
+    );
+  }, [store]);
 
   // A loaded simulation appears on the runtime; render again to hand it out.
   const [, setLoaded] = useState<HostRuntime | null>(null);

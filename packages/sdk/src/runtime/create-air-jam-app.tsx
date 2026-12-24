@@ -227,6 +227,7 @@ export const createAirJamApp = (
         <AirJamHostRuntime
           {...hostSession}
           {...runtimeOptions}
+          saysRoomNotices
           prefabs={game.prefabs}
           agent={agent}
           gameId={metadata.slug}
@@ -270,6 +271,7 @@ export const createAirJamApp = (
         <AirJamControllerRuntime
           {...controllerSession}
           {...runtimeOptions}
+          saysRoomNotices
           fixedControllerOrientation={fixedControllerOrientation(
             metadata.inputModalities,
           )}

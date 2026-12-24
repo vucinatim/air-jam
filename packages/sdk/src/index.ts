@@ -58,6 +58,7 @@ export {
 
 export { captureAgentCanvas, drawAgentCanvas } from "./agent/capture-canvas";
 export type { PlayerProfileAck, RoomActionAck } from "./core/room-action-ack";
+export type { RoomNotice, RoomSituation } from "./core/room-situation";
 export {
   useAirJamController,
   type AirJamControllerApi,
@@ -79,6 +80,7 @@ export {
 export { useHostAgentCapture } from "./hooks/use-host-agent-capture";
 export { useHostMatchPhase } from "./hooks/use-host-match-phase";
 export { useRoom, type RoomState } from "./hooks/use-room";
+export { useRoomNotice } from "./hooks/use-room-notice";
 export { useSendSignal, type SendSignalFn } from "./hooks/use-send-signal";
 export {
   standardMatchPhaseSchema,

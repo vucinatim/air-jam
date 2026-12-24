@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { AirJamConfig } from "../core/config";
 import type { AirJamHostEnvironment } from "../core/environment";
-import { describeHostGrantRefusal } from "../core/host-grant-refusal";
+import {
+  describeHostGrantRefusal,
+  mayAnswerLater,
+} from "../core/host-grant-refusal";
 import {
   airJamSettingsValuesSchema,
   type SettingsValues,
@@ -12,6 +15,7 @@ import { roomCodeSchema } from "../room-protocol";
 import { browserDeviceWakeEvents } from "../room-session/browser-wake-events";
 import { HostRoomSession } from "../room-session/host-room-session";
 import { createRoomKey } from "../room-session/room-key";
+import { RoomCredentialUnavailableError } from "../room-session/session-link";
 import {
   runtimeTopologyToQueryParams,
   type ResolvedAirJamRuntimeTopology,
@@ -111,15 +115,17 @@ export const createBrowserHostEnvironment = (
       }
     },
     requestHostGrant: async (endpoint, appId) => {
-      const refused = (status: number | null) =>
-        new Error(
-          describeHostGrantRefusal({
-            endpoint,
-            appId,
-            pageOrigin: window.location.origin,
-            status,
-          }),
-        );
+      const refused = (status: number | null) => {
+        const reason = describeHostGrantRefusal({
+          endpoint,
+          appId,
+          pageOrigin: window.location.origin,
+          status,
+        });
+        return mayAnswerLater(status)
+          ? new RoomCredentialUnavailableError(reason)
+          : new Error(reason);
+      };
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },

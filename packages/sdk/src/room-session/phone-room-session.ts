@@ -89,6 +89,7 @@ export class PhoneRoomSession {
   private currentSeat: SeatId | null = null;
   private hostPresent = false;
   private currentLimits: RoomLimits = DEFAULT_ROOM_LIMITS;
+  private touchedAt: number;
 
   constructor(private readonly options: PhoneSessionOptions) {
     this.profile = options.profile;
@@ -106,6 +107,7 @@ export class PhoneRoomSession {
         this.events.emit("status", status);
       },
     });
+    this.touchedAt = this.link.clock.now();
     this.link.start();
   }
 
@@ -144,10 +146,16 @@ export class PhoneRoomSession {
     return this.mirror.documents();
   }
 
+  /** How long since the player last did anything with this phone's seat. */
+  get idleMs(): number {
+    return this.link.clock.now() - this.touchedAt;
+  }
+
   /** The controls' whole state; the session decides when it travels. */
   sendInput(state: AirJamInputState): void {
     if (!this.lane)
       throw new Error("This phone session was created without input controls.");
+    this.touchedAt = this.link.clock.now();
     this.lane.update(state);
     this.pumpInput();
   }
@@ -157,6 +165,7 @@ export class PhoneRoomSession {
    * session paced it. Behind a stalled link only the latest waits.
    */
   sendInputFrame(frame: Uint8Array): void {
+    this.touchedAt = this.link.clock.now();
     this.relayedInput = frame;
     this.pumpRelayedInput();
   }
@@ -167,6 +176,7 @@ export class PhoneRoomSession {
     payload?: unknown,
     options: RoomRequestOptions = {},
   ): Promise<RoomRequestOutcome> {
+    this.touchedAt = this.link.clock.now();
     if (this.link.status.phase === "closed")
       return Promise.resolve({ status: "unconfirmed" });
     const exclusiveKey = options.exclusive ? `${channel}\u0000${name}` : null;

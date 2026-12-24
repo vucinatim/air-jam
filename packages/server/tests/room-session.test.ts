@@ -10,6 +10,7 @@ import {
   HostRoomSession,
   PhoneInputLane,
   PhoneRoomSession,
+  RoomCredentialUnavailableError,
   serveRoomPort,
   type PhoneSessionOptions,
 } from "@air-jam/sdk/room-session";
@@ -197,13 +198,42 @@ describe("room sessions over a loopback room", () => {
     expect(refused.status).toEqual({ phase: "closed", reason: "unauthorised" });
   });
 
+  it("asks for its credential again when the one who gives it could not be reached", async () => {
+    const clock = new ManualClock();
+    const network = createNetwork(
+      createRooms(clock, createMasterKeyRoomGate("master-key")),
+    );
+    let asked = 0;
+    const host = new HostRoomSession({
+      connector: network.connector,
+      clock,
+      random: () => 0.5,
+      deviceWakeEvents: null,
+      key: HOST_KEY,
+      seats: 2,
+      credential: async () => {
+        asked += 1;
+        if (asked === 1) throw new RoomCredentialUnavailableError("502");
+        return "master-key";
+      },
+    });
+    await clock.advance();
+    expect(host.status.phase).toBe("reconnecting");
+    await clock.advance(250);
+    expect(host.status).toEqual({ phase: "open" });
+  });
+
   it("resumes a dropped phone in its seat and stops a replaced one for good", async () => {
     const { clock, network, host, join } = await openRoom();
     const player = join();
     await clock.advance();
     network.links.at(-1)?.break();
     await clock.advance();
-    expect(player.status).toEqual({ phase: "reconnecting", attempt: 1 });
+    expect(player.status).toEqual({
+      phase: "reconnecting",
+      attempt: 1,
+      reason: null,
+    });
     expect(host.seats[0]?.connected).toBe(false);
 
     await clock.advance(250);
@@ -363,7 +393,11 @@ describe("room sessions over a loopback room", () => {
     await clock.advance();
     network.links.at(-1)?.mute();
     await clock.advance(30_000);
-    expect(player.status).toEqual({ phase: "reconnecting", attempt: 1 });
+    expect(player.status).toEqual({
+      phase: "reconnecting",
+      attempt: 1,
+      reason: null,
+    });
 
     wake();
     await clock.advance();
@@ -377,7 +411,11 @@ describe("room sessions over a loopback room", () => {
     // The welcome never arrives, as when the hello was lost on the way.
     network.links.at(-1)?.mute();
     await clock.advance(5_000);
-    expect(player.status).toEqual({ phase: "reconnecting", attempt: 1 });
+    expect(player.status).toEqual({
+      phase: "reconnecting",
+      attempt: 1,
+      reason: null,
+    });
     await clock.advance(1_000);
     expect(player.status).toEqual({ phase: "open" });
     expect(player.seat).toBe("p1");

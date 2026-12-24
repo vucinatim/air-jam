@@ -14,11 +14,15 @@ import {
 } from "../../runtime/browser-controller-environment";
 import { publishEmbeddedControllerAgent } from "../../runtime/controller-agent-bridge";
 import { listenForLocalSeatInput } from "../../runtime/local-seats";
+import { keepScreenAwake } from "../../runtime/screen-wake-lock";
 import { publishEmbeddedStagePicture } from "../../runtime/stage-picture-bridge";
 import type {
   AirJamControllerOptions,
   AirJamControllerRuntimeControls,
 } from "../use-air-jam-controller";
+
+/** A phone nobody has touched for this long may sleep; its owner has gone. */
+const LET_SLEEP_AFTER_MS = 10 * 60_000;
 
 /** Binds one core controller runtime to this provider tree for as long as it is mounted. */
 export const useControllerRuntimeApi = (
@@ -86,6 +90,18 @@ export const useControllerRuntimeApi = (
   }, [runtime]);
 
   useEffect(() => followPreviewParent(runtime), [runtime]);
+
+  // A player watches the big screen for whole songs; a phone that sleeps
+  // meanwhile loses its place. The shell that embeds a game keeps it awake.
+  useEffect(() => {
+    if (runtime.isEmbedded) return;
+    return keepScreenAwake(() => {
+      const session = runtime.session;
+      return (
+        session?.status.phase === "open" && session.idleMs < LET_SLEEP_AFTER_MS
+      );
+    });
+  }, [runtime]);
 
   // A local player's phone takes its keys or gamepad from the host page.
   useEffect(() => listenForLocalSeatInput(runtime.input), [runtime]);

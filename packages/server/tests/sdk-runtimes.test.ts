@@ -384,4 +384,105 @@ describe("SDK runtimes in a real room", () => {
     expect(reshaped.getState().round).toBe("fresh");
     stopThird();
   });
+
+  it("tells a waiting phone its screen is away, and a late one its place was freed rather than that no game has the code", async () => {
+    const { clock, host, phone } = openRooms();
+    const environment = host();
+    const openHost = () => {
+      const runtime = new HostRuntime({
+        config,
+        store: createConnectionStore(),
+        environment,
+        stores: [],
+      });
+      return { runtime, stop: runtime.start() };
+    };
+    const screen = openHost();
+    await clock.advance();
+    const code = screen.runtime.roomId ?? "";
+    const join = (asked = code) => {
+      const runtime = new ControllerRuntime(
+        {
+          store: createConnectionStore(),
+          environment: phone(asked),
+          stores: [],
+        },
+        {},
+      );
+      return {
+        situation: () => runtime.store.getState().situation,
+        stop: runtime.start(),
+      };
+    };
+    const player = join();
+    await clock.advance();
+    expect(player.situation()).toEqual({ kind: "settled" });
+
+    screen.stop();
+    await clock.advance();
+    expect(player.situation()).toEqual({ kind: "screen-away" });
+    const back = openHost();
+    await clock.advance();
+    expect(player.situation()).toEqual({ kind: "settled" });
+
+    player.stop();
+    await clock.advance(121_000);
+    const late = join();
+    await clock.advance();
+    expect(late.situation()).toEqual({ kind: "place-freed" });
+    late.stop();
+
+    const again = join();
+    await clock.advance();
+    expect(again.situation()).toEqual({ kind: "settled" });
+    again.stop();
+    const mistyped = join("WRNG");
+    await clock.advance();
+    expect(mistyped.situation()).toEqual({
+      kind: "ended",
+      reason: "not-found",
+    });
+    mistyped.stop();
+    back.stop();
+  });
+
+  it("knows its room is new when the last one ended with players in it, until someone is back", async () => {
+    const { clock, host, phone } = openRooms();
+    const screen = new HostRuntime({
+      config,
+      store: createConnectionStore(),
+      environment: host(),
+      stores: [],
+    });
+    const situation = () => screen.store.getState().situation;
+    const stopScreen = screen.start();
+    await clock.advance();
+    const join = () => {
+      const runtime = new ControllerRuntime(
+        {
+          store: createConnectionStore(),
+          environment: phone(screen.roomId ?? ""),
+          stores: [],
+        },
+        {},
+      );
+      return { store: runtime.store, stop: runtime.start() };
+    };
+    const player = join();
+    await clock.advance();
+    // The room ends under the screen, as after a long sleep.
+    screen.room?.end();
+    await clock.advance();
+    expect(player.store.getState().situation).toEqual({
+      kind: "ended",
+      reason: "closed",
+    });
+    expect(situation()).toEqual({ kind: "renewed" });
+    player.stop();
+    const returned = join();
+    await clock.advance();
+    expect(situation()).toEqual({ kind: "settled" });
+    returned.stop();
+    stopScreen();
+  });
 });

@@ -45,6 +45,10 @@ import {
   hostRuntimeContext,
 } from "./runtime-owner-contexts";
 import { publishEmbeddedStagePicture } from "./stage-picture-bridge";
+import {
+  StandalonePhoneNotice,
+  StandaloneScreenNotice,
+} from "./standalone-room-notice";
 
 export type AirJamHostRuntimeProps = AirJamProviderProps &
   AirJamHostOptions & {
@@ -70,6 +74,8 @@ export type AirJamHostRuntimeProps = AirJamProviderProps &
     input?: AirJamInput;
     /** Keyboard layouts and gamepads that join as local players. */
     inputBindings?: AirJamInputBindings;
+    /** Tells the person what the room knows, over the page; shells say it their own way. */
+    saysRoomNotices?: boolean;
   };
 
 export type AirJamControllerRuntimeProps = AirJamProviderProps &
@@ -80,6 +86,8 @@ export type AirJamControllerRuntimeProps = AirJamProviderProps &
     stores?: readonly AttachableStore[];
     /** The game's declared controls; this controller sends them. */
     input?: AirJamInput;
+    /** Tells the player what the room knows, over the page; shells say it their own way. */
+    saysRoomNotices?: boolean;
   };
 
 const NO_STORES: readonly AttachableStore[] = [];
@@ -158,6 +166,7 @@ const HostRuntimeOwner = ({
   input,
   inputBindings,
   fixedControllerOrientation,
+  saysRoomNotices,
 }: Pick<
   AirJamHostRuntimeProps,
   | "children"
@@ -172,6 +181,7 @@ const HostRuntimeOwner = ({
   | "input"
   | "inputBindings"
   | "fixedControllerOrientation"
+  | "saysRoomNotices"
 >): JSX.Element => {
   const declared = useMemo(() => new Set(stores), [stores]);
   const game = useMemo(
@@ -216,6 +226,7 @@ const HostRuntimeOwner = ({
               {simulation && !runtime.simulation ? <HoldReveal /> : children}
             </HostReveal>
           </LocalPlayersHost>
+          {saysRoomNotices && <StandaloneScreenNotice />}
         </declaredStoresContext.Provider>
       </HostCaptureBoundary>
     </hostRuntimeContext.Provider>
@@ -229,9 +240,16 @@ const ControllerRuntimeOwner = ({
   avatarId,
   stores = NO_STORES,
   input,
+  saysRoomNotices,
 }: Pick<
   AirJamControllerRuntimeProps,
-  "children" | "roomId" | "nickname" | "avatarId" | "stores" | "input"
+  | "children"
+  | "roomId"
+  | "nickname"
+  | "avatarId"
+  | "stores"
+  | "input"
+  | "saysRoomNotices"
 >): JSX.Element => {
   const declared = useMemo(() => new Set(stores), [stores]);
   const runtime = useControllerRuntimeApi(
@@ -250,6 +268,7 @@ const ControllerRuntimeOwner = ({
       <declaredStoresContext.Provider value={declared}>
         <ControllerRuntimeInspectionPublisher />
         {children}
+        {saysRoomNotices && <StandalonePhoneNotice />}
       </declaredStoresContext.Provider>
     </controllerRuntimeContext.Provider>
   );
@@ -284,6 +303,7 @@ export const AirJamHostRuntime = ({
   fixedControllerOrientation,
   prefabs,
   prefabStage,
+  saysRoomNotices,
   ...providerProps
 }: AirJamHostRuntimeProps): JSX.Element | null => {
   if (!useInBrowser()) return null;
@@ -334,6 +354,7 @@ export const AirJamHostRuntime = ({
             input={input}
             inputBindings={inputBindings}
             fixedControllerOrientation={fixedControllerOrientation}
+            saysRoomNotices={saysRoomNotices}
           >
             {children}
           </HostRuntimeOwner>
@@ -351,6 +372,7 @@ export const AirJamControllerRuntime = ({
   fixedControllerOrientation,
   stores,
   input,
+  saysRoomNotices,
   ...providerProps
 }: AirJamControllerRuntimeProps): JSX.Element | null => {
   if (!useInBrowser()) return null;
@@ -366,6 +388,7 @@ export const AirJamControllerRuntime = ({
             avatarId={avatarId}
             stores={stores}
             input={input}
+            saysRoomNotices={saysRoomNotices}
           >
             {children}
           </ControllerRuntimeOwner>
