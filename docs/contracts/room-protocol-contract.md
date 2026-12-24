@@ -329,8 +329,10 @@ every SDK surface behaves the same.
   returns to `/v1/host/CODE`; after the first `welcome` every hello is a
   resume that names the instance. A host given a credential provider fetches
   a fresh credential for each hello that opens a room, since a gate may spend
-  each one once, and sends none when it resumes; a provider that fails ends
-  the session as `unauthorised`.
+  each one once, and sends none when it resumes. A provider that could not be
+  asked (`RoomCredentialUnavailableError`: no answer, a busy or a broken
+  service) counts as a lost link and is asked again; any other failure is a
+  refusal and ends the session as `unauthorised`.
 - **Heartbeat.** A client sends `ping` every 20 seconds and treats a link
   that has answered nothing 10 seconds later as dead. A host tab whose timers
   are throttled may send none; the server's protocol-level pings keep it.
@@ -338,7 +340,8 @@ every SDK surface behaves the same.
   after a delay that doubles from 250 ms to at most 5 seconds, with jitter
   over its upper half, and at once when the device comes back online or the
   page becomes visible (a browser page passes `browserDeviceWakeEvents`; a
-  session has no wake events otherwise). A terminal close ends the session
+  session has no wake events otherwise). Its status carries the room's reason
+  for closing, or none when the link just died. A terminal close ends the session
   for good.
 - **Requests.** A request resolves `answered`, `refused` (`host-away`),
   `unconfirmed` when the link dropped after sending it or no answer came in

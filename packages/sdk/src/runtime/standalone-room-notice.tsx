@@ -34,9 +34,19 @@ export const StandaloneScreenNotice = (): JSX.Element | null => {
   return embedded ? null : <ScreenNotice />;
 };
 
+/** On its own page a game's room can be refused for a reason only its developer can mend, so the notice says it. */
+const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
+  notice.situation.kind === "unreachable" ||
+  (notice.situation.kind === "ended" &&
+    notice.situation.reason === "unauthorised")
+    ? { ...notice, detail: reason }
+    : notice;
+
 const ScreenNotice = () => {
-  const notice = useRoomNotice();
-  const { joinUrl, roomId } = useAirJamHost();
+  const situation = useRoomNotice();
+  const { joinUrl, roomId, lastError } = useAirJamHost();
+  const notice =
+    situation && lastError ? withReason(situation, lastError) : situation;
   const renewed = notice?.situation.kind === "renewed";
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {

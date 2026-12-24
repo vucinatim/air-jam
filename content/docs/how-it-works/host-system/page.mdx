@@ -292,24 +292,13 @@ never taken to be in play.
 
 ## Error Handling
 
-```tsx
-const host = useAirJamHost();
+The SDK says over the game what a person needs to know about the room: that the
+screen lost its connection and is trying again, that it waits in line for a
+room, or why no room could open. In the Arcade, the Arcade says it. Reconnecting
+is automatic, so a game draws none of this itself.
 
-// Reconnecting is automatic; show it while it happens
-if (host.connectionStatus === "reconnecting") {
-  showReconnectUI();
-}
-
-// A busy hosted service queues new rooms
-if (host.queuePosition !== null) {
-  showQueue(host.queuePosition);
-}
-
-// A room that can't open says why, and what its developer can do about it
-if (host.lastError) {
-  showError(host.lastError);
-}
-```
+`host.lastError` holds the reason a room can't open and what its developer can
+do about it, for a game that also shows it in its lobby.
 
 `JoinUrlControls` shows that reason in place of the join link when you pass it
 `error={host.lastError}`, as the starter games do.

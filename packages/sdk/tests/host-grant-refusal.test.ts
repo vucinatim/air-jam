@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { describeHostGrantRefusal } from "../src/core/host-grant-refusal";
+import {
+  describeHostGrantRefusal,
+  mayAnswerLater,
+} from "../src/core/host-grant-refusal";
 
 const describeOnSite = (status: number | null, appId?: string) =>
   describeHostGrantRefusal({
@@ -26,5 +29,12 @@ describe("a refused host grant", () => {
   it("blames no setting for a busy or broken service", () => {
     for (const status of [429, 503])
       expect(describeOnSite(status, "aj_app_mine")).not.toContain("origins");
+  });
+
+  it("says it tries again exactly when the page does", () => {
+    for (const status of [null, 200, 400, 403, 429, 503])
+      expect(
+        describeOnSite(status, "aj_app_mine").includes("Trying again"),
+      ).toBe(mayAnswerLater(status));
   });
 });
