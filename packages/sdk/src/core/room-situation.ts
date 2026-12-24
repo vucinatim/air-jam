@@ -22,7 +22,10 @@ export type RoomSituation =
   | { readonly kind: "renewed" }
   /** Phone: seated, but the screen has left the room. */
   | { readonly kind: "screen-away" }
-  /** Phone: the place it held was given up while it was away. */
+  /**
+   * Phone: the room no longer knows the place it held. The place was given up
+   * while it was away, or the room itself is gone; the answer is the same.
+   */
   | { readonly kind: "place-freed" }
   /** Phone: gave its own place up. */
   | { readonly kind: "left" }
@@ -38,7 +41,7 @@ export interface RoomNotice {
   readonly waiting: boolean;
   /** The one thing to press, when pressing helps. */
   readonly action: string | null;
-  /** Phone: another code gets it in, so this is the place to type one. */
+  /** Phone: another code may get it in, so this is the place to type one. */
   readonly asksForCode: boolean;
 }
 
@@ -163,19 +166,27 @@ const phoneWords = (
     case "screen-away":
       return elapsedMs < SCREEN_AWAY_QUIET_MS
         ? null
-        : {
-            title: "The big screen went away",
-            detail:
-              elapsedMs < SCREEN_BACK_ELSEWHERE_MS
-                ? "It’s not your phone. Your place is kept while we wait for the screen."
-                : "Still waiting for it. If it’s back with a new code, scan that one.",
-            waiting: true,
-          };
+        : elapsedMs < SCREEN_BACK_ELSEWHERE_MS
+          ? {
+              title: "The big screen went away",
+              detail:
+                "It’s not your phone. Your place is kept while we wait for the screen.",
+              waiting: true,
+            }
+          : {
+              title: "The big screen went away",
+              detail:
+                "Still waiting for it. If it’s back with a new code, type that one here.",
+              waiting: true,
+              asksForCode: true,
+            };
     case "place-freed":
       return {
         title: "You were away a while",
-        detail: "Your place was freed. Join again to get back in.",
+        detail:
+          "Same code on the big screen? Join again. If it’s a new one, type it here.",
         action: "Join again",
+        asksForCode: true,
       };
     case "ended":
       switch (situation.reason) {

@@ -127,12 +127,19 @@ const PhoneNotice = () => {
 
 /** A game's own page has nowhere to type a code; the screen's QR code is the way in. */
 const standalonePhoneWords = (notice: RoomNotice): RoomNotice =>
-  notice.asksForCode && notice.situation.kind === "ended"
-    ? {
-        ...notice,
-        detail:
-          notice.situation.reason === "closed"
-            ? "If it’s on again, scan the new code it shows."
-            : "Scan the code on the big screen again.",
-      }
+  notice.asksForCode
+    ? { ...notice, detail: scanInstead(notice.situation) }
     : notice;
+
+const scanInstead = (situation: RoomNotice["situation"]): string => {
+  switch (situation.kind) {
+    case "screen-away":
+      return "Still waiting for it. If it’s back with a new code, scan that one.";
+    case "place-freed":
+      return "Same code on the big screen? Join again. If it’s a new one, scan it.";
+    default:
+      return situation.kind === "ended" && situation.reason === "closed"
+        ? "If it’s on again, scan the new code it shows."
+        : "Scan the code on the big screen again.";
+  }
+};

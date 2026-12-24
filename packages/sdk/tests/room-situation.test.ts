@@ -23,7 +23,11 @@ describe("what a person is told about the room", () => {
     expect(asksForCode("locked")).toBe(false);
     expect(
       describeRoomSituation({ kind: "place-freed" }, "phone", 0),
-    ).toMatchObject({ action: "Join again", asksForCode: false });
+    ).toMatchObject({ action: "Join again", asksForCode: true });
+    const away = (elapsedMs: number) =>
+      describeRoomSituation({ kind: "screen-away" }, "phone", elapsedMs);
+    expect(away(5_000)?.asksForCode).toBe(false);
+    expect(away(15_000)?.asksForCode).toBe(true);
   });
 
   it("gives a queued screen its place in line at once", () => {

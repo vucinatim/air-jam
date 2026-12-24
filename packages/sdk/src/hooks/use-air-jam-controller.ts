@@ -128,7 +128,7 @@ export interface AirJamControllerApi {
    * the room confirms it.
    */
   leave: () => Promise<RoomActionAck>;
-  /** List of all connected players in the room */
+  /** Everyone with a place in the room; `connected` is false for one whose phone is away. */
   players: AirJamPlayer[];
   /** This controller's current player profile when known. */
   selfPlayer: AirJamPlayer | null;
