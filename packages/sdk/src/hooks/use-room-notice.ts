@@ -33,7 +33,11 @@ export const useRoomNotice = (): RoomNotice | null => {
       () => setLasted({ key, ms: performance.now() - since }),
       TICK_MS,
     );
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      // The same trouble later starts from the beginning.
+      setLasted({ key, ms: 0 });
+    };
   }, [key, quiet]);
   return role === null
     ? null
