@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import sirv from "sirv";
 
-function contains(directory, file) {
+export function contains(directory, file) {
   const path = relative(directory, file);
   return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }

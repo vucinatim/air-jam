@@ -1,12 +1,25 @@
-import { isAbsolute, join, relative, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { contains } from "./public-assets.mjs";
 
-/** Vite serves its public folder without its deny list, so that folder must not hold Air Jam's state. */
+/** The real path, also of something that does not exist yet. */
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT" || dirname(path) === path) throw error;
+    return join(realPath(dirname(path)), basename(path));
+  }
+}
+
+/** Vite serves its public folder without its deny list, so that folder and Air Jam's state must not overlap. */
 export function assertPublicFolderIsApart(publicDir, root = process.cwd()) {
   if (!publicDir) return;
-  const path = relative(publicDir, join(root, ".airjam"));
-  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
+  const served = realPath(publicDir);
+  const state = realPath(join(root, ".airjam"));
+  if (!contains(served, state) && !contains(state, served)) return;
   throw new Error(
-    `Vite's public folder (${publicDir}) contains this game's .airjam folder, so anyone on the network could download its test copies and keys. Keep public files in a folder of their own, such as public/.`,
+    `Vite's public folder (${publicDir}) overlaps this game's .airjam folder, so anyone on the network could download its test copies and keys. Keep public files in a folder of their own, such as public/.`,
   );
 }
 

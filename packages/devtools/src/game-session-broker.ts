@@ -167,31 +167,6 @@ const speaksCurrentProtocol = (health: AirJamGameSessionBrokerHealth) =>
 const isCurrentOwner = (health: AirJamGameSessionBrokerHealth) =>
   speaksCurrentProtocol(health) && health.ownerRevision === OWNER_REVISION;
 
-/** An owner from before an update still runs the old code: it finishes its work, then makes way. */
-async function retireOutdatedOwner(
-  state: AirJamGameSessionBrokerState,
-  health: AirJamGameSessionBrokerHealth,
-) {
-  const runs = await requestGameSessionBroker<{ state: string }[]>({
-    state,
-    request: { operation: "run.list", input: {} },
-  });
-  if (health.activeSessionCount || runs.some((run) => run.state !== "ended"))
-    throw new Error(
-      "owner_outdated: A test or game session that began before Air Jam was updated is still running. Let it finish, or stop it with: pnpm exec airjam session broker stop",
-    );
-  await stopGameSessionBroker(state.projectDir);
-  const statePath = resolveGameSessionBrokerStatePath(state.projectDir);
-  const deadline = Date.now() + 10_000;
-  while (existsSync(statePath)) {
-    if (Date.now() > deadline)
-      throw new Error(
-        `broker_unresponsive: Owner ${state.instanceId} (pid ${state.pid}) did not stop.`,
-      );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 /** Without `newWork`, an outdated owner is still reached, so what it runs can always be cancelled. */
 export async function ensureGameSessionBroker(
   projectDir: string,
@@ -206,7 +181,10 @@ export async function ensureGameSessionBroker(
       );
     if (isCurrentOwner(health) || (!newWork && speaksCurrentProtocol(health)))
       return state;
-    await retireOutdatedOwner(state, health);
+    // Only the owner could tell that it is idle and stop in one step, so a client never stops it unasked.
+    throw new Error(
+      "owner_outdated: Air Jam was updated while its test helper kept running, and that helper still runs the old version. Stop it, then try again; this ends any test or game session still running in it: pnpm exec airjam session broker stop",
+    );
   }
   const statePath = resolveGameSessionBrokerStatePath(projectDir);
   if (!existsSync(statePath)) {

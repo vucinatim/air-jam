@@ -5,23 +5,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   ensureGameSessionBroker,
+  readGameSessionBrokerState,
   resolveGameSessionBrokerStatePath,
-  runGameSessionBroker,
   stopGameSessionBroker,
 } from "../src/game-session-broker.js";
 import { startGameRun } from "../src/game-session.js";
-
-let running: Promise<void> | undefined;
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  spawn: (_node: string, args: string[]) => {
-    running = runGameSessionBroker({ projectDir: args.at(-1)! });
-    return { unref() {} };
-  },
-}));
 
 /** Answers as the owner of a beta.38 project does: the same run protocol, and no owner revision. */
 async function ownerFromBeforeTheUpdate(projectDir: string) {
@@ -32,15 +23,14 @@ async function ownerFromBeforeTheUpdate(projectDir: string) {
     projectDir,
     startedAt: new Date().toISOString(),
   };
-  const owner = { runState: "running", operations: [] as string[] };
+  const operations: string[] = [];
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const { operation } = JSON.parse(body) as { operation: string };
-    owner.operations.push(operation);
+    operations.push(operation);
     const results: Record<string, unknown> = {
       health: { ...identity, activeSessionCount: 0, gameRunProtocolVersion: 5 },
-      "run.list": [{ state: owner.runState }],
       shutdown: { stopped: true, instanceId: identity.instanceId },
     };
     response.end(JSON.stringify({ ok: true, result: results[operation] }));
@@ -60,10 +50,10 @@ async function ownerFromBeforeTheUpdate(projectDir: string) {
       secret: "s".repeat(43),
     }),
   );
-  return owner;
+  return operations;
 }
 
-it("an owner from before an update never admits a new test: it is left to finish, then replaced", async () => {
+it("an owner from before an update never admits a new test, and only an explicit stop ends it", async () => {
   const projectDir = await mkdtemp(path.join(os.tmpdir(), "airjam-update-"));
   try {
     await writeFile(path.join(projectDir, "package.json"), "{}");
@@ -76,7 +66,7 @@ it("an owner from before an update never admits a new test: it is left to finish
     );
     execFileSync("git", ["init", "--quiet"], { cwd: projectDir });
     execFileSync("git", ["add", "--all"], { cwd: projectDir });
-    const old = await ownerFromBeforeTheUpdate(projectDir);
+    const operations = await ownerFromBeforeTheUpdate(projectDir);
     const start = () =>
       startGameRun({
         cwd: projectDir,
@@ -96,17 +86,13 @@ it("an owner from before an update never admits a new test: it is left to finish
     await expect(
       ensureGameSessionBroker(projectDir, { newWork: false }),
     ).resolves.toMatchObject({ projectDir });
-    expect(old.operations).not.toContain("run.start");
-    expect(old.operations).not.toContain("shutdown");
+    expect(new Set(operations)).toEqual(new Set(["health"]));
 
-    old.runState = "ended";
-    const current = await ensureGameSessionBroker(projectDir);
-    expect(old.operations).toContain("shutdown");
-    expect(old.operations).not.toContain("run.start");
-    expect(await ensureGameSessionBroker(projectDir)).toEqual(current);
+    await expect(stopGameSessionBroker(projectDir)).resolves.toMatchObject({
+      stopped: true,
+    });
+    expect(await readGameSessionBrokerState(projectDir)).toBeNull();
   } finally {
-    if (running) await stopGameSessionBroker(projectDir);
-    await running;
     await rm(projectDir, { recursive: true, force: true });
   }
 });
