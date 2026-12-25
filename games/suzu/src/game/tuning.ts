@@ -89,3 +89,6 @@ export const ROUND = {
   wins: 3,
   mercy: steps(0.45),
 };
+
+/** Where a served match listens, beside the page. */
+export const MATCH_PORT = 4874;

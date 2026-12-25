@@ -1,9 +1,10 @@
 import type { PlayerId } from "@air-jam/engine";
-import type { Session } from "@air-jam/engine/play";
+import type { Session, SessionStatus } from "@air-jam/engine/play";
 import type { Practice } from "@air-jam/engine/testing";
 import { useState } from "react";
 import { RINGER, ROUND } from "../game/tuning";
 import { Ringer, Round } from "../game/world";
+import type { Way } from "../seat";
 import { seatColors } from "../view/palette";
 import { LineStrip } from "./line-strip";
 import { useWatched, type Beat } from "./watch";
@@ -11,6 +12,7 @@ import { useWatched, type Beat } from "./watch";
 interface HudProps {
   readonly session: Session;
   readonly beat: Beat;
+  readonly way: Way;
   /** The line in between, when there is one to spoil. */
   readonly practice: Practice | null;
   readonly onQuiet: (quiet: boolean) => void;
@@ -22,7 +24,11 @@ const Side = ({
   session,
   beat,
   player,
-}: Pick<HudProps, "session" | "beat"> & { player: PlayerId }) => {
+  right,
+}: Pick<HudProps, "session" | "beat"> & {
+  player: PlayerId;
+  right: boolean;
+}) => {
   const mine = () =>
     session.world.each(Ringer).find(({ owner }) => owner === player);
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
@@ -30,7 +36,6 @@ const Side = ({
   const colors = seatColors(player);
   const name =
     useWatched(beat, () => session.me) === player ? "You" : colors.name;
-  const right = player % 2 === 0;
   return (
     <section
       className={`flex flex-col gap-2 ${right ? "items-end" : "items-start"}`}
@@ -73,12 +78,17 @@ const Side = ({
   );
 };
 
-const Call = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
+const Call = ({
+  session,
+  beat,
+  way,
+}: Pick<HudProps, "session" | "beat" | "way">) => {
   const line = useWatched(beat, () => {
     const { world } = session;
     const { phase, entered, number, winner } = world.facts(Round);
     const mine = winner === session.me;
     const { name } = seatColors(winner);
+    if (phase === "practice" && way === "friend") return "Waiting for a friend";
     if (phase === "ready") return `Round ${number}`;
     if (phase === "over" && entered > 0.65) {
       if (winner === null) return "Both down";
@@ -92,7 +102,7 @@ const Call = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
     <p
       key={line}
       role="status"
-      className="call text-ink absolute inset-x-0 top-[25%] text-center text-7xl"
+      className="call text-ink absolute inset-x-0 top-[25%] text-center text-6xl"
     >
       {line}
     </p>
@@ -107,24 +117,62 @@ const KEYS = [
   ["E or right click", "sow a seed"],
 ] as const;
 
-export const Hud = ({ session, beat, practice, onQuiet }: HudProps) => {
+const HINTS_FOR_MS = 40_000;
+
+const WAYS = [
+  { way: "bot", href: "?", says: "Fight the bot" },
+  { way: "friend", href: "?friend", says: "Fight a friend" },
+  { way: "alone", href: "?alone", says: "Practise alone" },
+] as const satisfies readonly { way: Way; href: string; says: string }[];
+
+const troubleOf = (status: SessionStatus): string | null => {
+  switch (status.phase) {
+    case "reconnecting":
+      return "Connection lost. Coming back to your seat";
+    case "refused":
+      return `No seat here: ${status.reason}`;
+    case "outdated":
+      return "The game has changed. Reload the page to play on.";
+    case "broken":
+      return `The game broke: ${status.reason}`;
+    default:
+      return null;
+  }
+};
+
+export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
   const [quiet, setQuiet] = useState(false);
   const [spoiling, setSpoiling] = useState(false);
-  const broken = useWatched(beat, () =>
-    session.status.phase === "broken" ? session.status.reason : null,
+  const trouble = useWatched(beat, () => troubleOf(session.status));
+  const seated = useWatched(beat, () =>
+    session.world.players.map(({ id }) => id).join(" "),
   );
-  const known = useWatched(beat, () => session.world.tick > 60 * 25);
+  const known = useWatched(beat, () => performance.now() > HINTS_FOR_MS);
   return (
     <main className="font-suzu text-paper pointer-events-none fixed inset-0 p-6 text-shadow-sm">
       <div className="flex items-start justify-between">
-        <Side session={session} beat={beat} player={1} />
-        {practice && <Side session={session} beat={beat} player={2} />}
+        {seated
+          .split(" ")
+          .filter(Boolean)
+          .map((id, index) => (
+            <Side
+              key={id}
+              session={session}
+              beat={beat}
+              player={Number(id)}
+              right={index % 2 === 1}
+            />
+          ))}
       </div>
-      <Call session={session} beat={beat} />
+      <Call session={session} beat={beat} way={way} />
       <footer className="absolute inset-x-6 bottom-5 flex items-center justify-between">
-        <a className="quiet-button" href={practice ? "?alone" : "?"}>
-          {practice ? "Practise alone" : "Fight the bot"}
-        </a>
+        <nav className="flex items-center gap-1">
+          {WAYS.filter((one) => one.way !== way).map(({ href, says }) => (
+            <a key={href} className="quiet-button" href={href}>
+              {says}
+            </a>
+          ))}
+        </nav>
         {practice && spoiling ? (
           <LineStrip practice={practice} beat={beat} />
         ) : (
@@ -168,9 +216,12 @@ export const Hud = ({ session, beat, practice, onQuiet }: HudProps) => {
           </button>
         </div>
       </footer>
-      {broken && (
-        <p className="absolute inset-x-0 top-1/2 text-center text-2xl">
-          The game broke: {broken}
+      {trouble && (
+        <p
+          role="alert"
+          className="rise bg-ink/80 absolute top-6 left-1/2 -translate-x-1/2 rounded-full px-5 py-2 text-lg"
+        >
+          {trouble}
         </p>
       )}
     </main>

@@ -5,7 +5,7 @@ export const createCover = () => {
   return {
     lift: () => cover.classList.add("lifted"),
     say(message: string) {
-      line.textContent = message;
+      if (line.textContent !== message) line.textContent = message;
       cover.classList.remove("lifted");
     },
   };

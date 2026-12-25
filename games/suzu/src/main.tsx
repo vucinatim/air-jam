@@ -1,12 +1,10 @@
-import { playLocally } from "@air-jam/engine/play";
-import { practiceOnline } from "@air-jam/engine/testing";
+import type { SessionStatus } from "@air-jam/engine/play";
 import { createRoot } from "react-dom/client";
 import { createBot } from "./game/bot";
-import { suzu } from "./game/game";
 import { ready, Ringer } from "./game/world";
 import { Hud } from "./menu/hud";
-import { FIRST_LINE, networkOf } from "./menu/line";
 import { Beat } from "./menu/watch";
+import { takeSeat } from "./seat";
 import "./style.css";
 import { createCover } from "./view/cover";
 import { createHands } from "./view/hands";
@@ -20,17 +18,8 @@ const LONGEST_WARMING_MS = 6000;
 
 const cover = createCover();
 const canvas = document.querySelector<HTMLCanvasElement>("#garden")!;
-const asked = new URLSearchParams(location.search);
-const watching = asked.has("watch");
-const seed = Date.now() >>> 0;
-const practice = asked.has("alone")
-  ? null
-  : practiceOnline(suzu, {
-      bots: [createBot()],
-      network: networkOf(FIRST_LINE),
-      seed,
-    });
-const session = practice?.session ?? playLocally(suzu, { name: "You", seed });
+const watching = new URLSearchParams(location.search).has("watch");
+const { way, session, practice } = takeSeat();
 const stand = createBot();
 
 const stage = await createStage(canvas, () =>
@@ -47,6 +36,7 @@ createRoot(document.querySelector("#root")!).render(
   <Hud
     session={session}
     beat={beat}
+    way={way}
     practice={practice}
     onQuiet={sound.mute}
   />,
@@ -61,14 +51,27 @@ const show = (now: number) => {
   beat.tell();
 };
 
+/** What a player reads while there is no match to show. */
+const waitingFor = (status: SessionStatus) => {
+  if (status.phase === "refused") return `No seat here: ${status.reason}`;
+  if (status.phase === "outdated")
+    return "The game has changed. Reload the page to play.";
+  return way === "friend" ? "Looking for the match" : "Raking the sand";
+};
+
 /** Draws under the cover until frames come quickly, so the first round starts smooth. */
-const warm = { since: performance.now(), quick: 0, done: false };
+const warm = { since: 0, quick: 0, done: false };
 const warmUp = (tookMs: number) => {
   const mine = session.world
     .each(Ringer)
     .some(({ owner }) => owner === session.me);
-  if (!mine) return;
+  if (!mine) {
+    cover.say(waitingFor(session.status));
+    return;
+  }
+  cover.say("Raking the sand");
   warm.quick = tookMs < 40 ? warm.quick + 1 : 0;
+  warm.since ||= performance.now();
   const late = performance.now() - warm.since > LONGEST_WARMING_MS;
   if (warm.quick < 10 && !late) return;
   warm.done = true;
