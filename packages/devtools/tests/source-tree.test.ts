@@ -22,7 +22,9 @@ import {
 } from "../src/source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "../src/source-tree.js";
 
-const copying = vi.hoisted(() => ({ after: async (): Promise<unknown> => {} }));
+const copying = vi.hoisted(() => ({
+  after: (): Promise<unknown> => Promise.resolve(),
+}));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
@@ -43,7 +45,7 @@ async function fixture() {
   return directory;
 }
 afterEach(async () => {
-  copying.after = async () => {};
+  copying.after = () => Promise.resolve();
   await Promise.all(
     directories
       .splice(0)
