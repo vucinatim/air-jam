@@ -2,10 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
-import {
-  sharedDependenciesKey,
-  unsharedReason,
-} from "../src/shared-dependencies.js";
+import { unsharedReason } from "../src/shared-dependencies.js";
 import { readSourceTree } from "../src/source-tree.js";
 
 const lockfile = (...importers: string[]) =>
@@ -40,39 +37,4 @@ test("packages are shared only when nothing but the install inputs decides them"
   expect(await reason({ ".npmrc": "side-effects-cache=false\n" })).toContain(
     "script cache",
   );
-});
-
-test("a new session keeps the packages; a setting PNPM reads does not", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "airjam-shared-"));
-  try {
-    await writeFile(path.join(directory, ".npmrc"), "node-linker=${LINKER}\n");
-    const source = await readSourceTree(directory);
-    const key = (environment: NodeJS.ProcessEnv, environmentHash = "a") =>
-      sharedDependenciesKey(
-        directory,
-        source,
-        {
-          node: "v22",
-          pnpm: "9",
-          devtools: "1",
-          platform: "linux",
-          architecture: "x64",
-          nodeAbi: "127",
-          projectRoot: directory,
-          implementationHash: "b",
-          environmentHash,
-        },
-        environment,
-      );
-    const kept = await key({ CLAUDE_CODE_SESSION_ID: "one", LINKER: "x" });
-    expect(await key({ AGENT_RUN: "two", LINKER: "x" }, "c")).toBe(kept);
-    for (const setting of [
-      { LINKER: "hoisted" },
-      { LINKER: "x", NODE_ENV: "production" },
-      { LINKER: "x", npm_config_hoist: "false" },
-    ])
-      expect(await key(setting)).not.toBe(kept);
-  } finally {
-    await rm(directory, { recursive: true });
-  }
 });

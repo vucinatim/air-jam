@@ -49,6 +49,7 @@ const slowTests = {
     "test-profile-process",
     "visual-runtime",
     "windows-process-scopes",
+    "install-settings",
     "harness/prefab-runner",
     "harness/visual-runner",
   ],

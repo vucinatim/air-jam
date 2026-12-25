@@ -267,6 +267,8 @@ export async function materializeGameBuild(options: {
   projectDir: string;
   configRelative: string;
   toolchain: PinnedGameBuild["manifest"]["toolchain"];
+  /** From installSettingsHash; the toolchain's environmentHash counts it too. */
+  installSettings: string;
   install: (rootDir: string) => ReturnType<typeof installDependencies>;
   build: (rootDir: string) => Promise<void>;
 }): Promise<PinnedGameBuild> {
@@ -369,10 +371,10 @@ export async function materializeGameBuild(options: {
       console.error(`Installing packages for this build alone: ${unshared}.`);
     let shared: Awaited<ReturnType<typeof provideSharedDependencies>> = null;
     if (!unshared) {
-      const wanted = await sharedDependenciesKey(
-        rootDir,
+      const wanted = sharedDependenciesKey(
         source,
         options.toolchain,
+        options.installSettings,
       );
       // A failed or killed build leaves its packages for the next try, and that try removes any others.
       await removeUnusedDependencies(cache, wanted);

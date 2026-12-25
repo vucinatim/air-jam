@@ -1,4 +1,3 @@
-import crossSpawn from "cross-spawn";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,7 +6,8 @@ import { detectProjectContext } from "../context.js";
 import { installDependencies } from "../dependencies.js";
 import { distributionFiles, materializeGameBuild } from "../game-build.js";
 import { resolveDevtoolsHelperScript } from "../helper-scripts.js";
-import { resolvePnpmExecutable } from "../package-manager.js";
+import { installSettingsHash } from "../install-settings.js";
+import { runPnpm } from "../package-manager.js";
 import { validateLocalRelease } from "../release.js";
 import { GIT_REPOSITORY_VARIABLES } from "../source-repository.js";
 
@@ -25,27 +25,6 @@ const input = z
   .parse(JSON.parse(process.argv[2] ?? "null"));
 // Git in the sealed copy must find the copy's own repository, never one named from outside.
 for (const name of GIT_REPOSITORY_VARIABLES) delete process.env[name];
-async function command(command: string, args: string[], cwd: string) {
-  const child = crossSpawn(command, args, {
-    cwd,
-    stdio: ["ignore", "pipe", "inherit"],
-    env: { ...process.env, CI: "true" },
-  });
-  let output = "";
-  child.stdout?.on("data", (chunk: Buffer) => {
-    output += chunk.toString();
-    if (output.length > 1_000_000) output = output.slice(-1_000_000);
-  });
-  const code = await new Promise<number | null>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", resolve);
-  });
-  if (code !== 0)
-    throw new Error(
-      `build_command_failed: ${command} ${args.join(" ")} (${code})\n${output}`,
-    );
-  return output.trim();
-}
 try {
   const context = await detectProjectContext({ cwd: input.projectDir });
   if (
@@ -63,15 +42,14 @@ try {
   const packageJson = JSON.parse(
     await readFile(path.join(directory, "../package.json"), "utf8"),
   );
+  const pnpm = await runPnpm(["--version"], input.projectDir);
+  const installSettings = await installSettingsHash(input.projectDir, pnpm);
   const result = await materializeGameBuild({
     ...input,
+    installSettings,
     toolchain: {
       node: process.version,
-      pnpm: await command(
-        resolvePnpmExecutable(),
-        ["--version"],
-        input.projectDir,
-      ),
+      pnpm,
       devtools: z.string().parse(packageJson.version),
       platform: process.platform,
       architecture: process.arch,
@@ -82,7 +60,8 @@ try {
         .digest("hex"),
       environmentHash: createHash("sha256")
         .update(
-          JSON.stringify(
+          JSON.stringify([
+            installSettings,
             Object.entries(process.env)
               .filter(
                 ([name]) =>
@@ -95,7 +74,7 @@ try {
                   ].includes(name),
               )
               .sort(([left], [right]) => left.localeCompare(right)),
-          ),
+          ]),
         )
         .digest("hex"),
     },

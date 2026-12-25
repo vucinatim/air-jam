@@ -23,6 +23,7 @@ test("the pinned runtime serves only built assets and uses one loopback relay or
     const build = await materializeGameBuild({
       projectDir,
       configRelative: "airjam.config.ts",
+      installSettings: "c".repeat(64),
       toolchain: {
         node: process.version,
         pnpm: "9.9.0",

@@ -68,51 +68,10 @@ export async function unsharedReason(rootDir: string, source: SourceTree) {
   return null;
 }
 
-/** Where PNPM finds its settings, and what else changes the packages it installs when no script runs. */
-const INSTALL_VARIABLES = new Set([
-  "NODE_ENV",
-  "NODE_OPTIONS",
-  "HOME",
-  "USERPROFILE",
-  "APPDATA",
-  "LOCALAPPDATA",
-  "PREFIX",
-  "PNPM_HOME",
-  "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME",
-]);
-
-/** The variables a script-free install can read. A new session's own ids are not among them. */
-async function installEnvironment(
-  rootDir: string,
-  environment: NodeJS.ProcessEnv,
-) {
-  const settings = await Promise.all(
-    [".npmrc", "pnpm-workspace.yaml"].map((name) =>
-      readFile(path.join(rootDir, name), "utf8").catch(() => ""),
-    ),
-  );
-  const named = new Set(
-    [...settings.join("\n").matchAll(/\$\{([^}:?-]+)/g)].map(
-      ([, name]) => name,
-    ),
-  );
-  return Object.entries(environment)
-    .filter(
-      ([name]) =>
-        INSTALL_VARIABLES.has(name.toUpperCase()) ||
-        named.has(name) ||
-        (/^p?npm_config_/i.test(name) &&
-          !/^npm_config_user_agent$/i.test(name)),
-    )
-    .sort(([left], [right]) => (left < right ? -1 : 1));
-}
-
-export async function sharedDependenciesKey(
-  rootDir: string,
+export function sharedDependenciesKey(
   source: SourceTree,
   toolchain: PinnedGameBuild["manifest"]["toolchain"],
-  environment: NodeJS.ProcessEnv = process.env,
+  installSettings: string,
 ) {
   const inputs = INSTALL_INPUTS.map((name) => {
     const found = source.entries.find((entry) => entry.path === name);
@@ -122,8 +81,9 @@ export async function sharedDependenciesKey(
     .update(
       JSON.stringify({
         inputs,
+        // The whole environment changes with every session; only its settings decide packages.
         toolchain: { ...toolchain, environmentHash: undefined },
-        environment: await installEnvironment(rootDir, environment),
+        installSettings,
       }),
     )
     .digest("hex");
