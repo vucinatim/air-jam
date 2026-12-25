@@ -6,7 +6,7 @@ export function OfficeHostPausedOverlay() {
           Match Paused
         </p>
         <p className="mt-2 text-sm text-[var(--airjam-color-text-gray)]">
-          Waiting for runtime reconnect...
+          Press play on a phone to go on.
         </p>
       </div>
     </div>

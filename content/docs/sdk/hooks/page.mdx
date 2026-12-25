@@ -266,7 +266,8 @@ send loop.
 A game draws no message of its own for a lost connection. On a game's own page
 the SDK says it over the screen and the phone: what happened, and whether to
 wait, scan again or press something. In the Arcade, the Arcade says it. Short
-interruptions stay quiet.
+interruptions stay quiet. When a match stopped because nobody was there, the
+SDK offers every phone a Continue button on either page.
 
 `useRoomNotice()` gives the same words to a surface that wants to place them
 itself. It returns `null` while there is nothing worth saying.

@@ -201,7 +201,9 @@ A channel is a named JSON document the host alone writes: a game's store, a
 launcher's shell, the SDK's presentation state. The room keeps a copy of each.
 
 The SDK's presentation document (`airjam.room` for a game) says whether play
-runs and how phones hold themselves. Its `run` is what a host's next page needs
+runs and how phones hold themselves. `waiting` beside a paused state means the
+host paused by itself because nobody was there: any phone may offer to resume.
+Its `run` is what a host's next page needs
 beside the stores to go on with the match: the game time and steps, when it was
 saved, the match phase, the settings and who has a place, by seat id. It is
 written with every change and once a second while somebody plays. Fields may be

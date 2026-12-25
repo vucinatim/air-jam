@@ -148,11 +148,11 @@ const ROOM_GONE = new Set<string>(["not-found", "closed"]);
 /** How often a run's time is saved with its room while somebody plays. */
 const RUN_SAVED_EVERY_MS = 1_000;
 
-/**
- * How long after its picture moved again a computer may still take to notice
- * that its link died while it slept.
- */
-const SLEEP_NOTICED_WITHIN_MS = 20_000;
+/** A picture that stood still this long was asleep or hidden; a heavy scene stalls for less. */
+const PICTURE_GONE_MS = 5_000;
+
+/** Nobody answers a waiting match sooner; what comes before was sent while the screen slept. */
+const ANSWERS_AFTER_MS = 1_000;
 
 /** The phases in which a match waits for its people after the screen was away. */
 const MATCH_UNDER_WAY = new Set<string | null>(["countdown", "playing"]);
@@ -216,9 +216,6 @@ export class HostRuntime {
   private awaySince: number | null = null;
   /** When the last frame was drawn, by date. */
   private drawnAt: number | null = null;
-  /** The last time the picture stood still, as while the computer slept. */
-  private stoodStill: { readonly from: number; readonly to: number } | null =
-    null;
   /** The last room ended with players in it; they need this one's code. */
   private renewed = false;
   private releaseRoom: (() => void) | null = null;
@@ -227,7 +224,11 @@ export class HostRuntime {
    * Each player's controls as first heard since the match began to wait for
    * its people; null while it does not wait.
    */
-  private waiting: Map<SeatId, string> | null = null;
+  private waiting: {
+    readonly since: number;
+    /** Where each phone's controls rest. */
+    readonly resting: Map<SeatId, string>;
+  } | null = null;
   /** Runs while a match under way has nobody at it. */
   private deserted: ReturnType<typeof setTimeout> | null = null;
   private readonly restorers = new Map<
@@ -472,11 +473,17 @@ export class HostRuntime {
   };
 
   readonly setRuntimeState = (runtimeState: RuntimeState): void => {
+    this.waiting = null;
+    this.turnRuntime(runtimeState, false);
+  };
+
+  private turnRuntime(runtimeState: RuntimeState, awaitsPeople: boolean): void {
     const state = this.store.getState();
     const previous = state.runtimeState;
-    this.waiting = null;
-    if (previous === runtimeState) return;
-    state.setRuntimeState(runtimeState);
+    if (previous === runtimeState && state.awaitsPeople === awaitsPeople)
+      return;
+    state.setRuntimeState(runtimeState, awaitsPeople);
+    if (previous === runtimeState) return this.publishPresentation();
     this.recordRoomEvent("runtime", { runtimeState });
     this.emitRuntimeEvent({
       event: AIRJAM_DEV_LOG_EVENTS.runtime.phaseTransition,
@@ -485,7 +492,7 @@ export class HostRuntime {
       data: { from: previous, to: runtimeState },
     });
     this.publishPresentation();
-  };
+  }
 
   readonly pauseRuntime = (): void => this.setRuntimeState("paused");
 
@@ -613,10 +620,11 @@ export class HostRuntime {
     this.store.getState().setControllerOrientation(this.orientation);
     const run = this.run;
     if (!run) return;
-    const { runtimeState, matchPhase } = this.store.getState();
+    const { runtimeState, awaitsPeople, matchPhase } = this.store.getState();
     this.runSavedAt = run.timeMs;
     const document: PresentationDocument = {
       runtimeState,
+      ...(awaitsPeople ? { waiting: true } : {}),
       orientation: this.orientation,
       run: {
         timeMs: run.timeMs,
@@ -725,7 +733,8 @@ export class HostRuntime {
     }
     const phase = standardMatchPhaseSchema.safeParse(held.matchPhase);
     const state = this.store.getState();
-    state.setRuntimeState(presentation.data.runtimeState);
+    const { runtimeState, waiting } = presentation.data;
+    state.setRuntimeState(runtimeState, waiting);
     state.setMatchPhase(phase.success ? phase.data : null);
     const seats = [...room.seats];
     const here = new Map(seats.map((seat) => [seat.id, seat]));
@@ -748,27 +757,30 @@ export class HostRuntime {
    * is at it: until they resume it, or do anything else.
    */
   private waitForPeople(awayMs: number): void {
-    const { matchPhase, runtimeState } = this.store.getState();
+    const { matchPhase, runtimeState, awaitsPeople } = this.store.getState();
     if (
-      awayMs < SCREEN_LINK_QUIET_MS ||
-      runtimeState === "paused" ||
-      !MATCH_UNDER_WAY.has(matchPhase)
+      !awaitsPeople &&
+      (awayMs < SCREEN_LINK_QUIET_MS ||
+        runtimeState === "paused" ||
+        !MATCH_UNDER_WAY.has(matchPhase))
     )
       return;
-    this.pauseRuntime();
-    this.waiting = new Map();
+    this.turnRuntime("paused", true);
+    this.waiting = { since: this.environment.date(), resting: new Map() };
   }
 
   /** A player did something; a phone's first controls only say where they rest. */
   private somebodyActs(seat: SeatId, controls?: AirJamInputState): void {
     if (!this.waiting) return;
+    const { since, resting } = this.waiting;
+    const early = this.environment.date() - since < ANSWERS_AFTER_MS;
     if (controls) {
       const touched = JSON.stringify(controls);
-      const resting = this.waiting.get(seat);
-      if (resting === undefined) this.waiting.set(seat, touched);
-      if (resting === undefined || resting === touched) return;
+      const rest = resting.get(seat);
+      if (early || rest === undefined) resting.set(seat, touched);
+      if (rest === undefined || rest === touched) return;
     }
-    this.resumeRuntime();
+    if (!early) this.resumeRuntime();
   }
 
   /** Follows whether a drawn match still has anybody at it. */
@@ -787,10 +799,7 @@ export class HostRuntime {
 
   /** Since when nobody has seen this screen play, now that its link is gone. */
   private lastSeen(): number {
-    const now = this.environment.date();
-    const still = this.stoodStill;
-    if (still && now - still.to < SLEEP_NOTICED_WITHIN_MS) return still.from;
-    return this.drawnAt ?? now;
+    return this.drawnAt ?? this.environment.date();
   }
 
   /** The room is over and the run with it; everybody who was in it has left. */
@@ -934,7 +943,6 @@ export class HostRuntime {
             ? 0
             : this.environment.date() - this.awaySince;
         this.awaySince = null;
-        this.stoodStill = null;
         if (first) this.enterRoom(room);
         else this.waitForPeople(awayMs);
         this.bindRoomControl();
@@ -1103,9 +1111,9 @@ export class HostRuntime {
 
   private noteDrawn(): void {
     const now = this.environment.date();
-    if (this.drawnAt !== null && now - this.drawnAt >= SCREEN_LINK_QUIET_MS)
-      this.stoodStill = { from: this.drawnAt, to: now };
+    const stillMs = now - (this.drawnAt ?? now);
     this.drawnAt = now;
+    if (stillMs >= PICTURE_GONE_MS) this.waitForPeople(stillMs);
   }
 
   private refreshJoinUrl(preserveLocalControllerUrl = false): void {

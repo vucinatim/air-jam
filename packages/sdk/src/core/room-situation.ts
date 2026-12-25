@@ -8,6 +8,8 @@ import type { RoomCloseReason } from "../room-protocol";
 export type RoomSituation =
   /** In the room, with nothing to tell. */
   | { readonly kind: "settled" }
+  /** In the room; the match stopped while nobody could play and waits for anyone to go on. */
+  | { readonly kind: "waiting" }
   /** The first connection is under way. */
   | { readonly kind: "joining" }
   /** Never in the room yet; the connection keeps failing and trying. */
@@ -102,6 +104,11 @@ const screenWords = (
         detail: "Still trying. Your room opens by itself.",
         waiting: true,
       };
+    case "waiting":
+      return {
+        title: "The game waited for you",
+        detail: "Tap Continue on a phone to play on.",
+      };
     case "renewed":
       return {
         title: "This screen was away, so the room is new",
@@ -183,6 +190,12 @@ const phoneWords = (
               waiting: true,
               asksForCode: true,
             };
+    case "waiting":
+      return {
+        title: "The game waited for you",
+        detail: "It goes on for everyone when you’re ready.",
+        action: "Continue",
+      };
     case "place-freed":
       return {
         title: "You were away a while",

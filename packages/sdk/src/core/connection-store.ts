@@ -30,6 +30,8 @@ export interface AirJamConnectionState {
   situation: RoomSituation;
   mode: RunMode;
   runtimeState: RuntimeState;
+  /** The pause is the host's own, until somebody is there to play on. */
+  awaitsPeople: boolean;
   controllerOrientation: ControllerOrientation;
   /** Host only: the phase the game declares with `useHostMatchPhase`; null while it declares none. */
   matchPhase: StandardMatchPhase | null;
@@ -47,7 +49,7 @@ export interface AirJamConnectionState {
   setQueuePosition: (position: number | null) => void;
   setSituation: (situation: RoomSituation) => void;
   setMode: (mode: RunMode) => void;
-  setRuntimeState: (state: RuntimeState) => void;
+  setRuntimeState: (state: RuntimeState, awaitsPeople?: boolean) => void;
   setControllerOrientation: (orientation: ControllerOrientation) => void;
   setMatchPhase: (phase: StandardMatchPhase | null) => void;
   setError: (message?: string) => void;
@@ -77,6 +79,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     situation: { kind: "settled" },
     mode: "standalone",
     runtimeState: "playing",
+    awaitsPeople: false,
     controllerOrientation: "portrait",
     matchPhase: null,
     players: [],
@@ -92,14 +95,19 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     setQueuePosition: (queuePosition) => set({ queuePosition }),
     setSituation: (situation) => set({ situation }),
     setMode: (mode) => set({ mode }),
-    setRuntimeState: (runtimeState) => set({ runtimeState }),
+    setRuntimeState: (runtimeState, awaitsPeople = false) =>
+      set({ runtimeState, awaitsPeople }),
     setControllerOrientation: (controllerOrientation) =>
       set({ controllerOrientation }),
     setMatchPhase: (matchPhase) => set({ matchPhase }),
     setError: (message) => set({ lastError: message }),
     setPlayers: (players) => set({ players: [...players] }),
     resetRuntimeState: () =>
-      set({ runtimeState: "playing", controllerOrientation: "portrait" }),
+      set({
+        runtimeState: "playing",
+        awaitsPeople: false,
+        controllerOrientation: "portrait",
+      }),
     setJoinUrls: (joinUrl, localControllerUrl, joinUrlStatus) =>
       set({ joinUrl, localControllerUrl, joinUrlStatus }),
   }));

@@ -812,9 +812,25 @@ describe("a run of a game", () => {
     await clock.advance(100);
     stop();
     await clock.advance(3_000);
-    const again = evening.reloaded();
+    let again = evening.reloaded();
     await clock.advance();
-    expect(again.runtime.store.getState().runtimeState).toBe("paused");
+    const waiting = { runtimeState: "paused", awaitsPeople: true };
+    expect(again.runtime.store.getState()).toMatchObject(waiting);
+    // Another reload still waits, and says so to the phones, which can go on.
+    again.stop();
+    await clock.advance(100);
+    again = evening.reloaded();
+    const ben = evening.person("ben", again.runtime.roomId ?? "");
+    await clock.advance(1_500);
+    expect(again.runtime.store.getState()).toMatchObject(waiting);
+    expect(ben.runtime.store.getState()).toMatchObject(waiting);
+    ben.runtime.sendSystemCommand("resume");
+    await clock.advance(100);
+    expect(ben.runtime.store.getState()).toMatchObject({
+      runtimeState: "playing",
+      awaitsPeople: false,
+    });
+    ben.stop();
     again.stop();
   });
 });

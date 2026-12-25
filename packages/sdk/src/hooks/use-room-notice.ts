@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useAirJamContext } from "../context/air-jam-context";
-import { describeRoomSituation, type RoomNotice } from "../core/room-situation";
+import {
+  describeRoomSituation,
+  type RoomNotice,
+  type RoomSituation,
+} from "../core/room-situation";
 
 const TICK_MS = 500;
+const WAITING: RoomSituation = { kind: "waiting" };
 
 /**
  * What this surface should tell its person about the room, in words, or null
@@ -16,7 +21,10 @@ const TICK_MS = 500;
 export const useRoomNotice = (): RoomNotice | null => {
   const { store } = useAirJamContext();
   const role = useStore(store, (state) => state.role);
-  const situation = useStore(store, (state) => state.situation);
+  const standing = useStore(store, (state) => state.situation);
+  const awaitsPeople = useStore(store, (state) => state.awaitsPeople);
+  const situation =
+    standing.kind === "settled" && awaitsPeople ? WAITING : standing;
   // A new place in line is the same wait; another kind of trouble is a new one.
   const key =
     situation.kind === "ended"

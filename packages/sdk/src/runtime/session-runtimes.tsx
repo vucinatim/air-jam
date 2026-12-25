@@ -28,6 +28,7 @@ import {
   publishRuntimeInspectionContract,
   readRuntimeInspectionContract,
 } from "./contracts/inspection";
+import { PhoneNotice, ScreenNotice } from "./game-room-notice";
 import {
   publishEmbeddedHostAgent,
   supportsEmbeddedHostAgent,
@@ -46,10 +47,6 @@ import {
   hostRuntimeContext,
 } from "./runtime-owner-contexts";
 import { publishEmbeddedStagePicture } from "./stage-picture-bridge";
-import {
-  StandalonePhoneNotice,
-  StandaloneScreenNotice,
-} from "./standalone-room-notice";
 
 export type AirJamHostRuntimeProps = AirJamProviderProps &
   AirJamHostOptions & {
@@ -237,7 +234,7 @@ const HostRuntimeOwner = ({
               )}
             </HostReveal>
           </LocalPlayersHost>
-          {saysRoomNotices && <StandaloneScreenNotice />}
+          {saysRoomNotices && <ScreenNotice />}
         </declaredStoresContext.Provider>
       </HostCaptureBoundary>
     </hostRuntimeContext.Provider>
@@ -279,7 +276,7 @@ const ControllerRuntimeOwner = ({
       <declaredStoresContext.Provider value={declared}>
         <ControllerRuntimeInspectionPublisher />
         {children}
-        {saysRoomNotices && <StandalonePhoneNotice />}
+        {saysRoomNotices && <PhoneNotice />}
       </declaredStoresContext.Provider>
     </controllerRuntimeContext.Provider>
   );

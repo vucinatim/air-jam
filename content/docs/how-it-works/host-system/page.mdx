@@ -187,10 +187,15 @@ Keep nothing about a match in module variables: they outlive the run.
 #### When nobody is there
 
 Two seconds after the screen loses its room, people are told and game time
-stands still. When the screen is back and a match was under way, the match waits
-paused until somebody resumes it, presses a control or runs an action. It waits
-the same way once every phone in it has dropped. Tell the SDK when a match is
-under way with `useHostMatchPhase`; a lobby never waits.
+stands still. When the screen is back and a match was under way, the match
+waits, paused, for somebody to go on. It waits the same way after the screen's
+computer slept or its tab was hidden for five seconds, and once every phone in
+the match has dropped.
+
+The SDK says so on the screen and gives every phone a Continue button, in the
+Arcade too, so you draw nothing for it. A moved control or an action goes on as
+well. Tell the SDK when a match is under way with `useHostMatchPhase`; a lobby
+never waits.
 
 ### 4. Game Exit
 

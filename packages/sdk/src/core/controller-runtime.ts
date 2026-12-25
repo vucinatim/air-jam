@@ -193,7 +193,7 @@ export class ControllerRuntime {
             to: parsed.data.runtimeState,
           },
         });
-      current.setRuntimeState(parsed.data.runtimeState);
+      current.setRuntimeState(parsed.data.runtimeState, parsed.data.waiting);
       current.setControllerOrientation(parsed.data.orientation);
     };
     const releases = [

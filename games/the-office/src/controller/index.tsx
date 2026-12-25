@@ -342,7 +342,7 @@ function OfficeControllerPausedView() {
           Match Paused
         </p>
         <p className="mt-2 text-sm text-[var(--airjam-color-paper-warm)]">
-          Waiting for runtime sync...
+          Press play above to go on.
         </p>
       </div>
     </div>

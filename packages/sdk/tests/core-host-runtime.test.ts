@@ -347,14 +347,21 @@ describe("core host runtime", () => {
     stop();
   });
 
-  it("holds a drawn match once nobody is at it, and goes on when a control is touched", async () => {
+  it("holds a drawn match once nobody is at it or its picture stood still, and goes on when a control is touched", async () => {
     vi.useFakeTimers();
     const { environment, memory } = createMemoryEnvironment();
+    let draw = (_now: number) => {};
     const store = createConnectionStore();
     const runtime = new HostRuntime({
       config,
       store,
-      environment: { ...environment, frames: () => () => {} },
+      environment: {
+        ...environment,
+        frames: (onFrame) => {
+          draw = onFrame;
+          return () => {};
+        },
+      },
       stores: [],
       input: walkerInput,
       simulation: defineAirJamSimulation<object>({
@@ -377,9 +384,25 @@ describe("core host runtime", () => {
     expect(state()).toBe("paused");
     memory.seat({ id: "p1", label: "Ana" });
     memory.input("p1", { direction: 0 });
+    vi.advanceTimersByTime(1_000);
     memory.input("p1", { direction: 0 });
     expect(state()).toBe("paused");
     memory.input("p1", { direction: 1 });
+    expect(state()).toBe("playing");
+    // The computer sleeps, and its link outlives the nap.
+    draw(0);
+    vi.advanceTimersByTime(4_000);
+    draw(4_000);
+    expect(state()).toBe("playing");
+    vi.advanceTimersByTime(5_000);
+    draw(9_000);
+    expect(state()).toBe("paused");
+    // What Ana pressed meanwhile arrives at once and asks for nothing now.
+    memory.input("p1", { direction: 0 });
+    memory.input("p1", { direction: 1 });
+    expect(state()).toBe("paused");
+    vi.advanceTimersByTime(1_000);
+    memory.input("p1", { direction: 0 });
     expect(state()).toBe("playing");
     stop();
     vi.useRealTimers();

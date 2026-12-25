@@ -42,6 +42,8 @@ export type RunDocument = z.infer<typeof runDocumentSchema>;
 /** Whether play runs and how phones hold themselves; the host alone writes it. */
 export const presentationDocumentSchema = z.object({
   runtimeState: runtimeStateSchema,
+  /** The host paused by itself, because nobody was there, and anyone may go on. */
+  waiting: z.boolean().optional().catch(undefined),
   orientation: controllerOrientationSchema,
   /** Only the host reads it back; one it cannot read is no run to go on with. */
   run: runDocumentSchema.optional().catch(undefined),
