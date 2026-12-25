@@ -357,7 +357,7 @@ export async function materializeGameBuild(options: {
       ? null
       : await provideSharedDependencies({
           store: sharedStore(cache),
-          key: sharedDependenciesKey(source, options.toolchain),
+          key: await sharedDependenciesKey(rootDir, source, options.toolchain),
           rootDir,
           source,
           liveRoot: options.projectDir,

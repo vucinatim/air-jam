@@ -343,8 +343,12 @@ Builds whose install inputs are the same share one set of installed packages,
 kept under `.airjam/devtools/game-dependencies/` and linked into each build as
 `node_modules`. The inputs are `package.json`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml` and `.npmrc`, together with the toolchain identity (Node,
-PNPM, platform, environment, project root), so a changed line reuses the packages
-and a changed lockfile installs new ones. The shared install runs in its own copy
+PNPM, platform, project root) and the variables an install without scripts can
+read: PNPM's settings, where it finds them, `NODE_ENV`, `NODE_OPTIONS` and those
+the game's own settings name. So a changed line or a new session reuses the
+packages, and a changed lockfile installs new ones. A build may read any variable
+into its bundle, so its own key still counts them all: a new session builds an
+unchanged game once more, on the same packages. The shared install runs in its own copy
 of the game with a pinned repository of its own, exactly as in a build's copy.
 Packages are shared only when the install read nothing else of the game: not when
 the project has its own install scripts, workspace members, a pnpmfile, patched
