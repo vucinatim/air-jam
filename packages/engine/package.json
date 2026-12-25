@@ -23,18 +23,22 @@
     "./play": "./src/play.ts",
     "./net/authority": "./src/net/authority.ts",
     "./net/client": "./src/net/client.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./join": "./src/hosts/join.ts",
+    "./node": "./src/hosts/node.ts"
   },
   "scripts": {
     "feel": "tsx tools/feel.ts",
     "test": "vitest run --config vitest.config.ts",
-    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.hosts.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
   },
   "dependencies": {
+    "ws": "^8.18.3",
     "zod": "^4.2.1"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "@types/ws": "^8.18.1",
     "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "vitest": "^3.2.4"

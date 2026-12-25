@@ -11,6 +11,7 @@ import {
 } from "../input";
 import { controlsAtRest, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
+import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
 import { KEPT_SNAPSHOTS, PastWorlds, SNAPSHOT_STEPS } from "../view";
 import { World, type ReadWorld } from "../world";
@@ -71,7 +72,6 @@ export interface NetworkSession extends Session {
  */
 export class Client implements NetworkSession {
   me: PlayerId = 0;
-  status: SessionStatus = { phase: "joining" };
   readonly report: ClientReport = {
     roundTripMs: 0,
     aheadSteps: 0,
@@ -90,24 +90,28 @@ export class Client implements NetworkSession {
   readonly covers = { others: 0.9, own: 1 };
 
   private readonly shown: World;
-  private readonly past: PastWorlds;
+  private link: Link | null = null;
+  private ended: SessionStatus | null = null;
+  private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
   private readonly spareWorlds: World[] = [];
   private readonly pictureBefore: MovingPicture;
   private readonly pictureAfter: MovingPicture;
-  private readonly offsets: Offsets;
+  private offsets: Offsets;
   private readonly atRest: StepControls;
   private readonly sampler: ControlSampler;
   private readonly writer = new ByteWriter();
   private readonly stepMs: number;
 
-  private readonly ownClock: GentleClock;
-  private readonly viewClock: GentleClock;
+  private ownClock: GentleClock;
+  private viewClock: GentleClock;
   /** Server steps minus local time in steps, at the quickest delivery seen lately. */
-  private readonly quickest = new RecentSamples(REMEMBER_MS);
-  private readonly lateness = new RecentSamples(REMEMBER_MS);
-  private readonly leadNeeded = new RecentSamples(REMEMBER_MS);
+  private quickest = new RecentSamples(REMEMBER_MS);
+  private lateness = new RecentSamples(REMEMBER_MS);
+  private leadNeeded = new RecentSamples(REMEMBER_MS);
   private lead = 0;
+  private readonly fingerprint: number;
+  private seed = 0;
 
   private header: SnapshotHeader | null = null;
   private held: AirJamInputState;
@@ -115,7 +119,7 @@ export class Client implements NetworkSession {
   private tick = 0;
   /** The newest snapshot the guesses were compared with. */
   private compared = 0;
-  private readonly shared = new SharedEntities();
+  private shared = new SharedEntities();
   /** Others' entities the player removed as a guess, with the step. */
   private guessedGone = new Map<EntityId, number>();
   private stepsToSend: StampedControls[] = [];
@@ -140,27 +144,70 @@ export class Client implements NetworkSession {
 
   constructor(
     readonly game: Game,
-    private readonly link: Link,
+    /** A random number of this page's. */
+    private readonly page: number,
   ) {
+    this.fingerprint = fingerprintOf(game);
     this.stepMs = 1000 / game.stepsPerSecond;
     this.shown = new World(game);
     this.pictureBefore = { now: new World(game), earlier: new World(game) };
     this.pictureAfter = { now: new World(game), earlier: new World(game) };
-    this.past = new PastWorlds(game);
-    this.offsets = new Offsets(game);
     this.atRest = controlsAtRest(game);
     this.sampler = new ControlSampler(game.input);
     this.held = completeInputState(game.input, {});
-    this.ownClock = new GentleClock(
-      this.stepMs,
-      { faster: 0.08, slower: 0.02 },
-      30,
-    );
-    this.viewClock = new GentleClock(
-      this.stepMs,
-      { faster: 0.05, slower: 0.05 },
-      30,
-    );
+    this.past = new PastWorlds(game);
+    this.offsets = new Offsets(game);
+    this.ownClock = this.newOwnClock();
+    this.viewClock = this.newViewClock();
+  }
+
+  get status(): SessionStatus {
+    if (this.ended) return this.ended;
+    if (!this.header) return { phase: "joining" };
+    return { phase: this.link ? "playing" : "reconnecting" };
+  }
+
+  /** Talks to the authority over a new connection from now on, or over none. */
+  connect(link: Link | null): void {
+    this.link = link;
+    // How late things came on the old one says nothing about the new.
+    this.quickest = new RecentSamples(REMEMBER_MS);
+    this.lateness = new RecentSamples(REMEMBER_MS);
+    this.leadNeeded = new RecentSamples(REMEMBER_MS);
+    this.lastSentAt = Number.NEGATIVE_INFINITY;
+  }
+
+  private newOwnClock(): GentleClock {
+    return new GentleClock(this.stepMs, { faster: 0.08, slower: 0.02 }, 30);
+  }
+
+  private newViewClock(): GentleClock {
+    return new GentleClock(this.stepMs, { faster: 0.05, slower: 0.05 }, 30);
+  }
+
+  /** Forgets a run of the match that is over; what comes next is another. */
+  private startOver(): void {
+    this.past = new PastWorlds(this.game);
+    this.offsets = new Offsets(this.game);
+    this.ownClock = this.newOwnClock();
+    this.viewClock = this.newViewClock();
+    this.shared = new SharedEntities();
+    this.guessedGone.clear();
+    this.clearGuesses(Number.POSITIVE_INFINITY);
+    this.stepsToSend = [];
+    this.upcoming = [];
+    this.played = [];
+    this.happeningsThrough = 0;
+    this.tick = this.compared = 0;
+    this.connect(this.link);
+  }
+
+  /** Nothing more will come, so nobody goes on waiting for an answer. */
+  private end(status: SessionStatus): void {
+    this.ended = status;
+    for (const answer of this.answers.values())
+      answer({ accepted: false, reason: "The match has ended." });
+    this.answers.clear();
   }
 
   get world(): ReadWorld {
@@ -172,7 +219,7 @@ export class Client implements NetworkSession {
   }
 
   send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer> {
-    if (this.status.phase === "broken")
+    if (this.ended)
       return Promise.resolve({
         accepted: false,
         reason: "The match has ended.",
@@ -197,10 +244,18 @@ export class Client implements NetworkSession {
   receive(bytes: Uint8Array, now: number): void {
     const message = readAuthorityMessage(bytes, this.game);
     if (message.type === "broken") {
-      this.status = { phase: "broken", reason: message.reason };
+      this.end({ phase: "broken", reason: message.reason });
       return;
     }
     const { header, reader } = message;
+    if (header.baseline === 0) {
+      if (header.fingerprint !== this.fingerprint) {
+        this.end({ phase: "outdated" });
+        return;
+      }
+      this.seed = header.seed;
+    }
+    if (this.header && header.run !== this.header.run) this.startOver();
     const newest = this.past.newest?.tick ?? 0;
     if (header.tick <= newest) return;
     const baseline = header.baseline ? this.past.at(header.baseline) : null;
@@ -221,7 +276,6 @@ export class Client implements NetworkSession {
     }
     this.header = header;
     this.me = header.you;
-    if (this.status.phase === "joining") this.status = { phase: "playing" };
 
     this.noteTiming(header, now);
     this.stepsToSend = this.stepsToSend.filter(
@@ -244,8 +298,9 @@ export class Client implements NetworkSession {
     this.lastFrameAt = now;
     this.now = now;
     const { newest } = this.past;
-    if (newest && this.header && this.status.phase !== "broken") {
-      const serverNow = now / this.stepMs + this.quickest.within(1)!;
+    const quickest = this.quickest.within(1);
+    if (newest && !this.ended && quickest !== null) {
+      const serverNow = now / this.stepMs + quickest;
       const behind =
         Math.min(
           this.lateness.within(this.covers.others)!,
@@ -340,7 +395,7 @@ export class Client implements NetworkSession {
     const happenings: Happening[] = [];
     runSystems(this.game, {
       world,
-      seed: this.header!.seed,
+      seed: this.seed,
       secret: null,
       controls: (player) => (player === this.me ? controls : this.atRest),
       seen: () => world,
@@ -539,9 +594,10 @@ export class Client implements NetworkSession {
   }
 
   private sendDue(now: number): void {
-    const joining = this.status.phase === "joining";
+    if (!this.link || this.ended) return;
+    // Before the first word on a connection there are no steps to go by.
     if (
-      joining
+      this.quickest.within(1) === null
         ? now - this.lastSentAt < SNAPSHOT_STEPS * this.stepMs
         : this.stepsSinceSent < SNAPSHOT_STEPS
     )
@@ -553,6 +609,7 @@ export class Client implements NetworkSession {
       this.stepsToSend = this.stepsToSend.slice(-MAX_STEPS_PER_MESSAGE);
     const writer = this.writer.start();
     writeClientMessage(writer, this.game, {
+      page: this.page,
       sentAt: Math.floor(now),
       confirmed: this.past.newest?.tick ?? 0,
       steps: this.stepsToSend,

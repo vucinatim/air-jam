@@ -1,5 +1,4 @@
 {
-  "extends": "../tsconfig.json",
-  "include": ["./**/*.ts", "../src/**/*.ts", "../tools/**/*.ts"],
-  "compilerOptions": { "types": ["node"] }
+  "extends": "../tsconfig.hosts.json",
+  "include": ["./**/*.ts", "../src/**/*.ts", "../tools/**/*.ts"]
 }

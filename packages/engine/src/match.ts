@@ -4,6 +4,7 @@ import type { PlayerId } from "./fields";
 import type { Game } from "./game";
 import { completeInputState, ControlSampler, type StepControls } from "./input";
 import { Recorder, type Recording } from "./recording";
+import { loadMatch, saveMatch } from "./saved";
 import {
   createEmit,
   GameFault,
@@ -55,6 +56,8 @@ export interface MatchOptions {
    * where it is decided; rules and commands draw their chance from it.
    */
   readonly secret: string;
+  /** Steps the recording reaches back at least; the whole match when left out. */
+  readonly recordSteps?: number;
 }
 
 const COMMAND_CHANCE = 0x10000;
@@ -100,9 +103,34 @@ export class Match {
     this.recorder = new Recorder(game, options);
   }
 
+  /** Goes on with a saved match, exactly where it was. */
+  static resume(
+    game: Game,
+    saved: Uint8Array,
+    options: Pick<MatchOptions, "recordSteps"> = {},
+  ): Match {
+    const world = new World(game);
+    const past = new PastWorlds(game);
+    const match = new Match(game, {
+      ...options,
+      ...loadMatch(game, saved, world, past),
+    });
+    match.world.copy(world);
+    for (const one of past.since(0)) match.past.keep(one);
+    match.recorder.startFrom(saved, world.tick);
+    return match;
+  }
+
+  /** The whole match as bytes, to go on with after a restart. Its secret is in it. */
+  save(): Uint8Array {
+    return saveMatch(this.game, this.options, this.world, this.past);
+  }
+
   step(arrivals: StepArrivals = {}): StepResult {
     if (this.broken) throw this.broken;
     const { world, game } = this;
+    if (this.recorder.isFull(world.tick))
+      this.recorder.startFrom(this.save(), world.tick);
     this.recorder.record(world.tick + 1, arrivals);
     this.before.copy(world);
     world.tick += 1;

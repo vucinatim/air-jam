@@ -1,0 +1,91 @@
+import type { Game } from "./game";
+import { ByteReader, ByteWriter } from "./net/bytes";
+import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
+import type { PastWorlds } from "./view";
+import type { World } from "./world";
+
+const SAVE_VERSION = 1;
+/** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
+const REWIND_KEPT_STEPS = 50;
+
+/** A number that changes when a game declares its data, commands or events differently. */
+export const fingerprintOf = (game: Game): number => {
+  const text = JSON.stringify([
+    game.name,
+    game.stepsPerSecond,
+    game.input,
+    game.world.map(({ type, name, fields }) => [
+      type,
+      name,
+      Object.entries(fields).map(([field, { spec }]) => [
+        field,
+        spec.kind === "plain" ? spec.kind : spec,
+      ]),
+    ]),
+    ...[game.prefabs, game.commands, game.events].map((list) =>
+      list.map(({ name }) => name),
+    ),
+  ]);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1)
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
+  return hash;
+};
+
+export interface SavedMatch {
+  readonly seed: number;
+  readonly secret: string;
+}
+
+/** Writes a whole match: its world, and the past that aiming still looks back on. */
+export const saveMatch = (
+  game: Game,
+  { seed, secret }: SavedMatch,
+  world: World,
+  past: PastWorlds,
+): Uint8Array => {
+  const writer = new ByteWriter();
+  writer.u8(SAVE_VERSION);
+  writer.u32(fingerprintOf(game));
+  writer.u32(seed);
+  writer.json(secret);
+  const worlds = [...past.since(world.tick - REWIND_KEPT_STEPS), world];
+  writer.u8(worlds.length);
+  worlds.forEach((one, index) => {
+    writer.u32(one.tick);
+    const before = worlds[index - 1];
+    writeSnapshot(
+      writer,
+      { world: one, knowledge: everything(one) },
+      before ? { world: before, knowledge: everything(before) } : null,
+    );
+  });
+  for (let player = 0; player < 256; player += 1)
+    writer.count(world.counterOf(player));
+  return writer.finish();
+};
+
+/** Reads a saved match back; one made by another version of the game is refused. */
+export const loadMatch = (
+  game: Game,
+  bytes: Uint8Array,
+  world: World,
+  past: PastWorlds,
+): SavedMatch => {
+  const reader = new ByteReader(bytes);
+  if (reader.u8() !== SAVE_VERSION || reader.u32() !== fingerprintOf(game))
+    throw new Error(
+      `This match was saved by another version of ${game.name} and cannot go on.`,
+    );
+  const seed = reader.u32();
+  const secret = String(reader.json());
+  const count = reader.u8();
+  for (let index = 0; index < count; index += 1) {
+    world.tick = reader.u32();
+    readSnapshot(reader, world, game);
+    if (index < count - 1) past.keep(world);
+  }
+  for (let player = 0; player < 256; player += 1)
+    world.setCounter(player, reader.count());
+  return { seed, secret };
+};

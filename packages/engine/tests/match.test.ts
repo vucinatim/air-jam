@@ -162,6 +162,20 @@ describe("a match", () => {
   });
 });
 
+describe("a recording that keeps only the latest steps", () => {
+  it("still leads to the end, from a save on the way", () => {
+    const match = new Match(arena.arena, { ...options, recordSteps: 30 });
+    match.step({ players: seated("Ana", "Bor") });
+    steps(match, 100, { controls: new Map([[1, right]]) });
+    const recording = match.recording();
+    expect(recording.start).not.toBeNull();
+    expect(recording.steps[0].tick).toBeGreaterThan(40);
+    expect(replay(arena.arena, recording).world.toJSON()).toEqual(
+      match.world.toJSON(),
+    );
+  });
+});
+
 describe("playing on one machine", () => {
   it("draws smoothly between steps, never loses a tap and answers commands", async () => {
     const session = playLocally(arena.arena, {

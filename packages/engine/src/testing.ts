@@ -1,7 +1,8 @@
 import { sharedChance } from "./chance";
 import type { PlayerId } from "./fields";
 import type { Game } from "./game";
-import { Authority } from "./net/authority";
+import { Match } from "./match";
+import { Authority, type Connection } from "./net/authority";
 import { Client } from "./net/client";
 import { PretendNetwork, type NetworkProfile } from "./net/pretend";
 import type { Bot, Session } from "./play";
@@ -15,6 +16,7 @@ export {
 } from "./net/pretend";
 
 export interface PretendMatch {
+  /** The one deciding now; another after a `restart`. */
   readonly authority: Authority;
   readonly clients: ReadonlyMap<PlayerId, Client>;
   readonly now: number;
@@ -22,6 +24,11 @@ export interface PretendMatch {
   network: NetworkProfile;
   /** Bytes each second to and from one player. */
   traffic(player: PlayerId): { down: number; up: number };
+  /** Loses a player's connection, until `reconnect`. */
+  disconnect(player: PlayerId): void;
+  reconnect(player: PlayerId): void;
+  /** Ends the authority and goes on with another, started from the match it saved. */
+  restart(): void;
   /** Plays on for some seconds; `watch` sees every frame of every screen. */
   play(
     seconds: number,
@@ -49,13 +56,12 @@ export const pretendMatch = (
   },
 ): PretendMatch => {
   const network = new PretendNetwork(seed);
-  const authority = new Authority(
-    game,
-    { seed, secret: seed.toString(16).padStart(64, "0") },
-    (fault) => {
+  const secret = seed.toString(16).padStart(64, "0");
+  const decide = (match: Match, run: number) =>
+    new Authority(match, run, (fault) => {
       throw fault;
-    },
-  );
+    });
+  let authority = decide(new Match(game, { seed, secret }), 1);
   const profileNow = () => match.network;
   let now = 0;
   const seats = bots.map((bot, index) => {
@@ -65,35 +71,64 @@ export const pretendMatch = (
     const offset = bot ? Math.floor(random() * 1e6) : 0;
     const drift = bot ? 1 + (random() - 0.5) * 2e-4 : 1;
     const clock = (at: number) => offset + at * drift;
-    const down = network.link(profileNow, (message, at) =>
-      client.receive(message, clock(at)),
-    );
+    const client = new Client(game, id);
+    const seat = { id, bot, random, clock, client, down: 0, up: 0 };
+    return Object.assign(seat, {
+      nextFrame: bot
+        ? (index / bots.length) * (1000 / framesPerSecond)
+        : Number.POSITIVE_INFINITY,
+      connection: null as Connection | null,
+    });
+  });
+  const connect = (seat: (typeof seats)[number]) => {
+    const { id, bot, client, clock } = seat;
+    const down = network.link(profileNow, (message, at) => {
+      if (seat.connection !== connection) return;
+      seat.down += message.byteLength;
+      client.receive(message, clock(at));
+    });
     const connection = authority.connect(
-      { id, name: bot ? `Bot ${id}` : "You", leader: index === 0 },
+      { id, name: bot ? `Bot ${id}` : "You" },
       down,
     );
-    const up = network.link(profileNow, (message, at) =>
-      connection.receive(message, at),
-    );
-    const client = new Client(game, up);
-    const nextFrame = bot
-      ? (index / bots.length) * (1000 / framesPerSecond)
-      : Number.POSITIVE_INFINITY;
-    return { id, bot, random, clock, client, up, down, nextFrame };
-  });
+    const up = network.link(profileNow, (message, at) => {
+      seat.up += message.byteLength;
+      connection.receive(message, at);
+    });
+    seat.connection = connection;
+    client.connect(up);
+  };
+  const disconnect = (seat: (typeof seats)[number]) => {
+    seat.connection?.closed();
+    seat.connection = null;
+    seat.client.connect(null);
+  };
+  seats.forEach(connect);
   const stepMs = 1000 / game.stepsPerSecond;
+  const seatOf = (player: PlayerId) => seats.find(({ id }) => id === player)!;
   let nextStep = 0;
+  let runs = 1;
   const match: PretendMatch = {
-    authority,
+    get authority() {
+      return authority;
+    },
     clients: new Map(seats.map(({ id, client }) => [id, client])),
     network: profile,
     get now() {
       return now;
     },
     traffic(player) {
-      const seat = seats.find(({ id }) => id === player)!;
+      const seat = seatOf(player);
       const seconds = Math.max(now, 1) / 1000;
-      return { down: seat.down.bytes / seconds, up: seat.up.bytes / seconds };
+      return { down: seat.down / seconds, up: seat.up / seconds };
+    },
+    disconnect: (player) => disconnect(seatOf(player)),
+    reconnect: (player) => connect(seatOf(player)),
+    restart() {
+      seats.forEach(disconnect);
+      runs += 1;
+      authority = decide(Match.resume(game, authority.match.save()), runs);
+      seats.forEach(connect);
     },
     play(seconds, watch) {
       const end = now + seconds * 1000;

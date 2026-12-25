@@ -100,6 +100,30 @@ already left. In between it slides. This needs to know where entities are, which
 is what `position2` and `position3` say. An entity without one joins the player's
 moment when their systems change it.
 
+## The server
+
+`serveMatch` from `@air-jam/engine/node` decides one match on this machine, and
+`joinMatch` from `@air-jam/engine/join` is a page's session to it:
+
+```ts
+const server = await serveMatch(arena, { port: 4100 });
+const session = joinMatch(arena, "ws://localhost:4100", { name: "Ana", seat });
+```
+
+`seat` is a secret the page keeps, made by `newSeatKey`. Whoever has it has the
+seat, so a lost connection or a reloaded page comes back to the same place. A page
+connects again by itself and shows the last picture meanwhile. A seat waits a
+minute for its player, then it is free and the lead passes on.
+
+`save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
+goes on from there: the world, the clock, the seats, the chance and the past that
+aiming looks back on. A save made by a version of the game that declares other data
+is refused. The text holds the match's secret, so it belongs where players cannot
+read it.
+
+The recording of a served match reaches back between one and two minutes, from a
+save on the way, so a long match costs no more memory than a short one.
+
 ## Measuring feel
 
 `pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one

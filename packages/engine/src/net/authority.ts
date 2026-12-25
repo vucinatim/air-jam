@@ -3,11 +3,11 @@ import type { Game } from "../game";
 import type { StepControls } from "../input";
 import {
   controlsAtRest,
-  Match,
   type Answer,
-  type MatchOptions,
+  type Match,
   type SentCommand,
 } from "../match";
+import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
 import { KEPT_SNAPSHOTS, SNAPSHOT_STEPS } from "../view";
 import type { Player } from "../world";
@@ -29,6 +29,9 @@ const MAX_STEPS_AHEAD = 180;
 const MAX_PRESS_LATE_STEPS = 30;
 /** Commands of one player waiting for the next step. */
 const MAX_COMMANDS_WAITING = 32;
+/** Without word from a player for this long they are told only so often. */
+const UNHEARD_STEPS = 90;
+const UNHEARD_EVERY_STEPS = 16;
 /** Steps taken at once after a pause of the machine; the rest of the pause is dropped. */
 const MAX_STEPS_AT_ONCE = 15;
 
@@ -54,6 +57,8 @@ class Seat {
   commands: { number: number; sent: SentCommand }[] = [];
   answers: { tick: number; number: number; answer: Answer }[] = [];
   readonly known = new Map<number, Knowledge>();
+  page: number | null = null;
+  toldAt = 0;
 
   constructor(public player: Player) {}
 }
@@ -62,8 +67,11 @@ class Seat {
 export interface Connection {
   /** Hands over a message that arrived now. A malformed one throws, and its sender should be cut off. */
   receive(message: Uint8Array, now: number): void;
-  /** The connection ended. The seat stays until `leave`. */
-  closed(): void;
+  /**
+   * The connection ended. The seat stays until `leave`. Returns whether the
+   * player is gone, which they are not when they came back on a newer one.
+   */
+  closed(): boolean;
 }
 
 /**
@@ -71,55 +79,80 @@ export interface Connection {
  * match on the clock it is given and tells each player what they may know.
  */
 export class Authority {
-  readonly match: Match;
+  readonly game: Game;
+  private readonly fingerprint: number;
   private readonly seats = new Map<PlayerId, Seat>();
   private readonly atRest: StepControls;
   private readonly writer = new ByteWriter();
   private readonly happenings: Happening[] = [];
+  /** The longest the host has let the match wait between two calls of `advance`. */
+  longestPauseMs = 0;
   private seatsChanged = false;
   private startedAt: number | null = null;
   private now = 0;
 
   constructor(
-    readonly game: Game,
-    options: MatchOptions,
+    readonly match: Match,
+    /** A random number of the host's, new for every run even of the same match. */
+    private readonly run: number,
     /** Hears of every mistake in the game's own code. */
     private readonly onFault: (fault: GameFault) => void = () => {},
   ) {
-    this.match = new Match(game, options);
-    this.atRest = controlsAtRest(game);
+    this.game = match.game;
+    this.atRest = controlsAtRest(match.game);
+    this.fingerprint = fingerprintOf(match.game);
+    // Everyone seated before a restart keeps their seat and may come back to it.
+    for (const player of match.world.players)
+      this.seats.set(player.id, new Seat({ ...player, connected: false }));
+    this.seatsChanged = this.seats.size > 0;
+  }
+
+  get players(): readonly Player[] {
+    return [...this.seats.values()].map(({ player }) => player);
   }
 
   /** Seats a player, or takes them back, on a new connection. Who they are is the room's to say. */
-  connect(player: Omit<Player, "connected">, link: Link): Connection {
+  connect({ id, name }: Pick<Player, "id" | "name">, link: Link): Connection {
+    const leads = !this.players.some(({ leader }) => leader);
     const seat =
-      this.seats.get(player.id) ?? new Seat({ ...player, connected: true });
-    this.seats.set(player.id, seat);
-    seat.player = { ...player, connected: true };
+      this.seats.get(id) ??
+      new Seat({ id, name, leader: leads, connected: true });
+    this.seats.set(id, seat);
+    seat.player = { ...seat.player, name, connected: true };
     seat.link = link;
-    // A new connection may be a new page that has nothing yet.
-    seat.confirmed = 0;
-    seat.waiting.clear();
-    seat.stepsReceived = 0;
-    seat.commandsSeen = 0;
+    seat.heardAt = null;
     this.seatsChanged = true;
     return {
       receive: (message, now) => {
         if (seat.link !== link) return;
+        if (this.match.broken) return this.tellBroken(link);
         this.receive(seat, readClientMessage(message, this.game), now);
       },
       closed: () => {
-        if (seat.link !== link) return;
+        if (seat.link !== link) return false;
         seat.link = null;
         seat.player = { ...seat.player, connected: false };
         this.seatsChanged = true;
+        return true;
       },
     };
   }
 
-  /** Frees a seat for good. */
+  /** Frees a seat for good. The lead passes on to whoever has been there longest. */
   leave(player: PlayerId): void {
-    this.seatsChanged = this.seats.delete(player) || this.seatsChanged;
+    const seat = this.seats.get(player);
+    if (!seat) return;
+    this.seats.delete(player);
+    this.seatsChanged = true;
+    const [next] = this.seats.values();
+    if (seat.player.leader && next)
+      next.player = { ...next.player, leader: true };
+  }
+
+  /** How long the host may rest before a step is due. */
+  msToNextStep(now: number): number {
+    const steps = this.match.world.tick + 1 - this.exactTick(now);
+    return Math.max(0, (steps * 1000) / this.game.stepsPerSecond);
   }
 
   controlsReport(player: PlayerId): ControlsReport | undefined {
@@ -128,6 +161,8 @@ export class Authority {
 
   /** Takes every step due by `now`, in milliseconds of the host's clock. */
   advance(now: number): void {
+    if (this.startedAt !== null)
+      this.longestPauseMs = Math.max(this.longestPauseMs, now - this.now);
     this.now = now;
     const stepMs = 1000 / this.game.stepsPerSecond;
     this.startedAt ??= now - this.match.world.tick * stepMs;
@@ -138,7 +173,11 @@ export class Authority {
         (due - this.match.world.tick - MAX_STEPS_AT_ONCE) * stepMs;
     while (this.match.world.tick + 1 <= this.exactTick(now)) {
       this.step();
-      if (this.match.broken) return this.tellBroken();
+      if (this.match.broken) {
+        for (const { link } of this.seats.values())
+          if (link) this.tellBroken(link);
+        return;
+      }
       if (this.match.world.tick % SNAPSHOT_STEPS === 0) this.sendSnapshots();
     }
   }
@@ -153,6 +192,15 @@ export class Authority {
   private receive(seat: Seat, message: ClientMessage, now: number): void {
     const exact = this.exactTick(now);
     const done = this.match.world.tick;
+    if (seat.page !== message.page) {
+      // A page that has nothing yet, and counts its commands from the start.
+      seat.page = message.page;
+      seat.confirmed = 0;
+      seat.waiting.clear();
+      seat.stepsReceived = 0;
+      seat.commandsSeen = 0;
+      seat.answers = [];
+    }
     seat.echo = message.sentAt;
     seat.heardAt = now;
     if (message.confirmed <= done)
@@ -244,6 +292,14 @@ export class Authority {
     for (const [id, seat] of this.seats) {
       if (!seat.link || seat.heardAt === null || seat.link.congested())
         continue;
+      // Someone who has confirmed nothing for a while is told less often: each
+      // snapshot is then a whole one, and most likely waits behind the last.
+      if (
+        world.tick - seat.confirmed > UNHEARD_STEPS &&
+        world.tick - seat.toldAt < UNHEARD_EVERY_STEPS
+      )
+        continue;
+      seat.toldAt = world.tick;
       const knowledge = knowledgeOf(world, id);
       seat.known.set(world.tick, knowledge);
       for (const tick of seat.known.keys())
@@ -263,7 +319,9 @@ export class Authority {
         tick: world.tick,
         baseline,
         you: id,
+        run: this.run,
         seed: options.seed,
+        fingerprint: this.fingerprint,
         echo: seat.echo,
         heldMs: this.now - seat.heardAt,
         stepsReceived: seat.stepsReceived,
@@ -280,10 +338,9 @@ export class Authority {
     }
   }
 
-  private tellBroken(): void {
+  private tellBroken(link: Link): void {
     const writer = this.writer.start();
     writeBroken(writer, this.match.broken!.message);
-    const message = writer.finish();
-    for (const { link } of this.seats.values()) link?.send(message);
+    link.send(writer.finish());
   }
 }

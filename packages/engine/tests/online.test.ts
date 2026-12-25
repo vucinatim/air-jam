@@ -236,4 +236,43 @@ describe("an online match", () => {
     frames(120);
     expect(report.roundTripMs).toBeGreaterThan(140);
   });
+
+  it("brings a player back to where they were after a lost line and a restarted server", async () => {
+    const match = pretendMatch(ballArena, {
+      bots: [ballChaser(), ballChaser()],
+      network: networkProfiles.far,
+      seed: 8,
+    });
+    const [ana, bor] = [match.clients.get(1)!, match.clients.get(2)!];
+    const mine = (client: typeof ana) =>
+      client.world
+        .each(Body, Fighter)
+        .find(({ owner }) => owner === client.me)!;
+    match.play(3);
+    const { id } = mine(ana);
+
+    match.disconnect(1);
+    match.play(1.5);
+    expect(ana.status.phase).toBe("reconnecting");
+    expect(bor.world.player(1)?.connected).toBe(false);
+    match.reconnect(1);
+    match.play(1);
+    expect(ana.status.phase).toBe("playing");
+    expect(mine(ana).id).toBe(id);
+
+    const { tick } = match.authority.match.world;
+    match.restart();
+    expect(match.authority.match.world.tick).toBe(tick);
+    match.play(2);
+    expect([ana.status.phase, bor.status.phase]).toEqual([
+      "playing",
+      "playing",
+    ]);
+    expect(mine(ana).id).toBe(id);
+    expect(ana.report.aheadSteps).toBeLessThan(30);
+    const decided = match.authority.match;
+    expect(replay(ballArena, decided.recording()).world.hash()).toBe(
+      decided.world.hash(),
+    );
+  });
 });

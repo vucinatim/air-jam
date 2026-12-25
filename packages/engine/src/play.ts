@@ -17,6 +17,12 @@ export type SessionStatus =
   /** Waiting to hear from the match for the first time. */
   | { readonly phase: "joining" }
   | { readonly phase: "playing" }
+  /** The connection is lost and being made again; the last picture stays. */
+  | { readonly phase: "reconnecting" }
+  /** The server let nobody more in, or not this page. */
+  | { readonly phase: "refused"; readonly reason: string }
+  /** This page has another version of the game than the match; loading it again helps. */
+  | { readonly phase: "outdated" }
   /** The game's own code broke; the last good world stays readable. */
   | { readonly phase: "broken"; readonly reason: string };
 

@@ -21,6 +21,11 @@ export class PastWorlds {
     return this.worlds.find((world) => world.tick === tick) ?? null;
   }
 
+  /** The worlds kept from a step on, oldest first. */
+  since(tick: number): readonly World[] {
+    return this.worlds.filter((world) => world.tick >= tick);
+  }
+
   /** A world to fill in and hand to `add`. */
   blank(): World {
     return this.spare.pop() ?? new World(this.game);

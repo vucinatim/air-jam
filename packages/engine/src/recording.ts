@@ -20,11 +20,15 @@ interface RecordedStep {
 }
 
 /** Everything that reached a match, as plain JSON. */
-export interface Recording extends MatchOptions {
+export interface Recording {
   readonly version: 1;
   readonly game: string;
   readonly stepsPerSecond: number;
-  /** Steps taken, counting one that broke the match. */
+  readonly seed: number;
+  readonly secret: string;
+  /** The saved match the steps begin from, in base64; null from the very start. */
+  readonly start: string | null;
+  /** The last step taken, counting one that broke the match. */
   readonly ticks: number;
   /** The hash of the world the recording ended with. */
   readonly hash: number;
@@ -37,8 +41,15 @@ const sameControls = (one: StepControls, other: StepControls): boolean =>
 /** A copy as the recording will hold it, untouched by what the caller does next. */
 const kept = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+interface Stretch {
+  readonly start: Uint8Array | null;
+  readonly from: number;
+  readonly steps: RecordedStep[];
+}
+
 export class Recorder {
-  private readonly steps: RecordedStep[] = [];
+  /** At most two when only the latest steps are kept: one filling, one full. */
+  private stretches: Stretch[] = [{ start: null, from: 0, steps: [] }];
   private readonly held = new Map<PlayerId, StepControls>();
   private ticks = 0;
 
@@ -46,6 +57,25 @@ export class Recorder {
     private readonly game: Game,
     private readonly options: MatchOptions,
   ) {}
+
+  /** Whether the stretch being filled is as long as the recording has to reach back. */
+  isFull(tick: number): boolean {
+    const { recordSteps } = this.options;
+    return (
+      recordSteps !== undefined &&
+      tick - this.stretches.at(-1)!.from >= recordSteps
+    );
+  }
+
+  /** Begins a new stretch at a saved match and forgets all but the one before. */
+  startFrom(start: Uint8Array, from: number): void {
+    const last = this.stretches.at(-1)!;
+    this.stretches = [
+      ...(last.from < this.ticks ? [last] : []),
+      { start, from, steps: [] },
+    ];
+    this.held.clear();
+  }
 
   record(
     tick: number,
@@ -72,21 +102,33 @@ export class Recorder {
       ...(seen?.size && { seen: Object.fromEntries(seen) }),
       ...(commands?.length && { commands: kept(commands) }),
     };
-    if (Object.keys(step).length > 1) this.steps.push(step);
+    if (Object.keys(step).length > 1) this.stretches.at(-1)!.steps.push(step);
   }
 
   recording(world: World): Recording {
+    const [{ start }] = this.stretches;
     return {
       version: 1,
       game: this.game.name,
       stepsPerSecond: this.game.stepsPerSecond,
-      ...this.options,
+      seed: this.options.seed,
+      secret: this.options.secret,
+      start: start && toBase64(start),
       ticks: this.ticks,
       hash: world.hash(),
-      steps: [...this.steps],
+      steps: this.stretches.flatMap(({ steps }) => steps),
     };
   }
 }
+
+const toBase64 = (bytes: Uint8Array): string => {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text);
+};
+
+const fromBase64 = (text: string): Uint8Array =>
+  Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 
 /**
  * Plays a recording again and returns the match at its end. A game that does
@@ -100,11 +142,14 @@ export const replay = (game: Game, recording: Recording): Match => {
     throw new Error(
       `This is a recording of ${recording.game}, not ${game.name}.`,
     );
-  const { seed, secret } = recording;
-  const match = new Match(game, { seed, secret });
+  const { seed, secret, start } = recording;
+  const match =
+    start === null
+      ? new Match(game, { seed, secret })
+      : Match.resume(game, fromBase64(start));
   const controls = new Map<PlayerId, StepControls>();
   let next = 0;
-  for (let tick = 1; tick <= recording.ticks; tick += 1) {
+  for (let tick = match.world.tick + 1; tick <= recording.ticks; tick += 1) {
     const recorded =
       recording.steps[next]?.tick === tick ? recording.steps[next] : null;
     if (recorded) next += 1;

@@ -1,0 +1,17 @@
+import { z } from "zod";
+
+/** The first message on a connection: who is there, and the key to the seat they had. */
+export const helloSchema = z
+  .object({
+    /** A secret of this page's own; whoever has it has the seat. */
+    seat: z.string().min(22).max(100),
+    name: z.string().trim().min(1).max(40),
+  })
+  .strict();
+
+export type Hello = z.infer<typeof helloSchema>;
+
+export const closeCodes = {
+  full: 4001,
+  misbehaved: 4002,
+} as const;

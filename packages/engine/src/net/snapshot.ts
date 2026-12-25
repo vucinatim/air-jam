@@ -56,6 +56,19 @@ export const knowledgeOf = (world: World, player: PlayerId): Knowledge => {
   return { capacity, entities, data };
 };
 
+/** Knowing all there is, as the authority does and a saved match has to. */
+export const everything = (world: World): Knowledge => {
+  const { capacity, stores } = world;
+  const entities = new Uint8Array(capacity);
+  const data = new Uint8Array(capacity * stores.length);
+  stores.forEach((store, index) => {
+    if (store.has) data.set(store.has.array, index * capacity);
+    else data[index * capacity] = 1;
+  });
+  for (const slot of world.living()) entities[slot] = 1;
+  return { capacity, entities, data };
+};
+
 /** The slot argument that means the world's facts rather than an entity. */
 const FACTS = -1;
 

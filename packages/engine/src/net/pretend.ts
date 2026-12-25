@@ -53,16 +53,11 @@ export class PretendNetwork {
   link(
     profileNow: () => NetworkProfile,
     receive: (message: Uint8Array, now: number) => void,
-  ): Link & { readonly bytes: number } {
+  ): Link {
     let lastArrival = 0;
-    let bytes = 0;
     return {
-      get bytes() {
-        return bytes;
-      },
       congested: () => false,
       send: (message) => {
-        bytes += message.byteLength;
         const profile = profileNow();
         // Most messages are near the best delay and a few well past it.
         const travel = () =>

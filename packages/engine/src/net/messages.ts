@@ -22,6 +22,8 @@ export interface NumberedCommand {
 
 /** Everything a client says, said again until the authority confirms it. */
 export interface ClientMessage {
+  /** Drawn at random by each page, so a reloaded one is not taken for the old. */
+  readonly page: number;
   /** The client's own clock, echoed back to measure the round trip. */
   readonly sentAt: number;
   /** The newest snapshot it has. */
@@ -51,6 +53,7 @@ export const writeClientMessage = (
   message: ClientMessage,
 ): void => {
   writer.u8(CLIENT_MESSAGE);
+  writer.u32(message.page);
   writer.u32(message.sentAt >>> 0);
   writer.u32(message.confirmed);
   writer.u8(message.steps.length);
@@ -81,6 +84,7 @@ export const readClientMessage = (
   const reader = new ByteReader(bytes);
   if (reader.u8() !== CLIENT_MESSAGE)
     throw new RangeError("Not a client's message.");
+  const page = reader.u32();
   const sentAt = reader.u32();
   const confirmed = reader.u32();
   const stepCount = reader.u8();
@@ -106,7 +110,7 @@ export const readClientMessage = (
     if (!command) throw new RangeError("There is no such command.");
     commands.push({ number, name: command.name, payload: reader.json() });
   }
-  return { sentAt, confirmed, steps, commands };
+  return { page, sentAt, confirmed, steps, commands };
 };
 
 /** What comes with every snapshot besides the world. */
@@ -115,7 +119,12 @@ export interface SnapshotHeader {
   /** The snapshot this one is the difference from; 0 for none. */
   readonly baseline: number;
   readonly you: PlayerId;
+  /** Drawn at random by each run of the authority: one restarted from a save begins anew. */
+  readonly run: number;
+  /** Told, like the fingerprint, only with a snapshot that has no baseline. */
   readonly seed: number;
+  /** See `fingerprintOf`: the client must be the same version of the game. */
+  readonly fingerprint: number;
   /** The client's clock in its latest message, and the milliseconds since that arrived. */
   readonly echo: number;
   readonly heldMs: number;
@@ -146,7 +155,11 @@ export const writeSnapshotHeader = (
   writer.u32(header.tick);
   writer.u32(header.baseline);
   writer.u8(header.you);
-  writer.u32(header.seed);
+  writer.u32(header.run);
+  if (header.baseline === 0) {
+    writer.u32(header.seed);
+    writer.u32(header.fingerprint);
+  }
   writer.u32(header.echo);
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
   writer.u32(header.stepsReceived);
@@ -194,11 +207,16 @@ export const readAuthorityMessage = (
   if (kind !== SNAPSHOT_MESSAGE)
     throw new RangeError("Not an authority's message.");
   const tick = reader.u32();
+  const baseline = reader.u32();
+  const you = reader.u8();
+  const run = reader.u32();
   const start = {
     tick,
-    baseline: reader.u32(),
-    you: reader.u8(),
-    seed: reader.u32(),
+    baseline,
+    you,
+    run,
+    seed: baseline === 0 ? reader.u32() : 0,
+    fingerprint: baseline === 0 ? reader.u32() : 0,
     echo: reader.u32(),
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
