@@ -3,7 +3,7 @@ import type {
   AirJamButtonControl,
   AirJamControl,
   AirJamInput,
-} from "./input";
+} from "@air-jam/engine/input";
 
 /** A `KeyboardEvent.code`, such as `"KeyW"`, `"ArrowUp"` or `"Space"`. */
 export type AirJamKeyCode = string;

@@ -1,5 +1,5 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import { z } from "zod";
-import type { AirJamInput } from "../core/input";
 import type {
   AirJamInputBindings,
   AirJamKeyboardLayout,

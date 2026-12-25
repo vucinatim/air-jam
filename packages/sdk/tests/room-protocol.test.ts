@@ -1,6 +1,6 @@
+import type { AirJamInput, AirJamInputState } from "@air-jam/engine/input";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { AirJamInput, AirJamInputState } from "../src/core/input";
 import {
   applyStatePatch,
   applyWeighedStatePatch,

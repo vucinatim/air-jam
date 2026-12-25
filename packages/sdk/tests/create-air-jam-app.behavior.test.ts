@@ -1,3 +1,4 @@
+import { defineAirJamInput, stick } from "@air-jam/engine/input";
 import { resolveRuntimeTopology } from "@air-jam/sdk/runtime-topology";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,7 +7,6 @@ import {
   defineAirJamAgentStores,
 } from "../src/agent/agent-contract";
 import { defineAirJamGame } from "../src/core/game";
-import { defineAirJamInput, stick } from "../src/core/input";
 import { defineAirJamGameMetadata } from "../src/metadata";
 import {
   AIR_JAM_RUNTIME_INSPECTION_KEY,

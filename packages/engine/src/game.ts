@@ -1,0 +1,71 @@
+import type {
+  Command,
+  Component,
+  Facts,
+  GameEvent,
+  Prefab,
+  Rule,
+  System,
+} from "./declarations";
+import type { AirJamInput } from "./input";
+
+export interface GameDeclaration {
+  name: string;
+  /** What each player controls, declared with `defineAirJamInput`. */
+  input: AirJamInput;
+  /** Every component and all facts the game uses. */
+  world: readonly (Component | Facts)[];
+  prefabs?: readonly Prefab[];
+  /** What happens each step, in this order. */
+  systems: readonly (System | Rule)[];
+  commands?: readonly Command[];
+  events?: readonly GameEvent[];
+  stepsPerSecond?: number;
+}
+
+export interface Game extends Required<GameDeclaration> {
+  readonly components: readonly Component[];
+  readonly facts: readonly Facts[];
+}
+
+const requireUnique = (kind: string, names: readonly string[]) => {
+  const twice = names.find((name, index) => names.indexOf(name) !== index);
+  if (twice) throw new Error(`Two ${kind} are named ${twice}.`);
+};
+
+const RESERVED_NAMES = new Set(["id", "owner", "prefab"]);
+
+/** Puts a game together and checks that its parts know each other. */
+export const defineGame = (declaration: GameDeclaration): Game => {
+  const game: Game = {
+    prefabs: [],
+    commands: [],
+    events: [],
+    stepsPerSecond: 60,
+    ...declaration,
+    components: declaration.world.filter((one) => one.type === "component"),
+    facts: declaration.world.filter((one) => one.type === "facts"),
+  };
+  const nameOf = ({ name }: { name: string }) => name;
+  requireUnique("components or facts", game.world.map(nameOf));
+  requireUnique("prefabs", game.prefabs.map(nameOf));
+  requireUnique("systems or rules", game.systems.map(nameOf));
+  requireUnique("commands", game.commands.map(nameOf));
+  requireUnique("events", game.events.map(nameOf));
+  const reserved = game.components.find(({ name }) => RESERVED_NAMES.has(name));
+  if (reserved)
+    throw new Error(`A component cannot be named ${reserved.name}.`);
+  if (game.prefabs.length > 255)
+    throw new Error("A game has at most 255 prefabs.");
+  for (const user of [...game.prefabs, ...game.systems]) {
+    if (user.type === "rule") continue;
+    const missing = user.components.find(
+      (component) => !game.components.includes(component),
+    );
+    if (missing)
+      throw new Error(
+        `The ${user.type} ${user.name} uses ${missing.name}, which the game's world does not list.`,
+      );
+  }
+  return Object.freeze(game);
+};

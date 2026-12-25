@@ -1,3 +1,4 @@
+import { airJamInputDescriptionSchema } from "@air-jam/engine/input";
 import { z } from "zod";
 import {
   agentContractDescriptionSchema,
@@ -6,7 +7,6 @@ import {
 import { airJamGameMetadataSchema } from "../metadata/manifest";
 import { airJamAssetsSchema } from "./assets";
 import type { AirJamGame } from "./game";
-import { airJamInputDescriptionSchema } from "./input";
 import { airJamSettingSchema } from "./settings";
 import { airJamThemeSchema } from "./theme";
 

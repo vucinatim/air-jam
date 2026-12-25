@@ -99,9 +99,10 @@ export default defineConfig([
     },
   },
   {
-    // The room core and its protocol are pure: time comes in as an argument,
+    // The engine, the room core and its protocol are pure: time comes in as an argument,
     // effects go out as values, and every host gets identical behaviour.
     files: [
+      "packages/engine/src/**/*.ts",
       "packages/server/src/room/**/*.ts",
       "packages/sdk/src/protocol/room/**/*.ts",
     ],
@@ -128,11 +129,11 @@ export default defineConfig([
         "error",
         {
           selector: "NewExpression[callee.name='Date']",
-          message: "The room core is given the time; it never reads a clock.",
+          message: "This code is given the time; it never reads a clock.",
         },
         {
           selector: ":function[async=true], AwaitExpression",
-          message: "The room core is synchronous.",
+          message: "This code is synchronous.",
         },
       ],
     },

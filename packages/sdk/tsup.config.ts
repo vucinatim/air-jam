@@ -34,7 +34,15 @@ export default defineConfig((options) => ({
     "src/core.ts",
   ],
   format: ["cjs", "esm"],
-  dts: true, // Generate declaration files
+  // The engine is not published yet, so the packages carry their part of it.
+  noExternal: [/^@air-jam\/engine/],
+  dts: {
+    compilerOptions: {
+      // Both sources are one program while the types are bundled.
+      rootDir: "..",
+      paths: { "@air-jam/engine/*": ["../engine/src/*"] },
+    },
+  },
   clean: !options.watch,
   sourcemap: true,
   esbuildOptions(options) {

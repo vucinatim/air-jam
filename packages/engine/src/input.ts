@@ -226,3 +226,42 @@ export const airJamInputDescriptionSchema = z.record(
       .strict(),
   ]),
 );
+
+/** What a player's controls mean in one step, by control name. */
+export type StepControls = Readonly<
+  Record<string, boolean | number | AirJamVector>
+>;
+
+/**
+ * Turns the controls sources report at any time into what single steps read:
+ * a press becomes true for one step and is neither lost nor doubled, and a
+ * stick that keeps its direction remembers it while centred.
+ */
+export class ControlSampler {
+  /** Presses each button has already turned into a step. */
+  private readonly consumed = new Map<string, number>();
+  private readonly kept = new Map<string, AirJamVector>();
+
+  constructor(private readonly input: AirJamInput) {}
+
+  sample(state: AirJamInputState): StepControls {
+    const values: Record<string, boolean | number | AirJamVector> = {};
+    for (const control of Object.values(this.input)) {
+      const value = state[control.name];
+      if (control.kind === "button") {
+        const { down, presses } = value as AirJamButtonState;
+        const consumed = this.consumed.get(control.name) ?? 0;
+        const pressed = presses > consumed;
+        this.consumed.set(control.name, pressed ? consumed + 1 : consumed);
+        values[control.name] =
+          control.mode === "pressed" ? pressed : down || pressed;
+      } else if (control.kind === "stick" && control.keepDirection) {
+        const vector = value as AirJamVector;
+        if (vector.x !== 0 || vector.y !== 0)
+          this.kept.set(control.name, vector);
+        values[control.name] = this.kept.get(control.name) ?? vector;
+      } else values[control.name] = value as number | AirJamVector;
+    }
+    return values;
+  }
+}

@@ -1,6 +1,6 @@
+import { axis, button, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { expect, it } from "vitest";
 import { HostInput } from "../src/core/host-input";
-import { axis, button, defineAirJamInput, stick } from "../src/core/input";
 
 const shipInput = defineAirJamInput({
   move: stick(),
