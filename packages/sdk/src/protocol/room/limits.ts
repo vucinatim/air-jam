@@ -18,7 +18,7 @@ const roomLimitsShape = {
   /** One phone's whole control state; a host input record states its length in one byte. */
   inputBytes: count.max(255),
   inputsPerSecond: count,
-  /** The most a channel's document, or any one state frame, may weigh. */
+  /** The most a channel's document may weigh; see `stateWeight`. */
   stateBytes: count,
   statesPerSecond: count,
   /** The most any other text frame may weigh. */
@@ -36,8 +36,12 @@ const roomLimitsShape = {
 /** Limits as configured: a field this release does not know is a mistake. */
 export const roomLimitsSchema = z.strictObject(roomLimitsShape);
 
-/** Limits as a room states them in its welcome, where a newer room may add fields. */
-export const roomLimitsWireSchema = z.object(roomLimitsShape);
+/** Limits as a room states them in its welcome, where a newer room may add fields and allow more. */
+export const roomLimitsWireSchema = z.object({
+  ...roomLimitsShape,
+  seats: count,
+  inputBytes: count,
+});
 
 export type RoomLimits = z.infer<typeof roomLimitsSchema>;
 

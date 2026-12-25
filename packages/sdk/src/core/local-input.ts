@@ -227,38 +227,30 @@ export class GamepadSource {
 
 /** One change a local source makes to a seat, sent to the seat's phone. */
 export const localInputOperationSchema = z.discriminatedUnion("op", [
-  z
-    .object({
-      op: z.literal("press"),
-      control: z.string(),
-      hold: z.number().int(),
-    })
-    .strict(),
-  z
-    .object({
-      op: z.literal("hold"),
-      control: z.string(),
-      value: z.number().min(-1).max(1),
-      hold: z.number().int(),
-    })
-    .strict(),
-  z.object({ op: z.literal("release"), hold: z.number().int() }).strict(),
-  z
-    .object({
-      op: z.literal("set"),
-      control: z.string(),
-      value: z.union([
-        z.number().min(-1).max(1),
-        z
-          .object({
-            x: z.number().min(-1).max(1),
-            y: z.number().min(-1).max(1),
-          })
-          .strict(),
-      ]),
-    })
-    .strict(),
-  z.object({ op: z.literal("release-all") }).strict(),
+  z.object({
+    op: z.literal("press"),
+    control: z.string(),
+    hold: z.number().int(),
+  }),
+  z.object({
+    op: z.literal("hold"),
+    control: z.string(),
+    value: z.number().min(-1).max(1),
+    hold: z.number().int(),
+  }),
+  z.object({ op: z.literal("release"), hold: z.number().int() }),
+  z.object({
+    op: z.literal("set"),
+    control: z.string(),
+    value: z.union([
+      z.number().min(-1).max(1),
+      z.object({
+        x: z.number().min(-1).max(1),
+        y: z.number().min(-1).max(1),
+      }),
+    ]),
+  }),
+  z.object({ op: z.literal("release-all") }),
 ]);
 export type LocalInputOperation = z.infer<typeof localInputOperationSchema>;
 

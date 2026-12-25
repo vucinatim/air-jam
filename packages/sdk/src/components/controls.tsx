@@ -347,6 +347,15 @@ export const Stick = ({
     input.set(control.name, CENTRE);
     setActive(false);
   }, [disabled, input, control.name]);
+  // A stick taken off the screen under a thumb hears no pointer leave.
+  useEffect(
+    () => () => {
+      if (pointer.current === null) return;
+      pointer.current = null;
+      input.set(control.name, CENTRE);
+    },
+    [input, control.name],
+  );
   const marker = "pointer-events-none absolute size-0";
   return (
     <div

@@ -91,10 +91,7 @@ export class HostInput {
     const now = this.now();
     const changes: AirJamInputChange[] = [];
     for (const [controllerId, lease] of this.leases)
-      if (!lease.released && now >= lease.deadline) {
-        lease.released = true;
-        this.setState(controllerId, completeInputState(this.declaration, {}));
-      }
+      if (!lease.released && now >= lease.deadline) this.release(controllerId);
     for (const [controllerId, seat] of this.seats) {
       seat.values = this.applyMeanings(seat);
       const sampled = JSON.stringify(seat.state);
@@ -105,6 +102,15 @@ export class HostInput {
     return changes;
   }
 
+  /** Lets go of everything the seat holds; its presses stay counted and a lease on it stays. */
+  release(controllerId: string): void {
+    const lease = this.leases.get(controllerId);
+    if (lease) lease.released = true;
+    const seat = this.seats.get(controllerId);
+    if (seat) seat.state = this.letGo(seat.state);
+  }
+
+  /** Forgets a seat that left the room. */
   clearInput(controllerId: string): void {
     this.seats.delete(controllerId);
     this.leases.delete(controllerId);
@@ -137,18 +143,16 @@ export class HostInput {
     if (!parsed.success) return false;
     const now = this.now();
     const lease = this.leases.get(controllerId);
+    if (!lease || lease.released || now >= lease.deadline)
+      this.release(controllerId);
     const previous =
-      lease && !lease.released && now < lease.deadline
-        ? (this.seats.get(controllerId)?.state ?? null)
-        : null;
+      this.seats.get(controllerId)?.state ??
+      completeInputState(this.declaration, {});
     this.leases.set(controllerId, { deadline: now + ttlMs, released: false });
-    this.setState(
-      controllerId,
-      completeInputState(
-        this.declaration,
-        agentValuesToInputState(previous, parsed.data),
-      ),
-    );
+    this.setState(controllerId, {
+      ...this.letGo(previous),
+      ...agentValuesToInputState(previous, parsed.data),
+    });
     return true;
   }
 
@@ -159,12 +163,24 @@ export class HostInput {
 
   releaseLeasedInput(controllerId: string): void {
     this.leases.set(controllerId, { deadline: 0, released: true });
-    this.setState(controllerId, completeInputState(this.declaration, {}));
+    this.release(controllerId);
   }
 
   clearLeasedInputs(): void {
     for (const controllerId of this.leases.keys())
       this.releaseLeasedInput(controllerId);
+  }
+
+  /** The same presses with every control released or centred. */
+  private letGo(state: AirJamInputState): AirJamInputState {
+    const released = completeInputState(this.declaration, {});
+    for (const { kind, name } of Object.values(this.declaration))
+      if (kind === "button")
+        released[name] = {
+          down: false,
+          presses: (state[name] as AirJamButtonState).presses,
+        };
+    return released;
   }
 
   private setState(controllerId: string, state: AirJamInputState): void {
@@ -188,9 +204,7 @@ export class HostInput {
       const state = seat.state[control.name];
       if (control.kind === "button") {
         const { down, presses } = state as AirJamButtonState;
-        let consumed = seat.consumed.get(control.name) ?? 0;
-        // A source that restarted counts presses from zero again.
-        if (presses < consumed) consumed = 0;
+        const consumed = seat.consumed.get(control.name) ?? 0;
         const pressed = presses > consumed;
         seat.consumed.set(control.name, pressed ? consumed + 1 : consumed);
         values[control.name] =

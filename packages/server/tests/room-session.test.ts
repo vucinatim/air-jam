@@ -7,6 +7,7 @@ import {
 import {
   createLoopbackConnector,
   createPortConnector,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   HostRoomSession,
   PhoneInputLane,
   PhoneRoomSession,
@@ -15,7 +16,10 @@ import {
   type PhoneSessionOptions,
 } from "@air-jam/sdk/room-session";
 import { describe, expect, it } from "vitest";
-import { createMasterKeyRoomGate } from "../src/room/gate.js";
+import {
+  createMasterKeyRoomGate,
+  createOpenRoomGate,
+} from "../src/room/gate.js";
 import {
   createNetwork,
   createRooms,
@@ -90,7 +94,11 @@ describe("room sessions over a loopback room", () => {
     player.sendInput(controlsAt(0.5, 1, true));
     host.publish("game", { phase: "playing", scores: { p1: 0 } });
     await clock.advance(20);
-    expect(inputs).toEqual([{ seat: "p1", state: controlsAt(0.5, 1, true) }]);
+    // Joining sends the untouched controls, then the change.
+    expect(inputs).toEqual([
+      { seat: "p1", state: controlsAt(0, 0, false) },
+      { seat: "p1", state: controlsAt(0.5, 1, true) },
+    ]);
     expect(player.channel("game")).toEqual({
       phase: "playing",
       scores: { p1: 0 },
@@ -318,7 +326,7 @@ describe("room sessions over a loopback room", () => {
     expect(lane.due(16, 100)).toBe(100);
   });
 
-  it("counts a phone's first press once after it reloads while the host is away", async () => {
+  it("plays no press made while the host was away, and each one after, though the phone reloaded meanwhile", async () => {
     const { clock, network, host, join } = await openRoom();
     const presses: number[] = [];
     host.on("input", ({ state }) =>
@@ -336,7 +344,68 @@ describe("room sessions over a loopback room", () => {
     reloaded.sendInput(controlsAt(0, 1, true));
     await clock.advance(1_000);
     expect(host.status).toEqual({ phase: "open" });
-    expect(presses.at(-1)).toBe(1);
+    expect(presses.at(-1)).toBe(50);
+    reloaded.sendInput(controlsAt(0, 2, true));
+    await clock.advance(20);
+    expect(presses.at(-1)).toBe(51);
+  });
+
+  it.each([
+    { awayMs: 1_000, played: 3 },
+    { awayMs: 8_000, played: 1 },
+  ])(
+    "plays taps made while a phone was away only when it is soon back: $awayMs ms",
+    async ({ awayMs, played }) => {
+      const { clock, network, host, join } = await openRoom();
+      let presses = 0;
+      host.on("input", ({ state }) => {
+        presses = (state.jump as { presses: number }).presses;
+      });
+      const player = join();
+      player.sendInput(controlsAt(0, 1));
+      await clock.advance(20);
+      expect(presses).toBe(1);
+
+      network.down = true;
+      network.links.at(-1)?.break();
+      player.sendInput(controlsAt(0, 3));
+      await clock.advance(awayMs);
+      network.down = false;
+      await clock.advance(5_000);
+      expect(presses).toBe(played);
+
+      player.sendInput(controlsAt(0, 4));
+      await clock.advance(20);
+      expect(presses).toBe(played + 1);
+    },
+  );
+
+  it("plays a tap from a phone that returns after the screen only once the phone's controls have come back", async () => {
+    const { clock, network, host, join } = await openRoom();
+    let presses = 0;
+    host.on("input", ({ state }) => {
+      presses = (state.jump as { presses: number }).presses;
+    });
+    const player = join();
+    player.sendInput(controlsAt(0, 1));
+    await clock.advance(20);
+
+    network.down = true;
+    network.links.at(-1)?.break();
+    await clock.advance(1_000);
+    network.links[0]?.break();
+    network.down = false;
+    await clock.advance(300);
+    expect(host.status.phase).toBe("open");
+    expect(player.status.phase).toBe("reconnecting");
+    player.sendInput(controlsAt(0, 2));
+    await clock.advance(5_000);
+    expect(player.status.phase).toBe("open");
+    expect(presses).toBe(1);
+
+    player.sendInput(controlsAt(0, 3));
+    await clock.advance(20);
+    expect(presses).toBe(2);
   });
 
   it("does not take back a channel dropped while the host's link was down", async () => {
@@ -356,6 +425,58 @@ describe("room sessions over a loopback room", () => {
     );
   });
 
+  it("keeps the room when a game answers, signals or asks with more than a frame holds", async () => {
+    const { clock, host, join } = await openRoom();
+    const asked: unknown[] = [];
+    host.on("request", (request) => {
+      asked.push(request.name);
+      host.respond(request.seat, request.id, "x".repeat(9_000));
+    });
+    const player = join();
+    await clock.advance();
+
+    host.signal("toast", "x".repeat(9_000));
+    const large = player.request("game", "draw", "x".repeat(9_000));
+    const answered = player.request("game", "look");
+    await clock.advance(DEFAULT_REQUEST_TIMEOUT_MS);
+    await expect(large).resolves.toEqual({ status: "unconfirmed" });
+    await expect(answered).resolves.toEqual({ status: "unconfirmed" });
+    expect(asked).toEqual(["look"]);
+    expect(host.status).toEqual({ phase: "open" });
+    expect(player.status).toEqual({ phase: "open" });
+  });
+
+  it("measures what waited for the room by the limits the room states", async () => {
+    const clock = new ManualClock();
+    const limits = { ...DEFAULT_ROOM_LIMITS, frameBytes: 512, stateBytes: 512 };
+    const rooms = createRooms(clock, createOpenRoomGate(limits));
+    const common = { connector: createLoopbackConnector(rooms), clock };
+    const host = new HostRoomSession({ ...common, key: HOST_KEY, seats: 4 });
+    host.publish("heavy", { text: "x".repeat(600) });
+    host.publish("light", { round: 1 });
+    await clock.advance(1_000);
+    expect(host.status).toEqual({ phase: "open" });
+
+    const asked: string[] = [];
+    host.on("request", ({ seat, id, name }) => {
+      asked.push(name);
+      host.respond(seat, id, null);
+    });
+    const player = new PhoneRoomSession({
+      ...common,
+      key: PHONE_KEY,
+      code: host.code ?? "",
+    });
+    const large = player.request("game", "draw", "x".repeat(600));
+    const small = player.request("game", "look");
+    await clock.advance();
+    await expect(large).resolves.toEqual({ status: "unconfirmed" });
+    await expect(small).resolves.toEqual({ status: "answered", result: null });
+    expect(asked).toEqual(["look"]);
+    expect(player.status).toEqual({ phase: "open" });
+    expect([...player.documents().keys()]).toEqual(["light"]);
+  });
+
   it("holds input behind a stalled link and sends only the latest once it drains", async () => {
     const { clock, network, join } = await openRoom();
     const player = join();
@@ -365,16 +486,17 @@ describe("room sessions over a loopback room", () => {
     const inputFrames = () =>
       link.sent.filter((data): data is Uint8Array => typeof data !== "string");
 
+    const joined = inputFrames().length;
     link.stalled = true;
     for (let presses = 1; presses <= 5; presses += 1) {
       player.sendInput(controlsAt(0, presses, presses % 2 === 1));
       await clock.advance(50);
     }
-    expect(inputFrames()).toHaveLength(0);
+    expect(inputFrames()).toHaveLength(joined);
 
     link.stalled = false;
     await clock.advance(16);
-    expect(inputFrames()).toEqual([
+    expect(inputFrames().slice(joined)).toEqual([
       encodePhoneInputFrame(
         encodeInputPayload(controls, controlsAt(0, 5, true)),
       ),
@@ -419,6 +541,91 @@ describe("room sessions over a loopback room", () => {
     await clock.advance(1_000);
     expect(player.status).toEqual({ phase: "open" });
     expect(player.seat).toBe("p1");
+  });
+
+  it("gives up a link that never opens, at once when the device wakes", async () => {
+    const { clock, network, join } = await openRoom();
+    let dials = 0;
+    let wake = () => {};
+    const player = join(PHONE_KEY, {
+      // The first two attempts reach a network that swallows them.
+      connector: (address, handlers) => {
+        dials += 1;
+        if (dials > 2) return network.connector(address, handlers);
+        return { send: () => {}, buffered: () => false, close: () => {} };
+      },
+      deviceWakeEvents: (callback) => {
+        wake = callback;
+        return () => {};
+      },
+    });
+    await clock.advance(1_000);
+    expect(player.status).toEqual({ phase: "connecting" });
+    wake();
+    expect(dials).toBe(2);
+    await clock.advance(10_000);
+    expect(player.status).toEqual({
+      phase: "reconnecting",
+      attempt: 1,
+      reason: null,
+    });
+    await clock.advance(1_000);
+    expect(player.status).toEqual({ phase: "open" });
+  });
+
+  it("tells a player within moments that a silent link carries nothing, and gives it up no sooner", async () => {
+    const { clock, network, join } = await openRoom();
+    const player = join();
+    const answering: boolean[] = [];
+    player.on("answering", (value) => answering.push(value));
+    await clock.advance(5_000);
+    player.sendInput(controlsAt(0, 1, true));
+    await clock.advance(600);
+    expect(answering).toEqual([]);
+
+    network.links[1]?.mute();
+    await clock.advance(1_000);
+    player.sendInput(controlsAt(0, 2, true));
+    await clock.advance(500);
+    expect(answering).toEqual([false]);
+    await clock.advance(12_000);
+    expect(player.status).toEqual({ phase: "open" });
+    await clock.advance(20_000);
+    expect(network.links).toHaveLength(3);
+    expect(answering).toEqual([false, true]);
+    expect(player.status).toEqual({ phase: "open" });
+  });
+
+  it("keeps a host's signals within the room's rate: repeated buzzes thin out, another message still arrives", async () => {
+    const { clock, network, host, join } = await openRoom();
+    const players = [PHONE_KEY, "phone-key-000002", "phone-key-000003"].map(
+      (key) => join(key),
+    );
+    const buzzes = [0, 0, 0];
+    const turn: number[] = [];
+    players.forEach((player, index) =>
+      player.on("signal", ({ payload }) => {
+        if (payload === "turn") turn.push(clock.now());
+        else buzzes[index] = (buzzes[index] ?? 0) + 1;
+      }),
+    );
+    await clock.advance();
+    const sent = network.links[0]?.sent.length ?? 0;
+    const started = clock.now();
+    for (let ms = 0; ms < 3_000; ms += 10) {
+      for (const player of players)
+        host.signal("haptic", "tap", player.seat ?? undefined);
+      if (ms === 1_000)
+        host.signal("haptic", "turn", players[2]?.seat ?? undefined);
+      await clock.advance(10);
+    }
+    const rate = host.limits.framesPerSecond;
+    expect((network.links[0]?.sent.length ?? 0) - sent).toBeLessThanOrEqual(
+      rate * 3,
+    );
+    expect(turn).toHaveLength(1);
+    expect((turn[0] ?? 0) - started).toBeLessThan(1_150);
+    expect(Math.min(...buzzes)).toBeGreaterThan(30);
   });
 
   it("carries a frame's session over a MessagePort through the page that serves it", async () => {

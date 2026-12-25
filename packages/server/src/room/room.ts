@@ -145,10 +145,13 @@ type Connection =
        * Requests sent on this connection that the host has yet to answer; an
        * answer settles only one of these, so a reloaded phone, whose request
        * ids start again, never takes an answer meant for its earlier page.
-       * Null for a connection restored from saved state, whose requests the
-       * room no longer knows.
        */
-      readonly requests: Set<number> | null;
+      readonly requests: Set<number>;
+      /**
+       * How many answers may still come to requests made before the room was
+       * restored, which it no longer knows.
+       */
+      forgotten: number;
     };
 
 /** Requests a phone may have waiting for the host; past it the oldest answer is no longer expected. */
@@ -172,6 +175,14 @@ const PLAYER_COLORS = [
   "#f59e0b",
   "#3b82f6",
 ] as const;
+
+/**
+ * The most text worth reading as a state frame. A document's weight leaves out
+ * punctuation, which can outweigh the content of many small entries, so the
+ * weight decides what a channel may hold and this only bounds the reading.
+ */
+const largestStateFrame = (limits: RoomLimits): number =>
+  limits.stateBytes * 4 + limits.frameBytes;
 
 /**
  * One host, its seats and what flows between them. Bytes and the current time
@@ -517,7 +528,8 @@ export class Room {
           role: "phone",
           seat: seat.id,
           budget: new ConnectionBudget(this.limits, now),
-          requests: null,
+          requests: new Set(),
+          forgotten: MAXIMUM_WAITING_REQUESTS,
         });
     if (hostDropped) this.hostLeft(now);
     for (const seat of droppedSeats) this.seatLeft(seat, now);
@@ -605,6 +617,7 @@ export class Room {
       seat: seat.id,
       budget: new ConnectionBudget(this.limits, now),
       requests: new Set(),
+      forgotten: 0,
     });
     this.send(connection, {
       type: "welcome",
@@ -668,14 +681,17 @@ export class Room {
     now: number,
   ): void {
     const bytes = utf8ByteLength(text);
-    if (bytes > this.limits.stateBytes)
+    if (bytes > largestStateFrame(this.limits))
       return this.breakLimits(connection, entry, now);
     const parsed = parseHostToRoomFrame(text);
+    if (parsed.status !== "frame" && bytes > this.limits.stateBytes)
+      return this.breakLimits(connection, entry, now);
     if (parsed.status !== "frame")
       return this.ignore(connection, entry, parsed.status, "frame", now);
     const frame = parsed.frame;
     if (frame.type !== "state" && bytes > this.limits.frameBytes)
       return this.breakLimits(connection, entry, now);
+    if (frame.type === "response" && this.deliverAnswer(frame)) return;
     const admission = entry.budget.admit(
       frame.type === "state" ? "state" : "frame",
       now,
@@ -690,6 +706,29 @@ export class Room {
       return;
     }
     this.handleHostFrame(connection, entry, frame, now);
+  }
+
+  /**
+   * Hands an answer to the phone waiting for it; false when none is. It costs
+   * the host none of its rate: the room let the request through, and the
+   * phone's own rate already bounds how many answers it can be owed.
+   */
+  private deliverAnswer(
+    answer: Extract<HostToRoomFrame, { type: "response" }>,
+  ): boolean {
+    const asker = this.seats.get(answer.seat)?.connection ?? null;
+    const phone = asker === null ? undefined : this.connections.get(asker);
+    if (asker === null || phone?.role !== "phone") return false;
+    if (!phone.requests.delete(answer.id)) {
+      if (phone.forgotten === 0) return false;
+      phone.forgotten -= 1;
+    }
+    this.send(asker, {
+      type: "response",
+      id: answer.id,
+      result: answer.result,
+    });
+    return true;
   }
 
   private handleHostFrame(
@@ -714,21 +753,9 @@ export class Room {
         }
         return;
       }
-      case "response": {
-        const asker = this.seats.get(frame.seat)?.connection ?? null;
-        const phone = asker === null ? undefined : this.connections.get(asker);
-        if (
-          asker !== null &&
-          phone?.role === "phone" &&
-          (phone.requests === null || phone.requests.delete(frame.id))
-        )
-          this.send(asker, {
-            type: "response",
-            id: frame.id,
-            result: frame.result,
-          });
+      case "response":
+        // Nobody waits for it; one somebody does is delivered before it is counted.
         return;
-      }
       case "signal": {
         this.counters.signals += 1;
         const signal = {
@@ -824,12 +851,11 @@ export class Room {
             id: frame.id,
             refused: "host-away",
           });
-        if (entry.requests) {
-          const oldest = entry.requests.values().next();
-          if (entry.requests.size >= MAXIMUM_WAITING_REQUESTS && !oldest.done)
-            entry.requests.delete(oldest.value);
-          entry.requests.add(frame.id);
+        if (entry.requests.size >= MAXIMUM_WAITING_REQUESTS) {
+          const [oldest] = entry.requests;
+          if (oldest !== undefined) entry.requests.delete(oldest);
         }
+        entry.requests.add(frame.id);
         return this.send(this.hostConnection, {
           type: "request",
           seat: seatId,

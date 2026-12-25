@@ -7,14 +7,17 @@ import {
   setting,
 } from "../src/core/settings";
 import {
+  AIRJAM_BRIDGE_INIT,
   AIRJAM_SETTINGS_READY,
   AIRJAM_SETTINGS_SYNC,
+  createBridgeHandshake,
   type AirJamGameSettingsState,
 } from "../src/runtime/iframe-bridge";
 import { publishEmbeddedGameSettings } from "../src/settings/embedded-game-settings";
 import { DEFAULT_SURFACE_SETTINGS } from "../src/settings/platform-settings";
 import {
   createParentPlatformSettingsBridge,
+  initializeInheritedPlatformSettingsBridge,
   serveEmbeddedGameSettings,
 } from "../src/settings/platform-settings-bridge";
 
@@ -54,6 +57,58 @@ describe("platform settings bridge", () => {
       ]),
     );
     bridge.detach();
+  });
+
+  it("gives a published game its settings when a later platform sends more than it knows", () => {
+    const parent = {
+      postMessage: vi.fn(),
+    } as unknown as Window;
+    const applySettings = vi.fn();
+    const stop = initializeInheritedPlatformSettingsBridge({
+      parent: { window: parent, origin: ORIGIN },
+      applySettings,
+    });
+    const port = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      start: vi.fn(),
+      postMessage: vi.fn(),
+      close: vi.fn(),
+    };
+    const init = new MessageEvent("message", {
+      source: parent as MessageEventSource,
+      origin: ORIGIN,
+      data: {
+        type: AIRJAM_BRIDGE_INIT,
+        payload: {
+          handshake: {
+            ...createBridgeHandshake({
+              sdkVersion: "1.9.0",
+              runtimeKind: "arcade-runtime",
+              capabilityFlags: {},
+            }),
+            later: true,
+          },
+          later: true,
+        },
+      },
+    });
+    Object.defineProperty(init, "ports", { value: [port] });
+    window.dispatchEvent(init);
+
+    const settings = {
+      ...DEFAULT_SURFACE_SETTINGS,
+      audio: { ...DEFAULT_SURFACE_SETTINGS.audio, voice: 0.5 },
+      captions: true,
+    };
+    for (const [, listener] of port.addEventListener.mock.calls)
+      (listener as (event: MessageEvent) => void)(
+        new MessageEvent("message", {
+          data: { type: AIRJAM_SETTINGS_SYNC, payload: { settings } },
+        }),
+      );
+    expect(applySettings).toHaveBeenCalledWith(settings);
+    stop();
   });
 
   it("answers a reloaded frame's ready with a fresh port", () => {

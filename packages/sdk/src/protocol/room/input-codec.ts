@@ -62,15 +62,18 @@ export const encodeInputPayload = (
   return payload;
 };
 
+/** The presses made between two readings of a button's wrapping counter. */
+export const pressesBetween = (before: number, after: number): number =>
+  (after - before) & PRESS_COUNTER;
+
 /**
- * One player's state from its control bytes. `previous` is the state decoded
- * last for the same seat, against which press counters are unwrapped. Returns
- * null when the bytes do not fit the declared controls.
+ * One player's state from its control bytes, each button's `presses` being
+ * its wrapping counter as sent; see `pressesBetween`. Returns null when the
+ * bytes do not fit the declared controls.
  */
 export const decodeInputPayload = (
   input: AirJamInput,
   payload: Uint8Array,
-  previous: AirJamInputState | null,
 ): AirJamInputState | null => {
   if (payload.byteLength !== inputPayloadLength(input)) return null;
   const view = new DataView(
@@ -87,14 +90,10 @@ export const decodeInputPayload = (
   for (const control of Object.values(input)) {
     if (control.kind === "button") {
       const byte = payload[offset] ?? 0;
-      const before = previous?.[control.name] as AirJamButtonState | undefined;
-      const counter = byte & PRESS_COUNTER;
-      const presses = before
-        ? before.presses +
-          ((counter - (before.presses & PRESS_COUNTER) + PRESS_COUNTER + 1) &
-            PRESS_COUNTER)
-        : counter;
-      state[control.name] = { down: (byte & BUTTON_DOWN) !== 0, presses };
+      state[control.name] = {
+        down: (byte & BUTTON_DOWN) !== 0,
+        presses: byte & PRESS_COUNTER,
+      };
     } else if (control.kind === "axis") {
       const value = unit(offset);
       if (value === null) return null;

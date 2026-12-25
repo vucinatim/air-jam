@@ -55,13 +55,33 @@ it("keeps a held button down while held and never loses a tap shorter than a ste
   expect(step().boost).toBe(false);
 });
 
-it("counts presses again from zero when a source restarts", () => {
+it("lets go of a seat whose phone dropped and plays none of its presses again", () => {
   const { input, step } = create();
-  input.receive("p1", phone({ fire: pressesOf(false, 5) }));
+  input.receive(
+    "p1",
+    phone({ fire: pressesOf(false, 5), boost: pressesOf(true, 1) }),
+  );
   for (let index = 0; index < 5; index += 1) step();
-  input.receive("p1", phone({ fire: pressesOf(false, 1) }));
-  expect(step().fire).toBe(true);
+  input.release("p1");
+  expect(step()).toMatchObject({ fire: false, boost: false });
+  input.receive(
+    "p1",
+    phone({ fire: pressesOf(false, 6), boost: pressesOf(true, 1) }),
+  );
+  expect(step()).toMatchObject({ fire: true, boost: true });
   expect(step().fire).toBe(false);
+});
+
+it("plays an agent's press on a seat whose phone pressed before, and after a button it left out", () => {
+  const { input, step } = create();
+  input.receive("p1", phone({ fire: pressesOf(false, 2) }));
+  for (let index = 0; index < 3; index += 1) step();
+  for (let press = 0; press < 2; press += 1) {
+    input.setLeasedInput("p1", { fire: true }, 1000);
+    expect(step().fire).toBe(true);
+    input.setLeasedInput("p1", { throttle: 1 }, 1000);
+    expect(step().fire).toBe(false);
+  }
 });
 
 it("keeps a stick's last direction only when it is declared to", () => {

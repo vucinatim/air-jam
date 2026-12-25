@@ -425,9 +425,10 @@ export const createScopedPhoneConnector = (
     }) => void;
   } = {},
 ): ScopedConnector => {
-  const hellos = new WeakSet<FrameLink>();
+  /** The page each link said hello from; see `PhoneHello.page`. */
+  const hellos = new WeakMap<FrameLink, string | undefined>();
   const revisions = new WeakMap<FrameLink, Map<string, number>>();
-  const restarted = new WeakSet<FrameLink>();
+  let countingPage: string | undefined;
   const toldSeats = new WeakMap<FrameLink, Map<SeatId, SeatView>>();
 
   const welcome = (link: FrameLink) => {
@@ -443,11 +444,11 @@ export const createScopedPhoneConnector = (
     );
     toldSeats.set(link, rosterOf(parent.seats));
     links.replaceOthers(link);
-    // A new controller frame counts its presses from zero; a re-welcome does not.
-    if (!restarted.has(link)) {
-      restarted.add(link);
-      parent.restartInput();
-    }
+    // A new controller frame counts its presses from zero; one that comes
+    // back on another link goes on counting.
+    const page = hellos.get(link);
+    if (page === undefined || page !== countingPage) parent.restartInput();
+    countingPage = page;
     link.welcomed = true;
     link.send(
       encodeFrame({
@@ -505,7 +506,7 @@ export const createScopedPhoneConnector = (
     if (!hellos.has(link)) {
       const hello = typeof data === "string" ? parsePhoneHello(data) : null;
       if (!hello) return link.close(closeCode("unsupported-version"));
-      hellos.add(link);
+      hellos.set(link, hello.page);
       if (parent.status.phase === "open") welcome(link);
       return;
     }
