@@ -52,11 +52,13 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
       smoothstep(0, -0.1, at.y),
     );
     const facing = normalView.dot(positionViewDirection).max(0);
-    bronze.colorNode = mix(
+    // Lit, the bronze itself takes the colour of whoever struck it.
+    const metal = mix(
       mix(vec3(0.95, 0.62, 0.28), vec3(0.62, 0.36, 0.17), patina),
-      vec3(0.02, 0.012, 0.01),
-      slit,
+      glowColor,
+      glow.clamp(0, 1).mul(0.85),
     );
+    bronze.colorNode = mix(metal, vec3(0.02, 0.012, 0.01), slit);
     bronze.roughnessNode = mix(float(0.26), float(0.46), patina);
     bronze.emissiveNode = glowColor
       .mul(glow)

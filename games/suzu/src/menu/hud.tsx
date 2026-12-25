@@ -165,8 +165,8 @@ export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
           ))}
       </div>
       <Call session={session} beat={beat} way={way} />
-      <footer className="absolute inset-x-6 bottom-5 flex items-center justify-between">
-        <nav className="flex items-center gap-1">
+      <footer className="absolute inset-x-6 bottom-5 flex items-center justify-between gap-4">
+        <nav className={`flex items-center gap-1 ${spoiling ? "hidden" : ""}`}>
           {WAYS.filter((one) => one.way !== way).map(({ href, says }) => (
             <a key={href} className="quiet-button" href={href}>
               {says}

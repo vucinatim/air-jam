@@ -24,7 +24,10 @@
       }
       #cover.lifted {
         opacity: 0;
-        pointer-events: none;
+        visibility: hidden;
+        transition:
+          opacity 600ms ease-out,
+          visibility 0s 600ms;
       }
       #cover h1 {
         margin: 0;

@@ -20,7 +20,7 @@ const Slider = ({
   step: number;
   onChange: (value: number) => void;
 }) => (
-  <label className="flex w-32 flex-col">
+  <label className="flex min-w-24 flex-1 flex-col">
     <span className="flex justify-between text-sm">
       <span>{label}</span>
       <span className="tabular-nums">{shown}</span>
@@ -60,7 +60,7 @@ export const LineStrip = ({
   return (
     <section
       aria-label="Connection"
-      className="rise bg-ink/80 pointer-events-auto flex items-center gap-5 rounded-2xl px-5 py-2"
+      className="rise bg-ink/80 pointer-events-auto flex max-w-5xl grow items-center gap-5 rounded-2xl px-5 py-2"
     >
       <div className="bg-paper/10 flex rounded-full p-1">
         {LINES.map(({ name, line: preset }) => (
@@ -114,8 +114,10 @@ export const LineStrip = ({
           setPatience(value / 100);
         }}
       />
-      <p className="w-40 text-sm whitespace-nowrap tabular-nums">
+      <p className="text-sm leading-snug whitespace-nowrap tabular-nums">
         Rival seen {Math.round(report.behindMs)} ms ago
+        <br />
+        {beat.perSecond} pictures a second
       </p>
     </section>
   );

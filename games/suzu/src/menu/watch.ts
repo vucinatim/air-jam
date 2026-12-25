@@ -7,7 +7,20 @@ export class Beat {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
   };
-  tell(): void {
+  /** Pictures drawn in the last whole second. */
+  perSecond = 0;
+  private drawn = 0;
+  private secondBegan = 0;
+
+  tell(now: number): void {
+    this.drawn += 1;
+    if (now - this.secondBegan >= 1000) {
+      this.perSecond = Math.round(
+        (this.drawn * 1000) / (now - this.secondBegan),
+      );
+      this.drawn = 0;
+      this.secondBegan = now;
+    }
     for (const listener of this.listeners) listener();
   }
 }

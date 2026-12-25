@@ -48,7 +48,7 @@ const show = (now: number) => {
   last = now;
   session.frame(now);
   draw(dt);
-  beat.tell();
+  beat.tell(now);
 };
 
 /** What a player reads while there is no match to show. */
