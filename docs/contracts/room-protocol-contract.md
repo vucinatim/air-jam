@@ -174,7 +174,9 @@ seat has pressed is never counted again whoever goes away and comes back:
   seat sends after the host's `welcome` say where its counters stand and are
   no press, so taps made while the screen was away are not played. For that a
   phone sends its controls after joining and whenever the host becomes
-  present, even when nobody has touched them yet.
+  present, even when nobody has touched them yet. When the screen was away
+  too, even for a moment, taps count again from a phone's first controls after
+  the screen's return; what was tapped before that is not played.
 
 In each case the host lets go of what the seat held until its next controls.
 

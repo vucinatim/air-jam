@@ -16,7 +16,10 @@ import {
   type PhoneSessionOptions,
 } from "@air-jam/sdk/room-session";
 import { describe, expect, it } from "vitest";
-import { createMasterKeyRoomGate } from "../src/room/gate.js";
+import {
+  createMasterKeyRoomGate,
+  createOpenRoomGate,
+} from "../src/room/gate.js";
 import {
   createNetwork,
   createRooms,
@@ -377,6 +380,34 @@ describe("room sessions over a loopback room", () => {
     },
   );
 
+  it("plays a tap from a phone that returns after the screen only once the phone's controls have come back", async () => {
+    const { clock, network, host, join } = await openRoom();
+    let presses = 0;
+    host.on("input", ({ state }) => {
+      presses = (state.jump as { presses: number }).presses;
+    });
+    const player = join();
+    player.sendInput(controlsAt(0, 1));
+    await clock.advance(20);
+
+    network.down = true;
+    network.links.at(-1)?.break();
+    await clock.advance(1_000);
+    network.links[0]?.break();
+    network.down = false;
+    await clock.advance(300);
+    expect(host.status.phase).toBe("open");
+    expect(player.status.phase).toBe("reconnecting");
+    player.sendInput(controlsAt(0, 2));
+    await clock.advance(5_000);
+    expect(player.status.phase).toBe("open");
+    expect(presses).toBe(1);
+
+    player.sendInput(controlsAt(0, 3));
+    await clock.advance(20);
+    expect(presses).toBe(2);
+  });
+
   it("does not take back a channel dropped while the host's link was down", async () => {
     const { clock, network, rooms, host } = await openRoom();
     host.publish("old", { round: 1 });
@@ -413,6 +444,37 @@ describe("room sessions over a loopback room", () => {
     expect(asked).toEqual(["look"]);
     expect(host.status).toEqual({ phase: "open" });
     expect(player.status).toEqual({ phase: "open" });
+  });
+
+  it("measures what waited for the room by the limits the room states", async () => {
+    const clock = new ManualClock();
+    const limits = { ...DEFAULT_ROOM_LIMITS, frameBytes: 512, stateBytes: 512 };
+    const rooms = createRooms(clock, createOpenRoomGate(limits));
+    const common = { connector: createLoopbackConnector(rooms), clock };
+    const host = new HostRoomSession({ ...common, key: HOST_KEY, seats: 4 });
+    host.publish("heavy", { text: "x".repeat(600) });
+    host.publish("light", { round: 1 });
+    await clock.advance(1_000);
+    expect(host.status).toEqual({ phase: "open" });
+
+    const asked: string[] = [];
+    host.on("request", ({ seat, id, name }) => {
+      asked.push(name);
+      host.respond(seat, id, null);
+    });
+    const player = new PhoneRoomSession({
+      ...common,
+      key: PHONE_KEY,
+      code: host.code ?? "",
+    });
+    const large = player.request("game", "draw", "x".repeat(600));
+    const small = player.request("game", "look");
+    await clock.advance();
+    await expect(large).resolves.toEqual({ status: "unconfirmed" });
+    await expect(small).resolves.toEqual({ status: "answered", result: null });
+    expect(asked).toEqual(["look"]);
+    expect(player.status).toEqual({ phase: "open" });
+    expect([...player.documents().keys()]).toEqual(["light"]);
   });
 
   it("holds input behind a stalled link and sends only the latest once it drains", async () => {

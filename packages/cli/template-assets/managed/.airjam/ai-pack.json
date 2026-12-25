@@ -135,8 +135,8 @@
     {
       "path": "docs/airjam/generated/sdk-hooks.md",
       "kind": "docs-generated",
-      "size": 16988,
-      "sha256": "e12b51ff0f36a4ffb690d8e5d0a941016976b1d48a7d8c3c395cc52cd2ae139d"
+      "size": 17214,
+      "sha256": "581c38d3262abf6aa91603789c32da8060f8772d2e5952293196d0be8f7573d1"
     },
     {
       "path": "docs/airjam/generated/settings.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "099fac58badfd033d8c16519616442641920c9aba3b84867f527373da2eeaade"
+  "contentDigest": "8d92daec33e2da53c0255a508561080f9c422177366d6d23c557a9a5bf298d45"
 }

@@ -355,6 +355,7 @@ export class HostRoomSession {
     // A channel dropped while the link was down is dropped again below, not taken back.
     this.publisher.rebase(
       frame.channels.filter((copy) => !this.droppedChannels.has(copy.channel)),
+      frame.limits,
     );
     this.signals.reset(frame.limits.framesPerSecond, this.link.clock.now());
     this.link.markOpen();

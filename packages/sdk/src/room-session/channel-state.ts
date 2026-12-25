@@ -1,3 +1,4 @@
+import { emitAirJamDiagnostic } from "../diagnostics";
 import {
   applyStatePatch,
   applyWeighedStatePatch,
@@ -54,9 +55,29 @@ export class ChannelPublisher {
   /** Channels with something to send, oldest first. */
   private readonly due = new Set<string>();
 
-  /** What the room held when it last welcomed this host: the base of every later patch. */
-  rebase(copies: readonly ChannelCopy[]): void {
+  /**
+   * What the room held when it last welcomed this host: the base of every
+   * later patch. A channel published before the room stated its limits and
+   * past them stays unsent, because the room would close the host for it.
+   */
+  rebase(copies: readonly ChannelCopy[], limits: RoomLimits): void {
     const held = new Map(copies.map((copy) => [copy.channel, copy]));
+    let channels = held.size;
+    for (const [channel, published] of [...this.channels]) {
+      const others = held.has(channel) ? 0 : channels;
+      const problem = misfit(channel, others, published.latestWeight, limits);
+      if (problem === null) {
+        if (!held.has(channel)) channels += 1;
+        continue;
+      }
+      this.drop(channel);
+      emitAirJamDiagnostic({
+        code: "AJ_CHANNEL_DOES_NOT_FIT",
+        severity: "error",
+        message: problem,
+        details: { channel },
+      });
+    }
     for (const [channel, published] of this.channels) {
       const copy = held.get(channel);
       published.sent = copy?.document ?? null;
@@ -88,12 +109,8 @@ export class ChannelPublisher {
   ): void {
     const published = this.channels.get(channel);
     if (!published) {
-      if (this.channels.size >= limits.channels)
-        throw new Error(
-          `A room holds at most ${limits.channels} channels; "${channel}" would be one more.`,
-        );
       const weight = stateWeight(document);
-      assertFits(channel, weight, limits);
+      assertFits(channel, this.channels.size, weight, limits);
       this.channels.set(channel, {
         sent: null,
         sentRevision: 0,
@@ -120,7 +137,7 @@ export class ChannelPublisher {
       throw new Error(
         "A state diff did not apply to the document it came from.",
       );
-    assertFits(channel, weighed.weight, limits);
+    assertFits(channel, 0, weighed.weight, limits);
     published.latest = document;
     published.latestWeight = weighed.weight;
     published.options = options;
@@ -215,11 +232,23 @@ const optionsOf = (copy: ChannelCopy): PublishOptions => ({
   ...(copy.private === undefined ? {} : { private: copy.private }),
 });
 
-const assertFits = (channel: string, weight: number, limits: RoomLimits) => {
+/** Why the room cannot hold a channel beside `others` it would join, or null when it can. */
+const misfit = (
+  channel: string,
+  others: number,
+  weight: number,
+  limits: RoomLimits,
+): string | null => {
+  if (others >= limits.channels)
+    return `A room holds at most ${limits.channels} channels; "${channel}" would be one more.`;
   if (weight > limits.stateBytes)
-    throw new Error(
-      `Channel "${channel}" would weigh ${weight} bytes; the room holds at most ${limits.stateBytes}.`,
-    );
+    return `Channel "${channel}" would weigh ${weight} bytes; the room holds at most ${limits.stateBytes}.`;
+  return null;
+};
+
+const assertFits = (...channel: Parameters<typeof misfit>) => {
+  const problem = misfit(...channel);
+  if (problem !== null) throw new Error(problem);
 };
 
 /**

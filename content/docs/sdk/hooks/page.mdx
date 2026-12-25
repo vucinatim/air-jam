@@ -382,6 +382,7 @@ const unsubscribe = onAirJamDiagnostic((diagnostic) => {
 | `AJ_STORE_ACTION_PAYLOAD_INVALID_SHAPE`    | State action payload root was not omitted or a plain object.          | Dispatch no payload or one plain object payload only.                                                    |
 | `AJ_STORE_ACTION_PAYLOAD_NOT_SERIALIZABLE` | State action payload contained non-serializable values.               | Use JSON-safe payload objects only (no functions/symbols/cycles).                                        |
 | `AJ_FRAME_TOO_LARGE`                       | A signal, action payload or action result was over 8 KB and not sent. | Send ids and choices; keep larger data in the networked store.                                           |
+| `AJ_CHANNEL_DOES_NOT_FIT`                  | A store was over the size or number this room holds and was not sent. | Keep the store small; move large or fixed data into assets.                                              |
 | `AJ_INPUT_INVALID`                         | Input from a controller or agent did not match the declared controls. | Send each declared control in its kind's shape; leave out controls not in use.                           |
 | `AJ_INPUT_NOT_DECLARED`                    | A phone control rendered where the game declares no controls.         | Declare them with `defineAirJamGame({ input })` and render controls inside `<airjam.Controller>`.        |
 

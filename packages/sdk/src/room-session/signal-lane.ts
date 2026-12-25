@@ -1,5 +1,5 @@
-/** The part of a second's rate that may leave at once; the rest is the steady pace, so no second carries more than the rate. */
-const BURST_SHARE = 1 / 4;
+/** How many signals may leave at once: a quarter of a second's rate, and always a whole one. */
+const burstOf = (perSecond: number): number => Math.max(1, perSecond / 4);
 
 /**
  * A host's signals on their way to the room, kept within the rate at which the
@@ -18,7 +18,7 @@ export class SignalLane {
     private perSecond: number,
     now: number,
   ) {
-    this.allowance = perSecond * BURST_SHARE;
+    this.allowance = burstOf(perSecond);
     this.countedAt = now;
   }
 
@@ -26,7 +26,7 @@ export class SignalLane {
   reset(perSecond: number, now: number): void {
     this.waiting.clear();
     this.perSecond = perSecond;
-    this.allowance = perSecond * BURST_SHARE;
+    this.allowance = burstOf(perSecond);
     this.countedAt = now;
   }
 
@@ -60,13 +60,15 @@ export class SignalLane {
     return now + Math.ceil(Math.max(0, 1 - this.allowance) / this.pace);
   }
 
+  /** What the burst leaves of the rate, per millisecond, so no second carries more; at one a second the burst is all of it. */
   private get pace(): number {
-    return (this.perSecond * (1 - BURST_SHARE)) / 1000;
+    const steady = this.perSecond - burstOf(this.perSecond);
+    return Math.max(steady, this.perSecond / 2) / 1000;
   }
 
   private earn(now: number): void {
     this.allowance = Math.min(
-      this.perSecond * BURST_SHARE,
+      burstOf(this.perSecond),
       this.allowance + Math.max(0, now - this.countedAt) * this.pace,
     );
     this.countedAt = now;

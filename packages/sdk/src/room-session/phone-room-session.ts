@@ -72,6 +72,7 @@ export interface PhoneSessionEvents extends Record<string, unknown> {
 }
 
 interface PendingRequest {
+  readonly name: string;
   readonly frame: string;
   readonly exclusiveKey: string | null;
   readonly resolve: (outcome: RoomRequestOutcome) => void;
@@ -199,13 +200,12 @@ export class PhoneRoomSession {
       return Promise.resolve({ status: "busy" });
     const id = this.nextRequestId;
     const frame = encodeFrame({ type: "request", id, channel, name, payload });
-    if (!fitsFrame(frame, this.currentLimits, `request "${name}"`))
-      return Promise.resolve({ status: "unconfirmed" });
     this.nextRequestId += 1;
     return new Promise((resolve) => {
       const clock = this.link.clock;
       const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
       const pending: PendingRequest = {
+        name,
         frame,
         exclusiveKey,
         resolve,
@@ -216,7 +216,7 @@ export class PhoneRoomSession {
       };
       this.requests.set(id, pending);
       if (exclusiveKey !== null) this.exclusive.add(exclusiveKey);
-      pending.sent = this.link.send(pending.frame);
+      this.sendRequest(id, pending);
       this.link.ask();
     });
   }
@@ -284,8 +284,8 @@ export class PhoneRoomSession {
         this.events.emit("host", this.hostPresent);
         for (const [channel, document] of this.mirror.documents())
           this.events.emit("state", { channel, document });
-        for (const pending of this.requests.values())
-          if (!pending.sent) pending.sent = this.link.send(pending.frame);
+        for (const [id, pending] of this.requests)
+          if (!pending.sent) this.sendRequest(id, pending);
         return this.resendInput();
       case "seat":
         this.roster.upsert(frame.seat);
@@ -331,6 +331,15 @@ export class PhoneRoomSession {
     this.relayedInput = null;
     for (const [id, pending] of this.requests)
       if (pending.sent) this.settle(id, { status: "unconfirmed" });
+  }
+
+  /** Sends a request once the link is open, when the room's own limits are known. */
+  private sendRequest(id: number, pending: PendingRequest): void {
+    if (!this.link.open) return;
+    const what = `request "${pending.name}"`;
+    if (!fitsFrame(pending.frame, this.currentLimits, what))
+      return this.settle(id, { status: "unconfirmed" });
+    pending.sent = this.link.send(pending.frame);
   }
 
   private settle(id: number, outcome: RoomRequestOutcome): void {
