@@ -1,5 +1,4 @@
 import type { PlayerProfile } from "../protocol";
-import { type RuntimeState } from "../room-protocol";
 import type { HostObservationContext } from "../runtime/contracts/observation";
 import type { SettingsValues } from "./settings";
 
@@ -9,7 +8,7 @@ export interface AirJamStepContext<
   TEvent,
   TSettings = Record<string, never>,
 > {
-  /** Steps taken since the simulation was created, starting at 1. */
+  /** Steps taken since the run began, starting at 1. */
   tick: number;
   settings: TSettings;
   stepMs: number;
@@ -42,6 +41,11 @@ export interface AirJamSimulation<
 > {
   /** Milliseconds of game time per step. */
   stepMs: number;
+  /**
+   * A new simulation, as the run begins and again whenever the host's page
+   * reloads; its stores are already in place. What must outlive a reload
+   * belongs in a store.
+   */
   create(context: { random: () => number; settings: TSettings }): TSim;
   step(sim: TSim, context: AirJamStepContext<TInput, TEvent, TSettings>): void;
   /** A short room-timeline line for an emitted event; omit sounds, hits and haptics. */
@@ -105,14 +109,16 @@ export interface SimulationPace {
   simulatedMs: number;
 }
 
-interface ClockRoom<TInput, TSettings> {
+/** What the clock needs from the room its simulation is played in. */
+export interface SimulationRoom<TInput, TSettings> {
   /** Called before each step with its tick, to sample input for it. */
   beginStep: (tick: number) => void;
   settings?: () => TSettings;
   input: (controllerId: string) => TInput;
   players: () => readonly PlayerProfile[];
   reconnectingPlayerIds: () => readonly string[];
-  runtimeState: () => RuntimeState;
+  /** Whether game time passes now. */
+  playing: () => boolean;
 }
 
 const MAX_FRAME_DELTA_MS = 250;
@@ -131,7 +137,7 @@ export class SimulationClock<
   readonly seed: number;
   readonly sim: TSim;
   readonly pace: SimulationPace = { frames: 0, wallMs: 0, simulatedMs: 0 };
-  private tick = 0;
+  private tick: number;
   private drawingDeferred = 0;
   private inStep = false;
   private accumulatorMs = 0;
@@ -149,10 +155,13 @@ export class SimulationClock<
       TEvent,
       TSettings
     >,
-    private readonly room: ClockRoom<TInput, TSettings>,
+    private readonly room: SimulationRoom<TInput, TSettings>,
     seed: number,
+    /** Steps the run had taken when this clock takes it over. */
+    startTick = 0,
   ) {
     this.seed = seed >>> 0;
+    this.tick = startTick;
     this.random = createSeededRandom(this.seed);
     this.sim = simulation.create({
       random: this.random,
@@ -237,7 +246,7 @@ export class SimulationClock<
   }
 
   private get playing(): boolean {
-    return this.room.runtimeState() === "playing";
+    return this.room.playing();
   }
 
   private runSteps(maxSteps: number): number {

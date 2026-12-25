@@ -27,8 +27,9 @@ const roomLimitsShape = {
   framesPerSecond: count,
   /** Frames that do not parse, within one second, before the connection is closed. */
   strikesPerSecond: count,
+  /** How long a dropped seat is held, counted only while the host is here. */
   seatHoldMs: duration,
-  /** How long the room waits for its host, as it opens and after the host's connection ends. */
+  /** How long the room waits for a host that was here and left. */
   hostGraceMs: count,
   maximumAgeMs: count,
 };
@@ -57,6 +58,6 @@ export const DEFAULT_ROOM_LIMITS: RoomLimits = Object.freeze({
   framesPerSecond: 60,
   strikesPerSecond: 64,
   seatHoldMs: 120_000,
-  hostGraceMs: 60_000,
+  hostGraceMs: 10 * 60_000,
   maximumAgeMs: 24 * 60 * 60 * 1000,
 });

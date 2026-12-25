@@ -26,7 +26,7 @@ const room = (direction: number) => ({
   input: () => ({ direction }),
   players: () => [],
   reconnectingPlayerIds: () => [],
-  runtimeState: () => "playing" as const,
+  playing: () => true,
 });
 
 describe("simulation clock", () => {
@@ -76,10 +76,10 @@ describe("simulation clock", () => {
   });
 
   it("keeps game time still while the room is paused and resumes without the gap", () => {
-    let runtimeState: "playing" | "paused" = "playing";
+    let playing = true;
     const clock = new SimulationClock(
       walker,
-      { ...room(0), runtimeState: () => runtimeState },
+      { ...room(0), playing: () => playing },
       1,
     );
     const frames: number[] = [];
@@ -88,7 +88,7 @@ describe("simulation clock", () => {
     clock.frame(30);
     expect(clock.ticks).toBe(3);
 
-    runtimeState = "paused";
+    playing = false;
     clock.frame(40);
     clock.frame(5_000);
     clock.advance(1_000);
@@ -96,7 +96,7 @@ describe("simulation clock", () => {
     expect(clock.timeMs).toBe(30);
     expect(frames).toHaveLength(5);
 
-    runtimeState = "playing";
+    playing = true;
     clock.frame(5_010);
     expect(clock.ticks).toBe(3);
     clock.frame(5_030);

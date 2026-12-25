@@ -19,6 +19,9 @@ import type {
   AirJamHostRuntimeControls,
 } from "../use-air-jam-host";
 
+/** A screen nobody has played on for this long may sleep, even with a game open. */
+const LET_SLEEP_AFTER_MS = 60 * 60_000;
+
 /** What the game declares for its host runtime. */
 export type HostGameDeclaration = Pick<
   HostRuntimeDependencies,
@@ -42,6 +45,7 @@ export const useHostRuntimeApi = (
     settings,
     fixedControllerOrientation,
   }: HostGameDeclaration,
+  gameOpen: boolean,
 ): AirJamHostRuntimeControls => {
   useAssertSessionScope("host", hookName);
   useClaimSessionRuntimeOwner("host-runtime", hookName);
@@ -113,15 +117,22 @@ export const useHostRuntimeApi = (
 
   useEffect(() => runtime.start(), [runtime]);
 
-  // Nobody touches the big screen while phones play, so nothing else keeps it on.
+  // Nobody touches the big screen while phones play or friends still look for
+  // theirs, so nothing else keeps it on.
   useEffect(() => {
     if (readEmbeddedHostChildSession()) return;
-    return keepScreenAwake(() =>
-      store
+    let playedAt = performance.now();
+    return keepScreenAwake(() => {
+      const played = store
         .getState()
-        .players.some((player) => player.connected && player.kind === "phone"),
-    );
-  }, [store]);
+        .players.some((player) => player.connected && player.kind !== "agent");
+      if (played) playedAt = performance.now();
+      return (
+        played ||
+        (gameOpen && performance.now() - playedAt < LET_SLEEP_AFTER_MS)
+      );
+    });
+  }, [store, gameOpen]);
 
   // A loaded simulation appears on the runtime; render again to hand it out.
   const [, setLoaded] = useState<HostRuntime | null>(null);
@@ -137,8 +148,8 @@ export const useHostRuntimeApi = (
     };
   }, [runtime]);
   if (loadError) throw loadError;
-  const clock = runtime.simulation;
 
+  const clock = useStore(store, () => runtime.simulation);
   const roomId = useStore(store, () => runtime.roomId);
   const room = useStore(store, () => runtime.room);
   const localControllerUrl = useStore(

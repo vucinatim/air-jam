@@ -4,11 +4,16 @@ import {
   createAirJamStore,
   createConnectionStore,
   defineAirJamInput,
+  defineAirJamSettings,
+  defineAirJamSimulation,
   HostRuntime,
+  openAirJamReplay,
+  setting,
   type AirJamActionContext,
   type AirJamControllerEnvironment,
   type AirJamHostEnvironment,
   type ControllerRoomBinding,
+  type HostRuntimeFactory,
 } from "@air-jam/sdk/core";
 import { HostRoomSession, PhoneRoomSession } from "@air-jam/sdk/room-session";
 import { resolveRuntimeTopology } from "@air-jam/sdk/runtime-topology";
@@ -57,7 +62,8 @@ const createCards = () =>
 /** A real room in memory that host and phone runtimes reach over the loopback link. */
 const openRooms = () => {
   const clock = new ManualClock();
-  const { connector, links } = createNetwork(createRooms(clock));
+  const network = createNetwork(createRooms(clock));
+  const { connector, links } = network;
   const common = {
     connector,
     clock,
@@ -88,10 +94,16 @@ const openRooms = () => {
     setDevLogContext: () => {},
     seed: () => 1,
     now: () => clock.now(),
+    date: () => clock.now(),
   });
   const bindings = new Map<string, ControllerRoomBinding>();
+  const bindingOf = (code: string, name: string) =>
+    name === "0000001" ? code : `${code} ${name}`;
   const vibrate = vi.fn();
-  const phone = (code: string): AirJamControllerEnvironment => ({
+  const phone = (
+    code: string,
+    name = "0000001",
+  ): AirJamControllerEnvironment => ({
     embedded: null,
     requestedRoomId: code,
     seatKind: "phone",
@@ -99,17 +111,18 @@ const openRooms = () => {
     defaultStoreDomain: "default",
     presentationChannel: "airjam.room",
     joinRoom: (options) => new PhoneRoomSession({ ...options, ...common }),
-    createKey: () => "phone-key-0000001",
-    readBinding: (roomId) => bindings.get(roomId) ?? null,
-    writeBinding: (roomId, binding) => bindings.set(roomId, binding),
-    clearBinding: (roomId) => bindings.delete(roomId),
+    createKey: () => `phone-key-${name.padStart(7, "0")}`,
+    readBinding: (roomId) => bindings.get(bindingOf(roomId, name)) ?? null,
+    writeBinding: (roomId, binding) =>
+      bindings.set(bindingOf(roomId, name), binding),
+    clearBinding: (roomId) => bindings.delete(bindingOf(roomId, name)),
     vibrate,
     requestFrame: (callback) => queueMicrotask(callback),
     reportError: () => {},
     emitDevEvent: () => {},
     setDevLogContext: () => {},
   });
-  return { clock, links, host, phone, bindings, vibrate };
+  return { clock, network, links, host, phone, bindings, vibrate };
 };
 
 describe("SDK runtimes in a real room", () => {
@@ -467,7 +480,7 @@ describe("SDK runtimes in a real room", () => {
     stopThird();
   });
 
-  it("tells a waiting phone its screen is away, and a late one its place was freed rather than that no game has the code", async () => {
+  it("tells a waiting phone its screen is away, and gives a late one its place back", async () => {
     const { clock, host, phone } = openRooms();
     const environment = host();
     const openHost = () => {
@@ -507,11 +520,13 @@ describe("SDK runtimes in a real room", () => {
     await clock.advance();
     expect(player.situation()).toEqual({ kind: "settled" });
 
+    // Its place went free meanwhile, and it is the phone the room knew.
     player.stop();
     await clock.advance(121_000);
     const late = join();
     await clock.advance();
-    expect(late.situation()).toEqual({ kind: "place-freed" });
+    expect(late.situation()).toEqual({ kind: "settled" });
+    await back.runtime.removeController("p1");
     late.stop();
 
     const again = join();
@@ -566,5 +581,223 @@ describe("SDK runtimes in a real room", () => {
     expect(situation()).toEqual({ kind: "settled" });
     returned.stop();
     stopScreen();
+  });
+});
+
+/** A card game with a clock, on one screen that can sleep, reload or lose its room. */
+const openEvening = () => {
+  const { clock, network, links, host, phone, bindings } = openRooms();
+  const table = createAirJamStore<{
+    score: Record<string, number>;
+    hands: Record<string, string>;
+    actions: {
+      play: (ctx: AirJamActionContext, payload: { card: string }) => void;
+    };
+  }>(
+    (set) => ({
+      score: {},
+      hands: {},
+      actions: {
+        play: ({ actorId }, { card }) =>
+          set((state) => ({
+            score: { ...state.score, [actorId]: 7 },
+            hands: { ...state.hands, [actorId]: card },
+          })),
+      },
+    }),
+    { privateField: "hands" },
+  );
+  const game = defineAirJamSimulation({
+    stepMs: 10,
+    create: ({ random }) => ({ dice: random() }),
+    step: (sim, { random }) => {
+      sim.dice = random();
+    },
+  });
+  const settings = defineAirJamSettings({
+    rounds: setting.number({ default: 3, min: 1, max: 9, live: true }),
+  });
+  const joined: string[] = [];
+  const left: string[] = [];
+  const createScreen = (
+    dependencies: Parameters<HostRuntimeFactory>[0],
+    options?: Parameters<HostRuntimeFactory>[1],
+  ) =>
+    new HostRuntime(
+      {
+        ...dependencies,
+        stores: [table],
+        simulation: game as never,
+        settings,
+      },
+      options,
+    );
+  const screen = () => {
+    const runtime = createScreen(
+      { config, store: createConnectionStore(), environment: host() },
+      {
+        onPlayerJoin: (player) => joined.push(player.id),
+        onPlayerLeave: (id) => left.push(id),
+      },
+    );
+    const stop = runtime.start();
+    return { runtime, stop };
+  };
+  /** A page's stores begin as declared; only one screen runs at a time here. */
+  const reloaded = () => {
+    table.reset();
+    return screen();
+  };
+  const person = (name: string, code: string) => {
+    const hand = createAirJamStore<{
+      hands: Record<string, string>;
+      actions: Record<string, never>;
+    }>(() => ({ hands: {}, actions: {} }), { privateField: "hands" });
+    const runtime = new ControllerRuntime(
+      {
+        store: createConnectionStore(),
+        environment: phone(code, name),
+        stores: [hand],
+      },
+      {},
+    );
+    return { runtime, hand, stop: runtime.start() };
+  };
+  return {
+    clock,
+    network,
+    links,
+    bindings,
+    table,
+    joined,
+    left,
+    screen,
+    reloaded,
+    person,
+    createScreen,
+  };
+};
+
+describe("a run of a game", () => {
+  it("ends with its room: a stranger who scans first finds a new game", async () => {
+    const evening = openEvening();
+    const { clock, table } = evening;
+    const { runtime, stop } = evening.screen();
+    await clock.advance();
+    const code = runtime.roomId ?? "";
+    const ana = evening.person("ana", code);
+    await clock.advance();
+    await table.asPlayer("p1").play({ card: "queen" });
+    runtime.simulation?.advance(5_000);
+    const before = runtime.store.getState().run;
+
+    evening.network.down = true;
+    evening.links[0]?.break();
+    await clock.advance(11 * 60_000);
+    evening.network.down = false;
+    await clock.advance(6_000);
+    expect(runtime.roomId).not.toBe(code);
+    expect(evening.left).toEqual(["p1"]);
+    expect(runtime.store.getState().run).toBe(before + 1);
+    expect(runtime.now()).toBe(0);
+    expect(runtime.inputLog().entries).toEqual([]);
+
+    const stranger = evening.person("stranger", runtime.roomId ?? "");
+    await clock.advance(100);
+    expect(stranger.runtime.store.getState().controllerId).toBe("p1");
+    expect(table.getState()).toMatchObject({ score: {}, hands: {} });
+    expect(stranger.hand.getState().hands).toEqual({});
+    ana.stop();
+    stranger.stop();
+    stop();
+  });
+
+  it("comes back whole when its screen reloads: the clock, the pause, the settings and who is here", async () => {
+    const evening = openEvening();
+    const { clock, table } = evening;
+    const first = evening.screen();
+    await clock.advance();
+    const code = first.runtime.roomId ?? "";
+    const ana = evening.person("ana", code);
+    await clock.advance();
+    const bor = evening.person("bor", code);
+    await clock.advance();
+    await table.asPlayer("p1").play({ card: "queen" });
+    first.runtime.updateSettings({ rounds: 5 }, 0);
+    first.runtime.simulation?.advance(12_000);
+    first.runtime.pauseRuntime();
+    await clock.advance(100);
+    await vi.waitFor(() => expect(evening.joined).toEqual(["p1", "p2"]));
+    first.stop();
+
+    void bor.runtime.leave();
+    await clock.advance(1_000);
+    const { runtime, stop } = evening.reloaded();
+    // Nothing plays until the room has said what it holds.
+    expect(runtime.simulation).toBeNull();
+    await clock.advance(100);
+    expect(runtime.roomId).toBe(code);
+    expect(runtime.now()).toBe(12_000);
+    expect(runtime.simulation?.ticks).toBe(1_200);
+    expect(runtime.store.getState().runtimeState).toBe("paused");
+    expect(runtime.settings.read().values).toEqual({ rounds: 5 });
+    expect(table.getState().score).toEqual({ p1: 7 });
+    expect(evening.left).toEqual(["p2"]);
+
+    // What is recorded from here replays from here.
+    runtime.resumeRuntime();
+    await table.asPlayer("p1").play({ card: "ace" });
+    runtime.simulation?.advance(500);
+    const log = runtime.inputLog();
+    const dice = runtime.simulation?.sim;
+    expect(log).toMatchObject({ ticks: 1_250, start: { tick: 1_200 } });
+    stop();
+    table.reset();
+    const replay = await openAirJamReplay(evening.createScreen, log);
+    expect(replay.tick).toBe(1_200);
+    expect(table.getState().hands).toEqual({ p1: "queen" });
+    replay.advance({ steps: 50 });
+    expect(replay.done).toBe(true);
+    expect(replay.runtime.simulation?.sim).toEqual(dice);
+    expect(table.getState().hands).toEqual({ p1: "ace" });
+    replay.stop();
+    ana.stop();
+    expect(evening.joined).toEqual(["p1", "p2"]);
+  });
+
+  it("stands still once people are told the screen is away, and a match then waits for somebody", async () => {
+    const evening = openEvening();
+    const { clock } = evening;
+    const { runtime, stop } = evening.screen();
+    await clock.advance();
+    const store = runtime.store.getState();
+    const away = async (milliseconds: number) => {
+      evening.network.down = true;
+      evening.links.at(-1)?.break();
+      await clock.advance(milliseconds);
+      const before = runtime.now();
+      runtime.simulation?.advance(1_000);
+      const played = runtime.now() - before;
+      evening.network.down = false;
+      await clock.advance(6_000);
+      return { played, state: runtime.store.getState().runtimeState };
+    };
+    store.setMatchPhase("lobby");
+    expect(await away(60_000)).toEqual({ played: 0, state: "playing" });
+    store.setMatchPhase("playing");
+    expect(await away(1_000)).toMatchObject({ played: 1_000 });
+    runtime.resumeRuntime();
+    expect(await away(60_000)).toEqual({ played: 0, state: "paused" });
+
+    // The same when it was the page that went away.
+    runtime.resumeRuntime();
+    runtime.simulation?.advance(1_000);
+    await clock.advance(100);
+    stop();
+    await clock.advance(3_000);
+    const again = evening.reloaded();
+    await clock.advance();
+    expect(again.runtime.store.getState().runtimeState).toBe("paused");
+    again.stop();
   });
 });

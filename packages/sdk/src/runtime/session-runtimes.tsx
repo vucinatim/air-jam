@@ -1,7 +1,8 @@
 import type { ComponentType, JSX, ReactNode } from "react";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useStore } from "zustand";
 import type { AnyAirJamAgentContract } from "../agent/agent-contract";
-import { useAirJamConfig } from "../context/air-jam-context";
+import { useAirJamConfig, useAirJamContext } from "../context/air-jam-context";
 import {
   ControllerSessionProvider,
   HostSessionProvider,
@@ -76,6 +77,8 @@ export type AirJamHostRuntimeProps = AirJamProviderProps &
     inputBindings?: AirJamInputBindings;
     /** Tells the person what the room knows, over the page; shells say it their own way. */
     saysRoomNotices?: boolean;
+    /** Whether a game is on this screen, which then stays awake; a shell says when one is. */
+    gameOpen?: boolean;
   };
 
 export type AirJamControllerRuntimeProps = AirJamProviderProps &
@@ -167,6 +170,7 @@ const HostRuntimeOwner = ({
   inputBindings,
   fixedControllerOrientation,
   saysRoomNotices,
+  gameOpen = true,
 }: Pick<
   AirJamHostRuntimeProps,
   | "children"
@@ -182,6 +186,7 @@ const HostRuntimeOwner = ({
   | "inputBindings"
   | "fixedControllerOrientation"
   | "saysRoomNotices"
+  | "gameOpen"
 >): JSX.Element => {
   const declared = useMemo(() => new Set(stores), [stores]);
   const game = useMemo(
@@ -211,7 +216,9 @@ const HostRuntimeOwner = ({
     },
     "AirJamHostRuntime",
     game,
+    gameOpen,
   );
+  const run = useStore(useAirJamContext().store, (state) => state.run);
 
   return (
     <hostRuntimeContext.Provider value={runtime}>
@@ -222,8 +229,12 @@ const HostRuntimeOwner = ({
           <HostRuntimeInspectionPublisher />
           <LocalPlayersHost input={input} bindings={inputBindings}>
             <HostReveal>
-              {/* The game draws once its declared simulation has loaded. */}
-              {simulation && !runtime.simulation ? <HoldReveal /> : children}
+              {/* The game is drawn anew for every run, once there is one and its simulation has loaded. */}
+              {run === 0 || (simulation && !runtime.simulation) ? (
+                <HoldReveal />
+              ) : (
+                <Fragment key={run}>{children}</Fragment>
+              )}
             </HostReveal>
           </LocalPlayersHost>
           {saysRoomNotices && <StandaloneScreenNotice />}
@@ -304,6 +315,7 @@ export const AirJamHostRuntime = ({
   prefabs,
   prefabStage,
   saysRoomNotices,
+  gameOpen,
   ...providerProps
 }: AirJamHostRuntimeProps): JSX.Element | null => {
   if (!useInBrowser()) return null;
@@ -355,6 +367,7 @@ export const AirJamHostRuntime = ({
             inputBindings={inputBindings}
             fixedControllerOrientation={fixedControllerOrientation}
             saysRoomNotices={saysRoomNotices}
+            gameOpen={gameOpen}
           >
             {children}
           </HostRuntimeOwner>

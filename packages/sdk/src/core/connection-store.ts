@@ -15,6 +15,11 @@ export type JoinUrlStatus = "loading" | "ready" | "unavailable";
 /** What a surface's bindings read about its room: who is in it and how it is going. */
 export interface AirJamConnectionState {
   role: ConnectionRole | null;
+  /**
+   * Host only: which run of the game this page is in, counted from 1; zero
+   * until a returning page hears whether its room still has one.
+   */
+  run: number;
   roomId: string | null;
   /** This phone's seat; null on a host. */
   controllerId: string | null;
@@ -35,6 +40,7 @@ export interface AirJamConnectionState {
   localControllerUrl: string;
   joinUrlStatus: JoinUrlStatus;
   setRole: (role: ConnectionRole | null) => void;
+  setRun: (run: number) => void;
   setRoomId: (roomId: string | null) => void;
   setControllerId: (controllerId: string | null) => void;
   setStatus: (status: ConnectionStatus) => void;
@@ -63,6 +69,7 @@ export const getReconnectingPlayerIds = (
 export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
   createStore<AirJamConnectionState>((set) => ({
     role: null,
+    run: 0,
     roomId: null,
     controllerId: null,
     connectionStatus: "idle",
@@ -78,6 +85,7 @@ export const createConnectionStore = (): StoreApi<AirJamConnectionState> =>
     localControllerUrl: "",
     joinUrlStatus: "loading",
     setRole: (role) => set({ role }),
+    setRun: (run) => set({ run }),
     setRoomId: (roomId) => set({ roomId }),
     setControllerId: (controllerId) => set({ controllerId }),
     setStatus: (connectionStatus) => set({ connectionStatus }),

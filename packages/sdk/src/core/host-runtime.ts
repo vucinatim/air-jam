@@ -9,14 +9,17 @@ import {
   type ControllerLeasedControlAck,
 } from "../protocol/leased-control";
 import { playerColorSchema } from "../protocol/room/frames";
+import { standardMatchPhaseSchema } from "../lifecycle";
 import {
   AIRJAM_CONTROL_CHANNEL,
   AIRJAM_LEASED_CONTROL_REQUEST,
+  presentationDocumentSchema,
   presentationRequestSchema,
   roomCodeSchema,
   type ChannelCopy,
   type HapticSignalPayload,
   type PresentationDocument,
+  type RunDocument,
   type RuntimeState,
   type SeatId,
   type SoundSignalPayload,
@@ -33,10 +36,7 @@ import {
   registerHostAgentContract,
   registerHostRuntimeParticipantReceiver,
 } from "../runtime/contracts/control";
-import type {
-  HostObservationSurface,
-  HostRuntimeFault,
-} from "../runtime/contracts/observation";
+import type { HostObservationSurface } from "../runtime/contracts/observation";
 import { HostClipRecorder } from "../runtime/host-clip-recorder";
 import { registerHostObservationSurface } from "../runtime/host-observation";
 import { trackHostSimulation } from "../runtime/host-pace";
@@ -44,7 +44,6 @@ import {
   describeHostRuntimeFault,
   hostRuntimeFault,
 } from "../runtime/host-runtime-fault";
-import { HostTimeline } from "../runtime/host-timeline";
 import { publishEmbeddedGameSettings } from "../settings/embedded-game-settings";
 import type { AirJamConfig } from "./config";
 import {
@@ -54,12 +53,13 @@ import {
 import type { AirJamDevRuntimeEventDetail } from "./dev-events";
 import type { AirJamHostEnvironment } from "./environment";
 import { HostInput } from "./host-input";
+import { HostRun } from "./host-run";
 import type { AirJamInput } from "./input";
-import {
-  InputRecorder,
-  type AirJamInputLog,
-  type AirJamInputLogCut,
-  type AirJamInputLogEvent,
+import type {
+  AirJamInputLog,
+  AirJamInputLogCut,
+  AirJamInputLogEvent,
+  AirJamInputLogStart,
 } from "./input-log";
 import { resolvePhoneJoinUrl } from "./phone-join-url";
 import type {
@@ -69,16 +69,16 @@ import type {
   StoreActionCall,
 } from "./replicated-store";
 import { awaitRoomConfirmation, type RoomActionAck } from "./room-action-ack";
+import { SCREEN_LINK_QUIET_MS } from "./room-situation";
 import {
+  acceptedSettings,
   HostSettings,
-  isValidSettingValue,
   type AirJamSettings,
   type SettingsValues,
 } from "./settings";
-import {
-  SimulationClock,
-  type AirJamSimulation,
-  type AirJamSimulationDeclaration,
+import type {
+  AirJamSimulation,
+  AirJamSimulationDeclaration,
 } from "./simulation";
 import {
   describeUnauthorisedRoom,
@@ -134,25 +134,7 @@ export type HostObservationCapture = NonNullable<
   HostObservationSurface["capture"]
 >;
 
-/** Closes that mean this host's room is gone, so it opens a new one. */
 /** Calls `changed` whenever the room's seats or link change. */
-/**
- * The values the embedding platform launched this game with, as far as the
- * game still declares them: a remembered value the game no longer accepts
- * reads as its default instead of stopping the game.
- */
-const launchSettings = (
-  declaration: AirJamSettings,
-  launch: SettingsValues | undefined,
-): SettingsValues =>
-  Object.fromEntries(
-    Object.entries(launch ?? {}).filter(
-      ([name, value]) =>
-        Object.hasOwn(declaration, name) &&
-        isValidSettingValue(declaration[name], value),
-    ),
-  );
-
 const followRoom = (room: HostRoom, changed: () => void): (() => void) => {
   const releases = [room.on("seats", changed), room.on("status", changed)];
   return () => {
@@ -160,12 +142,27 @@ const followRoom = (room: HostRoom, changed: () => void): (() => void) => {
   };
 };
 
+/** Closes that mean this host's room is gone, so it opens a new one. */
 const ROOM_GONE = new Set<string>(["not-found", "closed"]);
+
+/** How often a run's time is saved with its room while somebody plays. */
+const RUN_SAVED_EVERY_MS = 1_000;
+
+/**
+ * How long after its picture moved again a computer may still take to notice
+ * that its link died while it slept.
+ */
+const SLEEP_NOTICED_WITHIN_MS = 20_000;
+
+/** The phases in which a match waits for its people after the screen was away. */
+const MATCH_UNDER_WAY = new Set<string | null>(["countdown", "playing"]);
 
 /**
  * The host side of one Air Jam room: it opens or reclaims the room, follows
  * its players, receives their input and answers their requests, and
- * publishes the room's presentation and the game's stores. It owns no
+ * publishes the room's presentation and the game's stores. A run of the game
+ * lives exactly as long as its room: a page that returns to the room goes on
+ * with the run it holds, and a new room starts a new one. It owns no
  * rendering; bindings subscribe to its connection store.
  */
 export class HostRuntime {
@@ -179,10 +176,6 @@ export class HostRuntime {
   readonly input: HostInput | null;
   private readonly hostSettings: HostSettings;
   readonly settings: Pick<HostSettings, "declaration" | "read" | "subscribe">;
-  private timeline: HostTimeline | null = null;
-  private stepAt = 0;
-  private readonly recorder: InputRecorder | null;
-  private readonly seed: number;
   private readonly config: AirJamConfig;
   private readonly orientation: "portrait" | "landscape";
   private readonly environment: AirJamHostEnvironment;
@@ -194,13 +187,10 @@ export class HostRuntime {
     unknown,
     SettingsValues
   > | null = null;
-  private clock: SimulationClock<
-    unknown,
-    unknown,
-    unknown,
-    SettingsValues
-  > | null = null;
-  private frameFault: HostRuntimeFault | null = null;
+  /** The run being played; null until a returning page hears whether its room still has one. */
+  private run: HostRun | null = null;
+  /** Game time when the run was last saved with its room. */
+  private runSavedAt = 0;
   private stopFrames: (() => void) | null = null;
   private readonly agent: HostRuntimeDependencies["agent"];
   private capture: HostObservationCapture | null = null;
@@ -222,12 +212,21 @@ export class HostRuntime {
   private roomLocked = false;
   /** This page had a room open, so a lost link is an interruption and not a first try. */
   private hadRoom = false;
+  /** Since when this screen has been away from its room; null while it is there. */
+  private awaySince: number | null = null;
+  /** When the last frame was drawn, by date. */
+  private drawnAt: number | null = null;
+  /** The last time the picture stood still, as while the computer slept. */
+  private stoodStill: { readonly from: number; readonly to: number } | null =
+    null;
   /** The last room ended with players in it; they need this one's code. */
   private renewed = false;
   private releaseRoom: (() => void) | null = null;
-  /** The room's copies from this page's first welcome, taken back once. */
-  private restorable: ReadonlyMap<string, ChannelCopy> | null = null;
-  private readonly restorers = new Map<string, (copy: ChannelCopy) => void>();
+  /** Takes a channel back from the room's copy; false when the game no longer reads it. */
+  private readonly restorers = new Map<
+    string,
+    (copy: ChannelCopy) => boolean
+  >();
   private readonly answerers = new Map<
     string,
     (request: AirJamStoreRequest) => unknown
@@ -237,7 +236,8 @@ export class HostRuntime {
     string,
     { document: StateDocument; options: PublishOptions }
   >();
-  private knownSeats = new Map<SeatId, AirJamPlayer>();
+  /** Who the game knows of; null for somebody who left while this host was away. */
+  private knownSeats = new Map<SeatId, AirJamPlayer | null>();
   private joinUrlKey: string | null = null;
   /** Why the current room's last grant request failed. */
   private grantRefusal: string | null = null;
@@ -250,9 +250,9 @@ export class HostRuntime {
     options: HostRuntimeOptions = {},
   ) {
     this.hostSettings = new HostSettings(dependencies.settings, {
-      ...launchSettings(
+      ...acceptedSettings(
         dependencies.settings ?? {},
-        dependencies.environment.launchSettings,
+        dependencies.environment.launchSettings ?? {},
       ),
       ...options.settings,
     });
@@ -271,89 +271,39 @@ export class HostRuntime {
     this.input = dependencies.input
       ? new HostInput(dependencies.input, () => this.environment.now())
       : null;
-    this.recorder = dependencies.simulation ? new InputRecorder() : null;
-    this.timeline = dependencies.simulation
-      ? new HostTimeline(Date.now())
-      : null;
     this.environment = dependencies.environment;
     this.stores = dependencies.stores;
     this.agent = dependencies.agent;
     this.options = options;
     this.orientation = dependencies.fixedControllerOrientation ?? "portrait";
-    const seed = options.seed ?? dependencies.environment.seed();
-    this.seed = seed;
-    const install = (
-      simulation: AirJamSimulation<unknown, unknown, unknown, SettingsValues>,
-    ): void => {
-      this.simulationDeclaration = simulation;
-      this.timeline?.start(Date.now());
-      const clock = new SimulationClock<
-        unknown,
-        unknown,
-        unknown,
-        SettingsValues
-      >(
-        simulation,
-        {
-          beginStep: (tick) => {
-            this.stepAt = Date.now();
-            const changes = this.input?.sample() ?? [];
-            this.recorder?.flush(
-              tick,
-              changes.map(({ controllerId, input }) => ({
-                event: "input" as const,
-                payload: structuredClone({ seat: controllerId, input }),
-              })),
-              simulation.stepMs,
-            );
-          },
-          input: (controllerId) => this.input?.read(controllerId) ?? {},
-          players: () => this.store.getState().players,
-          reconnectingPlayerIds: () =>
-            getReconnectingPlayerIds(this.store.getState().players),
-          settings: () => this.settings.read().values,
-          runtimeState: () => this.store.getState().runtimeState,
-        },
-        seed,
-      );
-      this.clock = clock;
-      clock.onEvent((event) => {
-        this.timeline?.moment(
-          simulation.moment?.(event),
-          clock.ticks,
-          this.stepAt,
-        );
-      });
-    };
     const declared = dependencies.simulation;
     this.declaresSimulation = Boolean(declared);
     if (typeof declared === "function")
       this.ready = declared().then((simulation) => {
-        install(simulation);
+        this.simulationDeclaration = simulation;
+        if (this.run) this.simulateRun(this.run);
         if (!this.running) return;
         this.stopFrames = this.startFrames();
         const roomId = this.roomId;
         if (roomId) this.bindObservation(roomId);
       });
     else {
-      if (declared) install(declared);
+      this.simulationDeclaration = declared ?? null;
       this.ready = Promise.resolve();
     }
   }
 
   /** The exception that stopped this host's display loop, if any. */
-  get fault(): HostRuntimeFault | null {
-    return this.frameFault;
+  get fault(): HostRun["fault"] {
+    return this.run?.fault ?? null;
   }
 
-  /** The game's simulation clock; null while it loads or when the game declares none. */
-  get simulation(): SimulationClock<
-    unknown,
-    unknown,
-    unknown,
-    SettingsValues
-  > | null {
-    return this.clock;
+  /**
+   * The run's simulation clock, a new one with every run; null before the
+   * run, while the simulation loads or when the game declares none.
+   */
+  get simulation(): HostRun["clock"] {
+    return this.run?.clock ?? null;
   }
 
   /**
@@ -365,57 +315,45 @@ export class HostRuntime {
   }
 
   /**
-   * Game time in milliseconds: the simulation's time when the game declares
-   * one (zero while it loads), else the host's clock.
+   * Game time in milliseconds since the run began: the steps taken when the
+   * game declares a simulation, else the time that passed.
    */
-  readonly now = (): number =>
-    this.declaresSimulation
-      ? (this.clock?.timeMs ?? 0)
-      : this.environment.now();
+  readonly now = (): number => this.run?.timeMs ?? 0;
 
   /** Whether this match's input log has reached its time or entry limit. */
   get inputLogFull(): boolean {
-    return this.recorder?.full ?? false;
+    return this.run?.logFull ?? false;
   }
 
   /** Everything that reached this simulated game, from its real seed. */
   inputLog(cut?: AirJamInputLogCut): AirJamInputLog {
-    if (!this.recorder)
-      throw new Error(
-        "replay_unsupported: This game has no simulation, so its matches cannot be replayed; record a clip instead.",
-      );
-    const simulation = this.simulationDeclaration;
-    if (!simulation)
-      throw new Error(
-        "replay_loading: This game's simulation is still loading.",
-      );
-    return this.recorder.log(
-      {
-        seed: this.seed,
-        settings: this.hostSettings.initial,
-        stepMs: simulation.stepMs,
-        storeDomain: this.environment.defaultStoreDomain,
-      },
-      cut,
-    );
+    if (!this.run)
+      throw new Error("replay_loading: This host is still finding its room.");
+    return this.run.log(this.environment.defaultStoreDomain, cut);
   }
 
   readonly updateSettings = (
     patch: SettingsValues,
     expectedRevision: number,
   ) => {
-    if (this.clock?.stepping)
+    if (this.simulation?.stepping)
       throw new Error(
         "AJ_SETTING_INVALID: Settings change between simulation steps.",
       );
     // The input log starts from the settings the simulation was created with.
-    if (this.declaresSimulation && !this.clock)
+    if (this.declaresSimulation && !this.simulation)
       throw new Error(
         "AJ_SETTING_INVALID: Settings change once the game's simulation has loaded.",
       );
-    return this.hostSettings.update(patch, expectedRevision, (revision) => {
-      this.recordRoomEvent("settings", { patch: { ...patch }, revision });
-    });
+    const updated = this.hostSettings.update(
+      patch,
+      expectedRevision,
+      (revision) => {
+        this.recordRoomEvent("settings", { patch: { ...patch }, revision });
+      },
+    );
+    this.publishPresentation();
+    return updated;
   };
 
   /** The room this host is in or asking for, if any. */
@@ -467,7 +405,9 @@ export class HostRuntime {
         settings: () => this.settings.read().values,
       }),
     );
-    this.publishPresentation();
+    const stopFollowingPhase = this.store.subscribe((state, previous) => {
+      if (state.matchPhase !== previous.matchPhase) this.publishPresentation();
+    });
     // The platform that frames this game draws its settings and changes them.
     const stopOfferingSettings = this.environment.embedded
       ? publishEmbeddedGameSettings({
@@ -478,10 +418,13 @@ export class HostRuntime {
         })
       : () => {};
     const stopRecordingActions = this.recordActions();
-    this.openRoom(this.environment.readResume());
+    const resume = this.environment.readResume();
+    // A page that may be returning to a run waits for its room to say.
+    if (!resume && !this.environment.embedded) this.beginRun();
+    this.openRoom(resume);
     this.refreshJoinUrl();
-    this.stopFrames = this.startFrames();
     return () => {
+      stopFollowingPhase();
       stopOfferingSettings();
       this.clips.dispose();
       for (const stop of stopRecordingActions) stop();
@@ -489,6 +432,8 @@ export class HostRuntime {
       this.stopFrames = null;
       this.closeRoom();
       for (const detach of detachStores) detach();
+      this.run = null;
+      this.knownSeats.clear();
       this.releaseRoomControl?.();
       this.releaseRoomControl = null;
       this.joinUrlKey = null;
@@ -624,12 +569,7 @@ export class HostRuntime {
       roomId: this.roomId ?? undefined,
     });
     this.currentRoom?.end();
-    this.closeRoom();
-    this.environment.writeResume(null);
-    this.followSeats([]);
-    this.store.getState().resetRuntimeState();
-    this.publishPresentation();
-    this.openRoom(null);
+    this.replaceRoom();
     const room = this.currentRoom;
     if (!room)
       return Promise.resolve({ ok: false, message: "No new room opened." });
@@ -661,15 +601,163 @@ export class HostRuntime {
   }
 
   private publishPresentation(): void {
-    const { runtimeState } = this.store.getState();
+    this.store.getState().setControllerOrientation(this.orientation);
+    const run = this.run;
+    if (!run) return;
+    const { runtimeState, matchPhase } = this.store.getState();
+    this.runSavedAt = run.timeMs;
     const document: PresentationDocument = {
       runtimeState,
       orientation: this.orientation,
+      run: {
+        timeMs: run.timeMs,
+        ...(run.clock ? { tick: run.clock.ticks } : {}),
+        savedAt: this.environment.date(),
+        ...(matchPhase ? { matchPhase } : {}),
+        settings: { ...this.settings.read().values },
+        seats: Object.fromEntries(
+          [...this.knownSeats.keys()].map((id) => [id, {}]),
+        ),
+      },
     };
-    this.store.getState().setControllerOrientation(this.orientation);
     const channel = this.environment.presentationChannel;
     this.published.set(channel, { document, options: {} });
     this.currentRoom?.publish(channel, document, {});
+  }
+
+  /**
+   * Starts a run: a new one with everything as the game first declares it, or
+   * the one the room still holds, whose stores are already restored.
+   */
+  private beginRun(
+    held?: Omit<RunDocument, "seats"> &
+      Pick<AirJamInputLogStart, "seats" | "copies">,
+  ): void {
+    this.stopFrames?.();
+    this.stopFrames = null;
+    if (held) this.hostSettings.restore(held.settings);
+    else {
+      for (const store of this.stores) store.reset();
+      const state = this.store.getState();
+      state.resetRuntimeState();
+      state.setMatchPhase(null);
+    }
+    const run = new HostRun({
+      seed: this.options.seed ?? this.environment.seed(),
+      settings: this.settings.read().values,
+      simulated: this.declaresSimulation,
+      now: this.environment.now,
+      ...(held
+        ? {
+            start: {
+              timeMs: held.timeMs,
+              tick: held.tick ?? 0,
+              seats: held.seats,
+              copies: held.copies,
+            },
+          }
+        : {}),
+    });
+    this.run = run;
+    this.simulateRun(run);
+    this.store.getState().setRun(this.store.getState().run + 1);
+    this.publishPresentation();
+    this.stopFrames = this.startFrames();
+  }
+
+  private simulateRun(run: HostRun): void {
+    const simulation = this.simulationDeclaration;
+    if (!simulation) return;
+    run.simulate(simulation, {
+      sample: () => this.input?.sample() ?? [],
+      stepping: () => {
+        const { players } = this.store.getState();
+        if (
+          run.timeMs - this.runSavedAt >= RUN_SAVED_EVERY_MS &&
+          players.some((player) => player.connected)
+        )
+          this.publishPresentation();
+      },
+      input: (controllerId) => this.input?.read(controllerId) ?? {},
+      players: () => this.store.getState().players,
+      reconnectingPlayerIds: () =>
+        getReconnectingPlayerIds(this.store.getState().players),
+      settings: () => this.settings.read().values,
+      playing: () =>
+        this.store.getState().runtimeState === "playing" && !this.peopleTold,
+    });
+  }
+
+  /** The screen has been away long enough that everybody was told. */
+  private get peopleTold(): boolean {
+    return (
+      this.awaySince !== null &&
+      this.environment.date() - this.awaySince >= SCREEN_LINK_QUIET_MS
+    );
+  }
+
+  /** The room welcomed this page for the first time: its run goes on here, or it gets this page's. */
+  private enterRoom(room: HostRoom): void {
+    const copies = new Map(room.roomCopies.map((copy) => [copy.channel, copy]));
+    const presentation = presentationDocumentSchema.safeParse(
+      copies.get(this.environment.presentationChannel)?.document,
+    );
+    const held = presentation.data?.run;
+    // Every store or none: a store whose shape changed makes it another game.
+    const whole =
+      held !== undefined &&
+      [...this.restorers].every(([channel, restore]) => {
+        const copy = copies.get(channel);
+        return copy !== undefined && restore(copy);
+      });
+    if (!presentation.success || !whole) {
+      if (!this.run || copies.size > 0) this.beginRun();
+      return;
+    }
+    const phase = standardMatchPhaseSchema.safeParse(held.matchPhase);
+    const state = this.store.getState();
+    state.setRuntimeState(presentation.data.runtimeState);
+    state.setMatchPhase(phase.success ? phase.data : null);
+    const seats = [...room.seats];
+    const here = new Map(seats.map((seat) => [seat.id, seat]));
+    this.knownSeats = new Map(
+      Object.keys(held.seats).map((id) => [id, here.get(id) ?? null]),
+    );
+    this.beginRun({
+      ...held,
+      seats: seats.filter((seat) => this.knownSeats.has(seat.id)),
+      copies: [this.environment.presentationChannel, ...this.restorers.keys()]
+        .map((channel) => copies.get(channel))
+        .filter((copy) => copy !== undefined),
+    });
+    this.followSeats(seats);
+    this.waitForPeople(this.environment.date() - held.savedAt);
+  }
+
+  /** After an absence everybody was told about, a match goes on when somebody says so. */
+  private waitForPeople(awayMs: number): void {
+    if (
+      awayMs >= SCREEN_LINK_QUIET_MS &&
+      MATCH_UNDER_WAY.has(this.store.getState().matchPhase)
+    )
+      this.pauseRuntime();
+  }
+
+  /** Since when nobody has seen this screen play, now that its link is gone. */
+  private lastSeen(): number {
+    const now = this.environment.date();
+    const still = this.stoodStill;
+    if (still && now - still.to < SLEEP_NOTICED_WITHIN_MS) return still.from;
+    return this.drawnAt ?? now;
+  }
+
+  /** The room is over and the run with it; everybody who was in it has left. */
+  private replaceRoom(): void {
+    this.closeRoom();
+    this.environment.writeResume(null);
+    this.followSeats([]);
+    this.beginRun();
+    this.openRoom(null);
   }
 
   /** Opens a session to a new room, or to the one `resume` names. */
@@ -694,12 +782,16 @@ export class HostRuntime {
         : {}),
     });
     this.currentRoom = room;
-    this.restorable = null;
+    let entered = false;
     if (this.roomLocked) room.configure({ locked: true });
     for (const [channel, { document, options }] of this.published)
       room.publish(channel, document, options);
     const releases = [
-      room.on("status", (status) => this.followStatus(room, key, status)),
+      room.on("status", (status) => {
+        const first = status.phase === "open" && !entered;
+        entered ||= first;
+        this.followStatus(room, key, status, first);
+      }),
       room.on("seats", (seats) => this.followSeats(seats)),
       room.on("input", ({ seat, state }) => this.input?.receive(seat, state)),
       room.on("inputBaseline", (seat) => this.input?.release(seat)),
@@ -709,7 +801,8 @@ export class HostRuntime {
       for (const release of releases) release();
       room.close();
     };
-    this.followStatus(room, key, room.status);
+    entered = room.status.phase === "open";
+    this.followStatus(room, key, room.status, entered);
   }
 
   private async requestHostGrant(endpoint: string): Promise<string> {
@@ -735,9 +828,13 @@ export class HostRuntime {
     room: HostRoom,
     key: string,
     status: RoomSessionStatus,
+    /** The room answers this page for the first time. */
+    first: boolean,
   ): void {
     if (room !== this.currentRoom) return;
     const state = this.store.getState();
+    if (status.phase !== "open" && this.hadRoom)
+      this.awaySince ??= this.lastSeen();
     this.emitRuntimeEvent({
       event: AIRJAM_DEV_LOG_EVENTS.runtime.roomStatus,
       message: `Host room ${status.phase}`,
@@ -787,15 +884,14 @@ export class HostRuntime {
         state.setSituation({ kind: this.renewed ? "renewed" : "settled" });
         this.environment.writeResume({ key, code, instance });
         this.environment.setDevLogContext({ role: "host", roomId: code });
-        if (this.restorable === null) {
-          this.restorable = new Map(
-            room.roomCopies.map((copy) => [copy.channel, copy]),
-          );
-          for (const [channel, restore] of this.restorers) {
-            const copy = this.restorable.get(channel);
-            if (copy) restore(copy);
-          }
-        }
+        const awayMs =
+          this.awaySince === null
+            ? 0
+            : this.environment.date() - this.awaySince;
+        this.awaySince = null;
+        this.stoodStill = null;
+        if (first) this.enterRoom(room);
+        else this.waitForPeople(awayMs);
         this.bindRoomControl();
         this.refreshJoinUrl();
         return;
@@ -810,13 +906,12 @@ export class HostRuntime {
           this.running &&
           !this.environment.embedded
         ) {
-          this.closeRoom();
-          this.environment.writeResume(null);
           this.renewed ||= this.knownSeats.size > 0;
-          this.followSeats([]);
-          this.openRoom(null);
+          this.replaceRoom();
           return;
         }
+        // Whatever run this page came back for is out of reach now.
+        if (!this.run) this.beginRun();
         state.setSituation({ kind: "ended", reason: status.reason });
         const message =
           this.grantRefusal ??
@@ -846,7 +941,8 @@ export class HostRuntime {
       if (JSON.stringify(known) === JSON.stringify(seat)) continue;
       this.recordRoomEvent("seat", { seat });
       if (!seat.connected) this.input?.release(seat.id);
-      if (!known) setTimeout(() => this.options.onPlayerJoin?.(seat), 0);
+      if (!this.knownSeats.has(seat.id))
+        setTimeout(() => this.options.onPlayerJoin?.(seat), 0);
     }
     for (const id of this.knownSeats.keys()) {
       if (next.has(id)) continue;
@@ -856,9 +952,13 @@ export class HostRuntime {
         clearHostRuntimeParticipant(this.environment.controlTarget, roomId, id);
       this.options.onPlayerLeave?.(id);
     }
+    const changed =
+      next.size !== this.knownSeats.size ||
+      [...next.keys()].some((id) => !this.knownSeats.has(id));
     this.knownSeats = next;
     const state = this.store.getState();
     state.setPlayers(seats);
+    if (changed) this.publishPresentation();
     if (this.renewed && seats.length > 0) {
       this.renewed = false;
       if (state.situation.kind === "renewed")
@@ -923,25 +1023,28 @@ export class HostRuntime {
   }
 
   private startFrames(): () => void {
-    const clock = this.simulation;
+    const run = this.run;
+    const clock = run?.clock;
     const frames = this.environment.frames;
-    if (!clock || !frames || this.frameFault) return () => {};
+    if (!run || !clock || !frames || !this.running) return () => {};
     clock.rest();
     const tracked = trackHostSimulation(clock.pace);
     const stop = frames((now) => {
-      if (this.frameFault) return;
+      if (run.fault) return;
+      this.noteDrawn();
       try {
         clock.frame(now);
-        this.timeline?.frame(Date.now(), clock.pace);
+        run.frame();
       } catch (error) {
-        this.frameFault = hostRuntimeFault(error);
+        const fault = hostRuntimeFault(error);
+        run.fault = fault;
         stop();
         this.emitRuntimeEvent({
           event: AIRJAM_DEV_LOG_EVENTS.runtime.hostFrameFault,
           level: "error",
-          message: describeHostRuntimeFault(this.frameFault),
+          message: describeHostRuntimeFault(fault),
           roomId: this.roomId ?? undefined,
-          data: { fault: this.frameFault },
+          data: { fault },
         });
       }
     });
@@ -949,6 +1052,13 @@ export class HostRuntime {
       stop();
       tracked.release();
     };
+  }
+
+  private noteDrawn(): void {
+    const now = this.environment.date();
+    if (this.drawnAt !== null && now - this.drawnAt >= SCREEN_LINK_QUIET_MS)
+      this.stoodStill = { from: this.drawnAt, to: now };
+    this.drawnAt = now;
   }
 
   private refreshJoinUrl(preserveLocalControllerUrl = false): void {
@@ -1000,23 +1110,17 @@ export class HostRuntime {
     this.environment.emitDevEvent({ ...detail, level, role: "host" });
   }
 
-  /** Wall time belongs only to entries the bounded recorder actually accepted. */
   private recordRoomEvent(event: AirJamInputLogEvent, payload: object): void {
-    const recorder = this.recorder;
-    if (!recorder) return;
-    const index = recorder.entryCount;
-    recorder.record(event, payload);
-    if (recorder.entryCount > index) this.timeline?.record(index, Date.now());
+    this.run?.record(event, payload);
   }
 
   /** Records store actions applied between steps; a step's own actions replay with it. */
   private recordActions(): (() => void)[] {
-    const recorder = this.recorder;
-    if (!recorder) return [];
+    if (!this.declaresSimulation) return [];
     return this.stores.map((store) =>
       store.subscribeHostActions(
         ({ actionName, payload, storeDomain, context }) => {
-          if (this.clock?.stepping) return;
+          if (this.simulation?.stepping) return;
           this.recordRoomEvent("action", {
             actionName,
             payload,
@@ -1056,17 +1160,10 @@ export class HostRuntime {
       now: this.now,
       clips: this.clips,
       timeline: () =>
-        this.timeline && this.simulationDeclaration
-          ? {
-              status: "available" as const,
-              ...this.timeline.read(this.inputLog(), Date.now()),
-            }
-          : {
-              status: "unavailable" as const,
-              reason: this.declaresSimulation
-                ? ("simulation-loading" as const)
-                : ("no-simulation" as const),
-            },
+        this.run?.readTimeline(this.environment.defaultStoreDomain) ?? {
+          status: "unavailable",
+          reason: "simulation-loading",
+        },
       inputLog: (cut) => this.inputLog(cut),
       inputLogFull: () => this.inputLogFull,
       input: this.input ?? undefined,
@@ -1075,7 +1172,7 @@ export class HostRuntime {
         return {
           runtimeState: state.runtimeState,
           connectionStatus: state.connectionStatus,
-          fault: this.frameFault,
+          fault: this.fault,
         };
       },
       readMatchPhase: () => this.store.getState().matchPhase,

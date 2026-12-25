@@ -50,8 +50,11 @@ export type RoomSurface = "screen" | "phone";
 type Words = Pick<RoomNotice, "title" | "detail"> &
   Partial<Pick<RoomNotice, "waiting" | "action" | "asksForCode">>;
 
-/** Short interruptions heal before anyone needs to read about them. */
-const SCREEN_LINK_QUIET_MS = 2_000;
+/**
+ * Short interruptions heal before anyone needs to read about them. Past this
+ * people are told, and the game waits for them.
+ */
+export const SCREEN_LINK_QUIET_MS = 2_000;
 const PHONE_LINK_QUIET_MS = 1_500;
 const SCREEN_AWAY_QUIET_MS = 2_000;
 /** By now a screen that was only reloaded is back; one opened anew has a new code. */

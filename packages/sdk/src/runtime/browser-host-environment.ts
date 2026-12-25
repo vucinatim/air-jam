@@ -176,6 +176,7 @@ export const createBrowserHostEnvironment = (
     setDevLogContext: updateDevBrowserLogContext,
     seed: () => crypto.getRandomValues(new Uint32Array(1))[0],
     now: () => performance.now(),
+    date: () => Date.now(),
     frames: (onFrame) => {
       let stopped = false;
       let frame = requestAnimationFrame(function next(now) {

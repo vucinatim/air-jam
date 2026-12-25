@@ -29,7 +29,7 @@ describe("useSimulationSelector", () => {
         input: () => undefined,
         players: () => [],
         reconnectingPlayerIds: () => [],
-        runtimeState: () => "playing",
+        playing: () => true,
       },
       1,
     );
@@ -83,7 +83,7 @@ it("draws the current paused frame when a deeply deferred renderer subscribes, w
       input: () => undefined,
       players: () => [],
       reconnectingPlayerIds: () => [],
-      runtimeState: () => state,
+      playing: () => state === "playing",
     },
     1,
   );

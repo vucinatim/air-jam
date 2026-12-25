@@ -92,13 +92,16 @@ export const useControllerRuntimeApi = (
   useEffect(() => followPreviewParent(runtime), [runtime]);
 
   // A player watches the big screen for whole songs; a phone that sleeps
-  // meanwhile loses its place. The shell that embeds a game keeps it awake.
+  // meanwhile leaves the game. While the screen is away there is nothing to
+  // stay awake for. The shell that embeds a game keeps its phone awake.
   useEffect(() => {
     if (runtime.isEmbedded) return;
     return keepScreenAwake(() => {
       const session = runtime.session;
       return (
-        session?.status.phase === "open" && session.idleMs < LET_SLEEP_AFTER_MS
+        session?.status.phase === "open" &&
+        session.host &&
+        session.idleMs < LET_SLEEP_AFTER_MS
       );
     });
   }, [runtime]);

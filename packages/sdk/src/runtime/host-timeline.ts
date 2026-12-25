@@ -63,7 +63,12 @@ export class HostTimeline {
 
   read(log: AirJamInputLog, at: number) {
     const entries: HostTimelineEntry[] = [];
-    const seats = new Map<string, { name: string; connected: boolean }>();
+    const seats = new Map(
+      log.start?.seats.map((seat) => [
+        seat.id,
+        { name: seat.label, connected: seat.connected },
+      ]),
+    );
     let state: unknown = "playing";
     let settings = { ...log.settings };
     for (const [index, entry] of log.entries.entries()) {

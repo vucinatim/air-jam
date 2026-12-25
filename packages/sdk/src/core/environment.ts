@@ -30,7 +30,6 @@ export interface AirJamDevLogContext {
   traceId?: string;
 }
 
-/** What lets a phone resume its seat after a reload. */
 /**
  * A phone's place in one room: its key, stored before it first connects so
  * a reload never makes a second seat, and the room instance once welcomed.
@@ -91,6 +90,8 @@ export interface AirJamHostEnvironment {
    * deadlines run on it, so a headless room keeps them on game time.
    */
   now(): number;
+  /** The date in milliseconds, which goes on while this host is away or its computer sleeps. */
+  date(): number;
   /**
    * Calls `onFrame` with a timestamp once per display frame until the
    * returned stop is called. Absent where nothing draws: the owner then
