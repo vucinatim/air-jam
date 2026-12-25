@@ -46,12 +46,10 @@ export interface AirJamSettingsReadyMessage {
   };
 }
 
-const airJamSettingsSyncSchema = z
-  .object({
-    type: z.literal(AIRJAM_SETTINGS_SYNC),
-    payload: z.object({ settings: airJamSurfaceSettingsSchema }).strict(),
-  })
-  .strict();
+const airJamSettingsSyncSchema = z.object({
+  type: z.literal(AIRJAM_SETTINGS_SYNC),
+  payload: z.object({ settings: airJamSurfaceSettingsSchema }),
+});
 
 /** A game's declared settings and their values, as its host holds them. */
 export const airJamGameSettingsStateSchema = z
@@ -74,18 +72,14 @@ export const airJamGameSettingsMessageSchema = z
   .strict();
 
 /** Platform to game, over the bridge port: change values at a revision. */
-export const airJamGameSettingsUpdateMessageSchema = z
-  .object({
-    type: z.literal(AIRJAM_GAME_SETTINGS_UPDATE),
-    payload: z
-      .object({
-        requestId: z.string().min(1).max(128),
-        patch: airJamSettingsValuesSchema,
-        expectedRevision: z.number().int().nonnegative(),
-      })
-      .strict(),
-  })
-  .strict();
+export const airJamGameSettingsUpdateMessageSchema = z.object({
+  type: z.literal(AIRJAM_GAME_SETTINGS_UPDATE),
+  payload: z.object({
+    requestId: z.string().min(1).max(128),
+    patch: airJamSettingsValuesSchema,
+    expectedRevision: z.number().int().nonnegative(),
+  }),
+});
 
 export const airJamGameSettingsResultMessageSchema = z
   .object({
@@ -103,16 +97,10 @@ export const airJamGameSettingsResultMessageSchema = z
   })
   .strict();
 
-const airJamBridgeInitSchema = z
-  .object({
-    type: z.literal(AIRJAM_BRIDGE_INIT),
-    payload: z
-      .object({
-        handshake: v2HandshakeSchema,
-      })
-      .strict(),
-  })
-  .strict();
+const airJamBridgeInitSchema = z.object({
+  type: z.literal(AIRJAM_BRIDGE_INIT),
+  payload: z.object({ handshake: v2HandshakeSchema }),
+});
 
 const airJamSettingsReadySchema = z
   .object({

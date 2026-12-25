@@ -11,6 +11,13 @@
 
 Use this lane for replicated game state, not per-frame input.
 
+A phone's copy of a store is only a copy. Each time the host's state arrives it
+replaces every field, and a field the host does not have becomes `undefined`.
+Values that belong to one phone, such as an open menu, a half-typed answer or
+the selected tab, do not belong in a networked store: keep them in React state
+or in a store of the phone's own, and send the host an action once they matter
+to the game.
+
 A store is a plain object from `@air-jam/sdk/core`, so game logic can use it
 without React. Components read it with `useAirJamStore`.
 
@@ -231,12 +238,13 @@ export const HostView = () => {
 4. Root payloads must be omitted or plain objects.
 5. `T | undefined` payload unions are not valid roots. If an action has no payload, omit it entirely.
 6. Nested values must stay RPC-serializable.
-7. Use `ctx.actorId` for identity-aware actions (team join, ownership, etc.).
-8. `ctx.actorId` is always the dispatcher identity. If host code dispatches through `store.actions`, then `ctx.actorId` is the host.
-9. Read time as `ctx.now`, never `Date.now()`: it is game time, the simulation's when the game declares one, so headless runs and replays see the same time. Store deadlines in it and let the simulation act on them; phones show what the host writes to the store, such as whole seconds left, because they cannot read the host's clock.
-10. If the host intentionally needs to run the same semantic player action as controller `X`, use `store.asPlayer("X")` instead of inventing a target payload for an actor-owned action.
-11. Keep per-frame gameplay input in declared controls, read in simulation steps, not in this store.
-12. For a host-only side effect of an action, such as a sound, use `useHostActionListener(store, listener)`.
+7. Never set a networked store's fields from a controller; the next state from the host replaces them.
+8. Use `ctx.actorId` for identity-aware actions (team join, ownership, etc.).
+9. `ctx.actorId` is always the dispatcher identity. If host code dispatches through `store.actions`, then `ctx.actorId` is the host.
+10. Read time as `ctx.now`, never `Date.now()`: it is game time, the simulation's when the game declares one, so headless runs and replays see the same time. Store deadlines in it and let the simulation act on them; phones show what the host writes to the store, such as whole seconds left, because they cannot read the host's clock.
+11. If the host intentionally needs to run the same semantic player action as controller `X`, use `store.asPlayer("X")` instead of inventing a target payload for an actor-owned action.
+12. Keep per-frame gameplay input in declared controls, read in simulation steps, not in this store.
+13. For a host-only side effect of an action, such as a sound, use `useHostActionListener(store, listener)`.
 
 ## Accept And Reject Examples
 

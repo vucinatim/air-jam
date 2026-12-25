@@ -80,7 +80,10 @@ literal text frames `ping` and `pong` are the heartbeat: clients send `ping`
 every 20 seconds and the room answers `pong`.
 
 Within a version change is additive. Receivers ignore frame types and fields
-they do not know, including new fields in a `welcome`'s `limits`; `hello` and
+they do not know, including new fields in a `welcome`'s `limits`. They take a
+seat `kind` they do not know for a `phone`, a `refused` reason they do not
+know for a refusal like any other, and limits larger than their own release
+would configure; `hello` and
 `welcome` list optional `features`. A breaking change is `/v2`, served beside
 `/v1`. A frame's JSON may nest at most 32 levels deep; a deeper one closes its
 connection as `limits-broken` before anything walks it.
@@ -129,7 +132,7 @@ local seat plays through the phone.
 | `state`    | phones | a document or patch, without other seats' private entries                                                                                    |
 | `need`     | host   | `channel`: send the whole document                                                                                                           |
 | `request`  | host   | `seat`, `id`, `channel`, `name`, `payload?`                                                                                                  |
-| `response` | phone  | `id` with `result`, or `refused: "host-away"` when the room answered itself                                                                  |
+| `response` | phone  | `id` with `result`, or `refused` with a reason, today `host-away`, when the room answered itself                                             |
 | `signal`   | phones | `kind`, `payload?`                                                                                                                           |
 | `drop`     | phones | `channel`                                                                                                                                    |
 
@@ -152,14 +155,26 @@ the layout, in declaration order:
 | button  | 1     | the top bit is down; the low seven bits count presses and wrap at 128 |
 
 A phone frame is the kind byte `1` and those bytes: a stick and two buttons
-are 5 bytes. The host unwraps press counters against the state it last
-decoded for the seat, so a tap is never lost or doubled. A phone names its
-page in every `hello`; when a seat returns from another page (a reload, or a
-tab taking it over), its counters start again from zero, so the room's `seat`
-frame to the host carries `inputBaseline: true` and the host decodes that
-seat afresh. A reconnect from the same page keeps its counters. A page that
-serves a newly loaded controller frame its seat sends `baseline` for the same
-reason.
+are 5 bytes. The host counts each seat's presses from the difference between
+one counter and the next, so a tap is never lost or doubled, and what a seat
+has pressed is never counted again whoever goes away and comes back:
+
+- A phone that reconnects from the same page keeps its counters, and the host
+  counts on from the last ones it read. Taps made while only the phone was
+  away arrive with its first controls.
+- A phone names its page in every `hello`. When a seat returns from another
+  page (a reload, or a tab taking it over), its counters start again from
+  zero, so the room's `seat` frame to the host carries `inputBaseline: true`
+  and the host counts on from zero. A page that serves its seat to a newly
+  loaded controller frame, known by the page its `hello` names, sends
+  `baseline` for the same reason; a frame that comes back is not a new one.
+- A host that was away cannot know what it missed. The first controls each
+  seat sends after the host's `welcome` say where its counters stand and are
+  no press, so taps made while the screen was away are not played. For that a
+  phone sends its controls after joining and whenever the host becomes
+  present, even when nobody has touched them yet.
+
+In each case the host lets go of what the seat held until its next controls.
 
 The room checks the frame's length and rate (see the Limits rule) and
 forwards a host frame: the
@@ -170,8 +185,7 @@ dropped while the host is away and never stored.
 
 Phones send on change, at most once per `limits.inputIntervalMs`. Button edges
 go at once; stick movement waits for the interval and counts only when it
-moves two hundredths, except to the centre and the rim. A phone re-sends its
-controls once after joining and when the host returns.
+moves two hundredths, except to the centre and the rim.
 
 ## State
 
@@ -203,6 +217,9 @@ launcher's shell, the SDK's presentation state. The room keeps a copy of each.
 A document weighs the JSON bytes of its keys and of every value that is not a
 plain object; punctuation is not counted. A channel may weigh at most
 `limits.stateBytes`, and a host whose copy would outgrow it is closed.
+Punctuation makes a `state` frame's text longer than its document's weight, so
+the text may be up to four times `stateBytes` and `frameBytes` more; every
+other text frame keeps to `frameBytes`.
 
 ## Rules
 
@@ -235,6 +252,13 @@ much a connection sends over time, not by how its frames arrive.
   press counters carry the taps in between. A dropped state patch heals
   through `need`; a dropped request goes unanswered and resolves
   `unconfirmed`.
+- **Answers.** A `response` a phone waits for spends neither rate nor flood
+  allowance: the host owes one to every request the room lets through, and
+  the phones' own rates bound those. Any other `response` counts like every
+  text frame. A restored room no longer knows which requests were open, so
+  each phone that stayed connected may still be sent as many such answers as
+  the room would have remembered for it: the 256 unanswered requests it keeps
+  per connection.
 - **Flood.** Every arrival, admitted, dropped or ignored (a `ping`, a frame
   type the room does not know, one that does not parse), spends the lane's
   flood allowance. It starts at ten seconds of the lane's rate, earns twice the
@@ -333,9 +357,17 @@ every SDK surface behaves the same.
   asked (`RoomCredentialUnavailableError`: no answer, a busy or a broken
   service) counts as a lost link and is asked again; any other failure is a
   refusal and ends the session as `unauthorised`.
+- **Dialling.** A link that has not opened after 10 seconds, or not been
+  welcomed or queued 5 seconds after its hello, is given up and tried again;
+  one still opening when the device wakes is dialled again at once.
 - **Heartbeat.** A client sends `ping` every 20 seconds and treats a link
   that has answered nothing 10 seconds later as dead. A host tab whose timers
   are throttled may send none; the server's protocol-level pings keep it.
+- **Asking.** When a player does something and the room has said nothing for a
+  second, the phone also sends a `ping`, at most one at a time. Half a second
+  without a word makes the session say the room is not answering, until the
+  next word arrives, so the person can be told. It never ends the link: a slow
+  connection is only the heartbeat's to give up.
 - **Reconnecting.** On a close that is not terminal the session reconnects
   after a delay that doubles from 250 ms to at most 5 seconds, with jitter
   over its upper half, and at once when the device comes back online or the
@@ -352,6 +384,15 @@ every SDK surface behaves the same.
   least the room's input rate apart. While the link still holds data sent earlier (a WebSocket's
   `bufferedAmount` above zero), input waits and only the latest controls go
   once it drains, so a stall queues no stale input.
+- **Frame size.** A text frame over `limits.frameBytes` would close the device
+  for good, so a session leaves it unsent and says so in a diagnostic. A
+  request resolves `unconfirmed`, as does one whose answer was too large.
+- **Signals.** A host's session keeps its signals within `framesPerSecond`,
+  counting its other text frames that are neither `state` nor an answer. A
+  quarter of a second's worth may leave at once; past that they leave at a
+  steady pace, in order, and one identical to a signal already waiting for
+  the same phone joins it. So repeated buzzes thin out while a different
+  message still arrives.
 - **State.** A host publishes whole documents; the session sends the patch
   from the room's copy, or the document when the room holds none, asks with
   `need`, the fingerprint or private field changed, or the patch would weigh

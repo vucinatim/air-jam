@@ -117,8 +117,8 @@
     {
       "path": "docs/airjam/generated/networked-state.md",
       "kind": "docs-generated",
-      "size": 10906,
-      "sha256": "5280e52df3cf817e925a613b2c375ab55e09df828011a71f3d6e0b402c57d01e"
+      "size": 11418,
+      "sha256": "0d113eec8a42c51dcca262c81d5a8a32200c0f2c1a932dbb1c8de95477d46a2c"
     },
     {
       "path": "docs/airjam/generated/project-structure.md",
@@ -135,8 +135,8 @@
     {
       "path": "docs/airjam/generated/sdk-hooks.md",
       "kind": "docs-generated",
-      "size": 16762,
-      "sha256": "ecadda1beeadc925f2ea616bd8ac351de62af27df7fcc74a4a80fd8ec807da26"
+      "size": 16988,
+      "sha256": "e12b51ff0f36a4ffb690d8e5d0a941016976b1d48a7d8c3c395cc52cd2ae139d"
     },
     {
       "path": "docs/airjam/generated/settings.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "8aa0c8dcef6a95a6849988ef46a3d72e34fc3225bb57f0332eb49c7984d240f4"
+  "contentDigest": "099fac58badfd033d8c16519616442641920c9aba3b84867f527373da2eeaade"
 }

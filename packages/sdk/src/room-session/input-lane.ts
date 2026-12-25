@@ -1,9 +1,15 @@
-import type { AirJamInput, AirJamInputState } from "../core/input";
+import {
+  completeInputState,
+  type AirJamButtonState,
+  type AirJamInput,
+  type AirJamInputState,
+} from "../core/input";
 import {
   decodeHostInputFrame,
   decodeInputPayload,
   encodeInputPayload,
   encodePhoneInputFrame,
+  pressesBetween,
   type SeatId,
 } from "../room-protocol";
 
@@ -36,11 +42,14 @@ const signed = (byte: number | undefined): number =>
  * so a thumb held still sends nothing.
  */
 export class PhoneInputLane {
-  private latest: Uint8Array | null = null;
+  private latest: Uint8Array;
   private sent: Uint8Array | null = null;
   private sentAt = Number.NEGATIVE_INFINITY;
 
-  constructor(private readonly layout: AirJamInput) {}
+  /** Untouched controls are sent too, so a host learns where the press counts stand. */
+  constructor(private readonly layout: AirJamInput) {
+    this.latest = encodeInputPayload(layout, completeInputState(layout, {}));
+  }
 
   update(state: AirJamInputState): void {
     this.latest = encodeInputPayload(this.layout, state);
@@ -59,9 +68,8 @@ export class PhoneInputLane {
     );
   }
 
-  /** The frame to send now, whether or not it changed; null before any state. */
-  take(now: number): Uint8Array | null {
-    if (this.latest === null) return null;
+  /** The frame to send now, whether or not it changed. */
+  take(now: number): Uint8Array {
     this.sent = this.latest;
     this.sentAt = now;
     return encodePhoneInputFrame(this.latest);
@@ -69,7 +77,6 @@ export class PhoneInputLane {
 
   private change(): Change {
     const latest = this.latest;
-    if (latest === null) return "none";
     const sent = this.sent;
     if (sent === null) return "edge";
     let offset = 0;
@@ -94,12 +101,21 @@ export class PhoneInputLane {
   }
 }
 
+interface CountedSeat {
+  /** Every press the host has been told of, by button; it only grows. */
+  readonly presses: Map<string, number>;
+  /** Each button's counter as the seat's page last sent it; null until that page says where it stands. */
+  counters: Map<string, number> | null;
+}
+
 /**
- * A host's view of every seat's controls. Press counters travel wrapped, so
- * each seat's state is decoded against the one decoded before it.
+ * A host's view of every seat's controls, and the one place that counts a
+ * seat's presses. A phone sends wrapping counters; whatever happens to the
+ * phone's link, its page or this host's link, the count given to the game
+ * grows only by presses made since the last frame it can be compared with.
  */
 export class HostInputDecoder {
-  private readonly bySeat = new Map<SeatId, AirJamInputState>();
+  private readonly seats = new Map<SeatId, CountedSeat>();
 
   constructor(private readonly layout: AirJamInput) {}
 
@@ -107,19 +123,57 @@ export class HostInputDecoder {
   decode(frame: Uint8Array): Array<{ seat: SeatId; state: AirJamInputState }> {
     const decoded: Array<{ seat: SeatId; state: AirJamInputState }> = [];
     for (const record of decodeHostInputFrame(frame)) {
-      const state = decodeInputPayload(
-        this.layout,
-        record.payload,
-        this.bySeat.get(record.seat) ?? null,
-      );
+      const state = decodeInputPayload(this.layout, record.payload);
       if (state === null) continue;
-      this.bySeat.set(record.seat, state);
-      decoded.push({ seat: record.seat, state });
+      decoded.push({
+        seat: record.seat,
+        state: this.count(record.seat, state),
+      });
     }
     return decoded;
   }
 
+  /** The seat's page is new: its counters start from zero. */
+  restart(seat: SeatId): void {
+    this.seat(seat).counters = new Map();
+  }
+
+  /**
+   * This host could not hear the seat for a while, and its page may have
+   * changed: its next frame says where its counters stand and is no press.
+   */
+  resume(seat: SeatId): void {
+    this.seat(seat).counters = null;
+  }
+
+  /** The seat left the room. */
   forget(seat: SeatId): void {
-    this.bySeat.delete(seat);
+    this.seats.delete(seat);
+  }
+
+  private seat(id: SeatId): CountedSeat {
+    let seat = this.seats.get(id);
+    if (!seat) {
+      seat = { presses: new Map(), counters: new Map() };
+      this.seats.set(id, seat);
+    }
+    return seat;
+  }
+
+  private count(id: SeatId, sent: AirJamInputState): AirJamInputState {
+    const seat = this.seat(id);
+    const before = seat.counters;
+    seat.counters = new Map();
+    const state = { ...sent };
+    for (const { kind, name } of Object.values(this.layout)) {
+      if (kind !== "button") continue;
+      const { down, presses: counter } = sent[name] as AirJamButtonState;
+      const made = before ? pressesBetween(before.get(name) ?? 0, counter) : 0;
+      const presses = (seat.presses.get(name) ?? 0) + made;
+      seat.presses.set(name, presses);
+      seat.counters.set(name, counter);
+      state[name] = { down, presses };
+    }
+    return state;
   }
 }

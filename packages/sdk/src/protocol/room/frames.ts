@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAXIMUM_ROOM_SEATS, roomLimitsWireSchema } from "./limits";
+import { roomLimitsWireSchema } from "./limits";
 import { isPlainObject, type StateDocument } from "./patch";
 import { MAXIMUM_SEAT_NUMBER, seatIdSchema } from "./seat-id";
 
@@ -34,7 +34,10 @@ const documentSchema = z.custom<StateDocument>(isPlainObject, {
 });
 const pathSchema = z.array(z.string()).min(1).max(32);
 
-export const seatKindSchema = z.enum(["phone", "preview", "agent"]);
+/** A kind a later release adds reads as a phone: a player like any other. */
+export const seatKindSchema = z
+  .enum(["phone", "preview", "agent"])
+  .catch("phone");
 export type SeatKind = z.infer<typeof seatKindSchema>;
 
 export const seatProfileSchema = z.object({
@@ -69,7 +72,7 @@ export const hostHelloSchema = z.object({
   /** Opaque to the room; the gate reads it before the room opens. */
   credential: z.string().min(1).max(8_192).optional(),
   /** How many players the game takes; the room admits no more. */
-  seats: z.number().int().min(1).max(MAXIMUM_ROOM_SEATS),
+  seats: z.number().int().min(1),
 });
 export type HostHello = z.infer<typeof hostHelloSchema>;
 
@@ -134,7 +137,7 @@ export const hostToRoomFrameSchemas = {
   }),
   room: z.object({
     type: z.literal("room"),
-    seats: z.number().int().min(1).max(MAXIMUM_ROOM_SEATS).optional(),
+    seats: z.number().int().min(1).optional(),
     locked: z.boolean().optional(),
   }),
   remove: z.object({ type: z.literal("remove"), seat: seatIdSchema }),
@@ -223,7 +226,7 @@ export const roomToHostFrameSchemas = {
   welcome: z.object({
     ...welcomeFields,
     /** Seats the room admits, and whether it admits new players at all. */
-    seatsWanted: z.number().int().min(1).max(MAXIMUM_ROOM_SEATS),
+    seatsWanted: z.number().int().min(1),
     locked: z.boolean(),
     activity: z.string().nullable(),
   }),
@@ -266,8 +269,8 @@ export const roomToPhoneFrameSchemas = {
     z.object({
       type: z.literal("response"),
       id: requestIdSchema,
-      /** The room answered itself because no host could. */
-      refused: z.literal("host-away"),
+      /** The room answered itself, today as `host-away`; a later one may have more reasons. */
+      refused: z.string(),
     }),
     z.object({
       type: z.literal("response"),

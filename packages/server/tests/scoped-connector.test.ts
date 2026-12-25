@@ -150,7 +150,7 @@ describe("frames served as a view of the page's session", () => {
       jump: { down: true, presses: 1 },
     });
     await clock.advance(20);
-    expect(presses.at(-1)).toBe(1);
+    expect(presses.at(-1)).toBe(51);
   });
 
   it("gives a relaunched game its documents and every seat's latest controls, and drops them when it ends", async () => {
@@ -182,7 +182,8 @@ describe("frames served as a view of the page's session", () => {
     expect(inputs).toEqual([
       {
         seat: "p1",
-        state: { move: { x: 0, y: 1 }, jump: { down: true, presses: 2 } },
+        // Held still, but pressed for the game before this one.
+        state: { move: { x: 0, y: 1 }, jump: { down: true, presses: 0 } },
       },
     ]);
 
@@ -346,7 +347,48 @@ describe("frames served as a view of the page's session", () => {
       jump: { down: true, presses: 1 },
     });
     await clock.advance(20);
-    expect(presses.at(-1)).toBe(1);
+    expect(presses.at(-1)).toBe(51);
+  });
+
+  it("goes on counting a controller frame's presses when the page's link comes back", async () => {
+    const { clock, network, game, shell } = await openLauncher();
+    const presses: number[] = [];
+    game.on("input", ({ state }) =>
+      presses.push((state.jump as { presses: number }).presses),
+    );
+    const page = new PhoneRoomSession({
+      clock,
+      random: () => 0.5,
+      deviceWakeEvents: null,
+      connector: network.connector,
+      key: "phone-key-000001",
+      code: shell.code ?? "",
+    });
+    await clock.advance();
+    const controller = new PhoneRoomSession({
+      clock,
+      random: () => 0.5,
+      deviceWakeEvents: null,
+      connector: createScopedPhoneConnector(page, gameScope).connector,
+      key: "frame-key-0000001",
+      code: shell.code ?? "",
+      input: controls,
+    });
+    await clock.advance(20);
+    const tap = (count: number) =>
+      controller.sendInput({
+        move: { x: 0, y: 0 },
+        jump: { down: false, presses: count },
+      });
+    tap(40);
+    await clock.advance(20);
+    network.links[1]?.break();
+    await clock.advance(5_000);
+    expect(controller.status).toEqual({ phase: "open" });
+    expect(presses.at(-1)).toBe(40);
+    tap(41);
+    await clock.advance(20);
+    expect(presses.at(-1)).toBe(41);
   });
 
   it("serves one controller frame at a time: a second link replaces the first, whose later input does nothing", async () => {

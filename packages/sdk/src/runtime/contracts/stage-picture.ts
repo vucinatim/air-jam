@@ -1,11 +1,9 @@
 import { z } from "zod";
 
-export const stagePictureRequestSchema = z
-  .object({
-    type: z.literal("AIRJAM_STAGE_PICTURE"),
-    requestId: z.string().min(1).max(128),
-  })
-  .strict();
+export const stagePictureRequestSchema = z.object({
+  type: z.literal("AIRJAM_STAGE_PICTURE"),
+  requestId: z.string().min(1).max(128),
+});
 
 export const stagePictureResultSchema = z
   .object({

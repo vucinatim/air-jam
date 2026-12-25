@@ -15,6 +15,7 @@ import {
 } from "../room-protocol";
 import { ChannelPublisher, type PublishOptions } from "./channel-state";
 import { spacingForRate } from "./clock";
+import { fitsFrame } from "./frame-size";
 import { HostInputDecoder } from "./input-lane";
 import { Listeners } from "./listeners";
 import { Roster } from "./roster";
@@ -24,6 +25,7 @@ import {
   type RoomSessionOptions,
   type RoomSessionStatus,
 } from "./session-link";
+import { SignalLane } from "./signal-lane";
 
 export interface HostSessionOptions extends RoomSessionOptions {
   /**
@@ -57,9 +59,9 @@ export interface HostSessionEvents extends Record<string, unknown> {
   seats: readonly SeatView[];
   input: { readonly seat: SeatId; readonly state: AirJamInputState };
   /**
-   * What was read of a seat's controls no longer counts: its page is new, or
-   * this host's link to the room was just (re)established, so a phone that
-   * reloaded meanwhile is not misread. Its next input starts from zero.
+   * What the seat holds down no longer counts: its page is new, or this
+   * host's link to the room was just (re)established. Its press counts go on
+   * from where they were.
    */
   inputBaseline: SeatId;
   /** Every input frame as the room sent it, for a frame this page serves. */
@@ -84,6 +86,8 @@ export class HostRoomSession {
   private readonly droppedChannels = new Set<string>();
   private cancelState: (() => void) | null = null;
   private stateSentAt = Number.NEGATIVE_INFINITY;
+  private readonly signals: SignalLane;
+  private cancelSignals: (() => void) | null = null;
   private currentCode: string | undefined;
   private currentInstance: string | undefined;
   private currentLimits: RoomLimits = DEFAULT_ROOM_LIMITS;
@@ -110,6 +114,10 @@ export class HostRoomSession {
       lost: () => this.lost(),
       status: (status) => this.events.emit("status", status),
     });
+    this.signals = new SignalLane(
+      this.currentLimits.framesPerSecond,
+      this.link.clock.now(),
+    );
     this.link.start();
   }
 
@@ -189,9 +197,21 @@ export class HostRoomSession {
     this.send({ type: "response", seat, id, result });
   }
 
-  /** A one-shot message to one seat or every phone; lost while the link is down. */
+  /**
+   * A one-shot message to one seat or every phone; lost while the link is
+   * down. Past the room's rate it waits its turn; see `SignalLane`.
+   */
   signal(kind: string, payload?: unknown, seat?: SeatId): void {
-    this.send({ type: "signal", kind, payload, ...(seat ? { seat } : {}) });
+    if (!this.link.open) return;
+    const text = encodeFrame({
+      type: "signal",
+      kind,
+      payload,
+      ...(seat ? { seat } : {}),
+    });
+    if (!fitsFrame(text, this.currentLimits, `signal "${kind}"`)) return;
+    this.signals.add(text);
+    this.pumpSignals();
   }
 
   configure(room: {
@@ -230,7 +250,16 @@ export class HostRoomSession {
   }
 
   private send(frame: HostToRoomFrame): boolean {
-    return this.link.send(encodeFrame(frame));
+    const text = encodeFrame(frame);
+    if (
+      frame.type !== "state" &&
+      !fitsFrame(text, this.currentLimits, frame.type)
+    )
+      return false;
+    // The room counts neither against the lane its signals share.
+    if (frame.type !== "state" && frame.type !== "response")
+      this.signals.spend(this.link.clock.now());
+    return this.link.send(text);
   }
 
   private hello(): string | Promise<string> {
@@ -273,7 +302,7 @@ export class HostRoomSession {
       case "seat":
         this.roster.upsert(frame.seat);
         if (frame.inputBaseline) {
-          this.decoder?.forget(frame.seat.id);
+          this.decoder?.restart(frame.seat.id);
           this.events.emit("inputBaseline", frame.seat.id);
         }
         return this.events.emit("seats", this.roster.list());
@@ -312,16 +341,17 @@ export class HostRoomSession {
     ]);
     this.roster.reset(frame.seats);
     // A seat's page may have changed while this link was down, and the room's
-    // word of it went nowhere: every seat starts over, and phones send their
-    // controls again when they hear the host is present.
+    // word of it went nowhere: phones send their controls again when they hear
+    // the host is present, which says where each seat's counters stand.
     for (const seat of known) {
-      this.decoder?.forget(seat);
+      this.decoder?.resume(seat);
       this.events.emit("inputBaseline", seat);
     }
     // A channel dropped while the link was down is dropped again below, not taken back.
     this.publisher.rebase(
       frame.channels.filter((copy) => !this.droppedChannels.has(copy.channel)),
     );
+    this.signals.reset(frame.limits.framesPerSecond, this.link.clock.now());
     this.link.markOpen();
     if (this.locked !== null && this.locked !== frame.locked)
       this.send({ type: "room", locked: this.locked });
@@ -338,6 +368,25 @@ export class HostRoomSession {
   private lost(): void {
     this.cancelState?.();
     this.cancelState = null;
+    this.cancelSignals?.();
+    this.cancelSignals = null;
+  }
+
+  private pumpSignals(): void {
+    if (this.cancelSignals) return;
+    const clock = this.link.clock;
+    for (
+      let text = this.signals.take(clock.now());
+      text !== null;
+      text = this.signals.take(clock.now())
+    )
+      this.link.send(text);
+    const due = this.signals.due(clock.now());
+    if (due === null) return;
+    this.cancelSignals = clock.at(due, () => {
+      this.cancelSignals = null;
+      this.pumpSignals();
+    });
   }
 
   private pumpState(): void {

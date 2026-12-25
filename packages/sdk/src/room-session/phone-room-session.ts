@@ -15,6 +15,7 @@ import {
 } from "../room-protocol";
 import { ChannelMirror } from "./channel-state";
 import { spacingForRate } from "./clock";
+import { fitsFrame } from "./frame-size";
 import { PhoneInputLane } from "./input-lane";
 import { Listeners } from "./listeners";
 import { createRoomKey } from "./room-key";
@@ -36,9 +37,12 @@ export interface PhoneSessionOptions extends RoomSessionOptions {
 
 export type RoomRequestOutcome =
   | { readonly status: "answered"; readonly result: unknown }
-  /** The room answered itself because no host could. */
-  | { readonly status: "refused"; readonly reason: "host-away" }
-  /** No answer: the link dropped after sending, or the time ran out. The host may have acted on it. */
+  /** The room answered itself: `host-away` because no host could, or a later room's own reason. */
+  | { readonly status: "refused"; readonly reason: string }
+  /**
+   * No answer: the request was too large to send, the link dropped after
+   * sending it, or the time ran out. The host may have acted on it.
+   */
   | { readonly status: "unconfirmed" }
   /** An exclusive request of the same channel and name is still waiting. */
   | { readonly status: "busy" };
@@ -57,6 +61,11 @@ export interface PhoneSessionEvents extends Record<string, unknown> {
   seats: readonly SeatView[];
   /** Whether the screen is in the room. */
   host: boolean;
+  /**
+   * Whether the room still answers this phone. False soon after the player
+   * does something on a link that is open but silent; true again at its first word.
+   */
+  answering: boolean;
   state: { readonly channel: string; readonly document: StateDocument };
   drop: { readonly channel: string };
   signal: { readonly kind: string; readonly payload: unknown };
@@ -106,6 +115,7 @@ export class PhoneRoomSession {
             this.settle(id, { status: "unconfirmed" });
         this.events.emit("status", status);
       },
+      answering: (answering) => this.events.emit("answering", answering),
     });
     this.touchedAt = this.link.clock.now();
     this.link.start();
@@ -131,6 +141,9 @@ export class PhoneRoomSession {
   }
   get host(): boolean {
     return this.hostPresent;
+  }
+  get answering(): boolean {
+    return this.link.answering;
   }
   get limits(): RoomLimits {
     return this.currentLimits;
@@ -158,6 +171,7 @@ export class PhoneRoomSession {
     this.touchedAt = this.link.clock.now();
     this.lane.update(state);
     this.pumpInput();
+    this.link.ask();
   }
 
   /**
@@ -168,6 +182,7 @@ export class PhoneRoomSession {
     this.touchedAt = this.link.clock.now();
     this.relayedInput = frame;
     this.pumpRelayedInput();
+    this.link.ask();
   }
 
   request(
@@ -183,12 +198,15 @@ export class PhoneRoomSession {
     if (exclusiveKey !== null && this.exclusive.has(exclusiveKey))
       return Promise.resolve({ status: "busy" });
     const id = this.nextRequestId;
+    const frame = encodeFrame({ type: "request", id, channel, name, payload });
+    if (!fitsFrame(frame, this.currentLimits, `request "${name}"`))
+      return Promise.resolve({ status: "unconfirmed" });
     this.nextRequestId += 1;
     return new Promise((resolve) => {
       const clock = this.link.clock;
       const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
       const pending: PendingRequest = {
-        frame: encodeFrame({ type: "request", id, channel, name, payload }),
+        frame,
         exclusiveKey,
         resolve,
         cancelTimeout: clock.at(clock.now() + timeoutMs, () =>
@@ -199,6 +217,7 @@ export class PhoneRoomSession {
       this.requests.set(id, pending);
       if (exclusiveKey !== null) this.exclusive.add(exclusiveKey);
       pending.sent = this.link.send(pending.frame);
+      this.link.ask();
     });
   }
 
@@ -326,8 +345,7 @@ export class PhoneRoomSession {
 
   /** A phone re-sends its controls once after joining and when the host returns. */
   private resendInput(): void {
-    const frame = this.lane?.take(this.link.clock.now());
-    if (frame) this.link.send(frame);
+    if (this.lane) this.link.send(this.lane.take(this.link.clock.now()));
     this.pumpInput();
   }
 
@@ -366,8 +384,7 @@ export class PhoneRoomSession {
       ? clock.now() + this.currentLimits.inputIntervalMs
       : due;
     if (ready <= clock.now()) {
-      const frame = lane.take(clock.now());
-      if (frame) this.link.send(frame);
+      this.link.send(lane.take(clock.now()));
       return;
     }
     this.cancelInput = clock.at(ready, () => {

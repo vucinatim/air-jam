@@ -1,5 +1,6 @@
 import {
   DEFAULT_ROOM_LIMITS,
+  stateWeight,
   type RoomLimits,
 } from "@air-jam/sdk/room-protocol";
 import { describe, expect, it } from "vitest";
@@ -754,6 +755,19 @@ describe("room core", () => {
       expect(closes(grow(4))).toEqual({ host: "limits-broken" });
     });
 
+    it("holds a document of many small entries by its weight, not its punctuation", () => {
+      const cells = Object.fromEntries(
+        Array.from({ length: 5_000 }, (_, index) => [index, { a: 1 }]),
+      );
+      const text = document(1, cells);
+      expect(stateWeight(cells)).toBeLessThan(DEFAULT_ROOM_LIMITS.stateBytes);
+      expect(text.length).toBeGreaterThan(DEFAULT_ROOM_LIMITS.stateBytes);
+      const room = ready(1);
+      const effects = room.receive("host", text, 0);
+      expect(closes(effects)).toEqual({});
+      expect(sent(effects, "c1")[0]?.document).toEqual(cells);
+    });
+
     it("ends a host that opens more channels than the limit", () => {
       const room = ready(0, { channels: 1 });
       room.receive("host", document(1, {}), 0);
@@ -962,6 +976,30 @@ describe("room core", () => {
       expect(sent(room.receive("c1", request(3), SECOND), "host")).toHaveLength(
         1,
       );
+    });
+
+    it("lets a host answer every request it was sent, and counts only answers nobody waits for", () => {
+      const room = ready(3, { framesPerSecond: 10 });
+      const answers: Frame[] = [];
+      for (let second = 0; second < 60; second += 1)
+        for (let index = 0; index < 30; index += 1) {
+          const now = second * SECOND + index;
+          const phone = (index % 3) + 1;
+          const id = second * 30 + index + 1;
+          const asked = { type: "request", id, channel: "game", name: "tap" };
+          room.receive(`c${phone}`, frame(asked), now);
+          const answer = { type: "response", seat: `p${phone}`, id, result: 1 };
+          const effects = room.receive("host", frame(answer), now);
+          expect(closes(effects)).toEqual({});
+          answers.push(...sent(effects, `c${phone}`));
+        }
+      expect(answers).toHaveLength(60 * 30);
+
+      const unasked = { type: "response", seat: "p1", id: 1, result: 1 };
+      const closed = Array.from({ length: 1000 }, () =>
+        room.receive("host", frame(unasked), 60 * SECOND),
+      ).flat();
+      expect(closes(closed)).toEqual({ host: "limits-broken" });
     });
 
     it("lets a stalled phone's backlog arrive at once without closing it", () => {
@@ -1208,6 +1246,29 @@ describe("room core", () => {
       });
       room.receive("c1", frame({ type: "leave" }), 0);
       expect(room.save()?.seats).toEqual({ p1: null });
+    });
+
+    it("lets a host answer requests a restored room no longer knows, as many as it could have known", () => {
+      const room = ready(1);
+      const saved = merge(
+        null,
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
+      );
+      const { room: restored } = Room.restore(saved, ["host", "c1"], 0);
+      if (!restored) throw new Error("The room should come back.");
+      const answer = (id: number) =>
+        restored.receive(
+          "host",
+          frame({ type: "response", seat: "p1", id, result: 1 }),
+          0,
+        );
+      const delivered = Array.from({ length: 1000 }, (_, id) => answer(id));
+      expect(
+        delivered.filter((effects) =>
+          sent(effects, "c1").some(({ type }) => type === "response"),
+        ),
+      ).toHaveLength(256);
+      expect(closes(delivered.flat())).toEqual({ host: "limits-broken" });
     });
 
     it("comes back from saved state, treating connections that closed meanwhile as dropped", () => {

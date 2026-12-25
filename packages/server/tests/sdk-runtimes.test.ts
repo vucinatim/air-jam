@@ -10,14 +10,14 @@ import {
   type AirJamHostEnvironment,
   type ControllerRoomBinding,
 } from "@air-jam/sdk/core";
-import {
-  createLoopbackConnector,
-  HostRoomSession,
-  PhoneRoomSession,
-} from "@air-jam/sdk/room-session";
+import { HostRoomSession, PhoneRoomSession } from "@air-jam/sdk/room-session";
 import { resolveRuntimeTopology } from "@air-jam/sdk/runtime-topology";
 import { describe, expect, it, vi } from "vitest";
-import { createRooms, ManualClock } from "./helpers/room-session-harness.js";
+import {
+  createNetwork,
+  createRooms,
+  ManualClock,
+} from "./helpers/room-session-harness.js";
 
 const input = defineAirJamInput({
   jump: { kind: "button", name: "jump", mode: "pressed" },
@@ -57,7 +57,7 @@ const createCards = () =>
 /** A real room in memory that host and phone runtimes reach over the loopback link. */
 const openRooms = () => {
   const clock = new ManualClock();
-  const connector = createLoopbackConnector(createRooms(clock));
+  const { connector, links } = createNetwork(createRooms(clock));
   const common = {
     connector,
     clock,
@@ -109,7 +109,7 @@ const openRooms = () => {
     emitDevEvent: () => {},
     setDevLogContext: () => {},
   });
-  return { clock, host, phone, bindings, vibrate };
+  return { clock, links, host, phone, bindings, vibrate };
 };
 
 describe("SDK runtimes in a real room", () => {
@@ -173,6 +173,88 @@ describe("SDK runtimes in a real room", () => {
 
     stopPhone();
     stopHost();
+  });
+
+  it("plays each tap once when the phone's link, the phone's page, the host's link or the host's page comes back", async () => {
+    const { clock, links, host, phone } = openRooms();
+    let jumps = 0;
+    const startHost = () => {
+      const runtime = new HostRuntime({
+        config,
+        store: createConnectionStore(),
+        environment: host(),
+        stores: [],
+        input,
+        simulation: {
+          stepMs: 10,
+          create: () => ({}),
+          step: (_sim, { input: read }) => {
+            if ((read("p1") as { jump?: unknown }).jump) jumps += 1;
+          },
+        },
+      });
+      return { runtime, stop: runtime.start() };
+    };
+    let { runtime, stop } = startHost();
+    await clock.advance();
+    const code = runtime.roomId ?? "";
+    const startPhone = () => {
+      const controller = new ControllerRuntime(
+        {
+          store: createConnectionStore(),
+          environment: phone(code),
+          stores: [],
+          input,
+        },
+        {},
+      );
+      return { controller, stop: controller.start() };
+    };
+    let player = startPhone();
+    const play = async (milliseconds: number) => {
+      await clock.advance(milliseconds);
+      runtime.simulation?.advance(200);
+    };
+    const tap = async () => {
+      player.controller.input?.press("jump")();
+      await play(50);
+    };
+    await play(50);
+    const [hostLink, phoneLink] = links;
+    for (let count = 0; count < 5; count += 1) await tap();
+    expect(jumps).toBe(5);
+
+    // The phone's link drops, and a tap made meanwhile still arrives.
+    phoneLink?.break();
+    await tap();
+    await play(5000);
+    expect(jumps).toBe(6);
+
+    // The screen's link drops.
+    hostLink?.break();
+    await play(5000);
+    expect(jumps).toBe(6);
+    await tap();
+    expect(jumps).toBe(7);
+
+    // The phone's page reloads and counts from zero.
+    player.stop();
+    player = startPhone();
+    await play(50);
+    await tap();
+    await tap();
+    expect(jumps).toBe(9);
+
+    // The screen's page reloads.
+    stop();
+    ({ runtime, stop } = startHost());
+    await play(50);
+    expect(jumps).toBe(9);
+    await tap();
+    expect(jumps).toBe(10);
+
+    player.stop();
+    stop();
   });
 
   it("resumes a phone's seat after its page reloads", async () => {
