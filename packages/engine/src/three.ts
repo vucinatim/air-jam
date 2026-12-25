@@ -1,3 +1,4 @@
+/// <reference types="@webgpu/types" />
 import type { Object3D } from "three";
 import type { Component, Entity, Prefab, ReadonlyWith } from "./declarations";
 import type { Session } from "./play";

@@ -17,7 +17,7 @@ import type { Scenery } from "./scenery";
 const TRAIL_POINTS = 12;
 
 /** A spinning top of light: small, slow, and plainly somebody's. */
-export const seedLook = ({ sand }: Scenery) => {
+export const seedLook = ({ sand, stage }: Scenery) => {
   const shape = new LatheGeometry(
     [
       [0, -0.24],
@@ -50,6 +50,16 @@ export const seedLook = ({ sand }: Scenery) => {
       trail,
     };
   });
+
+  // One lies under the garden from the start, so the first one sown is no surprise to the graphics card.
+  const buried = new Group();
+  buried.add(
+    new Mesh(shape, materials[0].top),
+    new Mesh(core, materials[0].core),
+    new Ribbon(TRAIL_POINTS, materials[0].trail).mesh,
+  );
+  buried.position.y = -2;
+  stage.scene.add(buried);
 
   return look(SeedBody, (self) => {
     const material = materials[((self.owner ?? 1) - 1) % materials.length];

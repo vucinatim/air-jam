@@ -270,7 +270,6 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         stroke.progress.value = clamp01((swingAngle(age) + 2.0) / 3.9);
         if (!striking) stroke.progress.value = 1;
         stroke.strength.value = 0.85 * clamp01(1 - strokeAge / 0.13);
-        stroke.object.visible = stroke.strength.value > 0.01;
 
         if (
           !settled ||

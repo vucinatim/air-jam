@@ -1,3 +1,4 @@
+import { webgpuShows } from "@air-jam/engine/three";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import {
   float,
@@ -41,21 +42,27 @@ export interface Stage {
   /** A knock to the camera, from 0 to 1. */
   shake(strength: number, x?: number, y?: number): void;
   render(): void;
+  /** Whether the frame just rendered really reached the canvas. */
+  shows(): boolean;
 }
 
 export const createStage = async (
   canvas: HTMLCanvasElement,
+  onLost: () => void,
 ): Promise<Stage> => {
   const renderer = new WebGPURenderer({
     canvas,
     antialias: true,
-    forceWebGL: new URLSearchParams(location.search).has("webgl"),
+    forceWebGL:
+      new URLSearchParams(location.search).has("webgl") ||
+      !(await webgpuShows()),
   });
   renderer.toneMapping = NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   await renderer.init();
+  renderer.onDeviceLost = onLost;
 
   const scene = new Scene();
   scene.background = new Color("#2c3a22");
@@ -137,6 +144,13 @@ export const createStage = async (
       });
     },
     render: () => pipeline.render(),
+    shows() {
+      const paper = new OffscreenCanvas(9, 9).getContext("2d");
+      if (!paper) return true;
+      paper.drawImage(canvas, 0, 0, 9, 9);
+      const [red, green, blue] = paper.getImageData(4, 4, 1, 1).data;
+      return red + green + blue > 0;
+    },
   };
 };
 

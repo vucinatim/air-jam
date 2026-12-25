@@ -179,7 +179,6 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
         }
         points.set(from, 0);
         trail.shape(points, (along) => BELL.radius * 0.8 * (1 - along * 0.85));
-        trail.mesh.visible = glow.value > 0.02;
       },
       dispose() {
         for (const stop of stops) stop();

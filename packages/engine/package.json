@@ -44,7 +44,9 @@
     "@types/ws": "^8.18.1",
     "tsx": "^4.19.2",
     "@types/three": "^0.188.0",
+    "@webgpu/types": "^0.1.66",
     "three": "^0.188.0",
+    "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "vitest": "^3.2.4"
   },

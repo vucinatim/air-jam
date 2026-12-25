@@ -1,6 +1,6 @@
 import { replay, type Vec2 } from "@air-jam/engine";
 import type { HeldControls } from "@air-jam/engine/input";
-import { playLocally } from "@air-jam/engine/play";
+import { playLocally, type Session } from "@air-jam/engine/play";
 import { describe, expect, it } from "vitest";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
@@ -9,6 +9,7 @@ import {
   Bell,
   Body,
   Hurt,
+  ready,
   Ringer,
   Round,
   Slipped,
@@ -21,14 +22,29 @@ type Held = { move?: Vec2; aim?: Vec2 };
 
 /** Steps a match by hand, holding the controls of every seat. */
 const play = (seats: 1 | 2) => {
+  const said = new Set<number>();
+  const sayReady = (seat: Session) => {
+    if (said.has(seat.me) || seat.world.each(Ringer).length < seats) return;
+    said.add(seat.me);
+    void seat.send(ready, {});
+  };
   const hands: Record<number, HeldControls> = { 1: {}, 2: {} };
   const session = playLocally(suzu, {
     seed: 7,
-    bots: seats === 2 ? [() => hands[2]] : [],
+    bots:
+      seats === 2
+        ? [
+            (seat) => {
+              sayReady(seat.session);
+              return hands[2];
+            },
+          ]
+        : [],
   });
   let now = 0;
   const step = (count = 1) => {
     for (let index = 0; index < count; index += 1) {
+      sayReady(session);
       session.control(hands[1]);
       session.frame(now);
       now += 1000 / 60 + 1e-6;
@@ -59,7 +75,7 @@ const west = { x: -1, y: 0 };
 /** Brings both ringers face to face in the middle of a fight. */
 const faceOff = () => {
   const game = play(2);
-  game.step(ROUND.ready + 2);
+  game.step(ROUND.ready + 8);
   const line = (y: number): Vec2 => ({ x: 0, y });
   game.hold(1, { move: line(1) });
   game.hold(2, { move: line(1), aim: west });

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { RINGER, ROUND } from "../game/tuning";
 import { Ringer, Round } from "../game/world";
 import { seatColors } from "../view/palette";
-import { LinePanel } from "./line-panel";
+import { LineStrip } from "./line-strip";
 import { useWatched, type Beat } from "./watch";
 
 interface HudProps {
@@ -27,8 +27,9 @@ const Side = ({
     session.world.each(Ringer).find(({ owner }) => owner === player);
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
   const wins = useWatched(beat, () => mine()?.ringer.wins ?? 0);
-  const name = useWatched(beat, () => session.world.player(player)?.name ?? "");
   const colors = seatColors(player);
+  const name =
+    useWatched(beat, () => session.me) === player ? "You" : colors.name;
   const right = player % 2 === 0;
   return (
     <section
@@ -76,11 +77,15 @@ const Call = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
   const line = useWatched(beat, () => {
     const { world } = session;
     const { phase, entered, number, winner } = world.facts(Round);
-    const name = seatColors(winner).name;
+    const mine = winner === session.me;
+    const { name } = seatColors(winner);
     if (phase === "ready") return `Round ${number}`;
-    if (phase === "over" && entered > 0.65)
-      return winner ? `${name} takes it` : "Both down";
-    if (phase === "won" && entered > 0.65) return `${name} wins`;
+    if (phase === "over" && entered > 0.65) {
+      if (winner === null) return "Both down";
+      return mine ? "You take it" : `${name} takes it`;
+    }
+    if (phase === "won" && entered > 0.65)
+      return mine ? "You win" : `${name} wins`;
     return "";
   });
   return (
@@ -104,6 +109,7 @@ const KEYS = [
 
 export const Hud = ({ session, beat, practice, onQuiet }: HudProps) => {
   const [quiet, setQuiet] = useState(false);
+  const [spoiling, setSpoiling] = useState(false);
   const broken = useWatched(beat, () =>
     session.status.phase === "broken" ? session.status.reason : null,
   );
@@ -119,20 +125,36 @@ export const Hud = ({ session, beat, practice, onQuiet }: HudProps) => {
         <a className="quiet-button" href={practice ? "?alone" : "?"}>
           {practice ? "Practise alone" : "Fight the bot"}
         </a>
-        <ul
-          className={`bg-ink/55 flex gap-6 rounded-full px-5 py-2 transition-opacity duration-700 ${known ? "opacity-0" : ""}`}
-        >
-          {KEYS.map(([key, does]) => (
-            <li key={key} className="flex items-baseline gap-2">
-              <kbd className="bg-paper/20 font-suzu rounded-md px-2 py-0.5 text-sm">
-                {key}
-              </kbd>
-              <span className="text-base">{does}</span>
-            </li>
-          ))}
-        </ul>
+        {practice && spoiling ? (
+          <LineStrip practice={practice} beat={beat} />
+        ) : (
+          <ul
+            className={`bg-ink/55 flex gap-6 rounded-full px-5 py-2 transition-opacity duration-700 ${known ? "opacity-0" : ""}`}
+          >
+            {KEYS.map(([key, does]) => (
+              <li key={key} className="flex items-baseline gap-2">
+                <kbd className="bg-paper/20 font-suzu rounded-md px-2 py-0.5 text-sm">
+                  {key}
+                </kbd>
+                <span className="text-base">{does}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-center gap-1">
-          {practice && <LinePanel practice={practice} beat={beat} />}
+          {practice && (
+            <button
+              type="button"
+              aria-pressed={spoiling}
+              className="quiet-button"
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setSpoiling(!spoiling);
+              }}
+            >
+              Connection
+            </button>
+          )}
           <button
             type="button"
             className="quiet-button"
