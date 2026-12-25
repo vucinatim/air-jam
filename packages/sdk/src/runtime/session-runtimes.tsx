@@ -72,7 +72,10 @@ export type AirJamHostRuntimeProps = AirJamProviderProps &
     input?: AirJamInput;
     /** Keyboard layouts and gamepads that join as local players. */
     inputBindings?: AirJamInputBindings;
-    /** Tells the person what the room knows, over the page; shells say it their own way. */
+    /**
+     * The page is a game's own: what the room knows is told over it, and every
+     * run draws it anew. A shell does both its own way.
+     */
     saysRoomNotices?: boolean;
     /** Whether a game is on this screen, which then stays awake; a shell says when one is. */
     gameOpen?: boolean;
@@ -215,7 +218,9 @@ const HostRuntimeOwner = ({
     game,
     gameOpen,
   );
-  const run = useStore(useAirJamContext().store, (state) => state.run);
+  const currentRun = useStore(useAirJamContext().store, (state) => state.run);
+  // A shell speaks for its room itself and outlives every run in it, so it is always drawn.
+  const run = saysRoomNotices ? currentRun : "shell";
 
   return (
     <hostRuntimeContext.Provider value={runtime}>
