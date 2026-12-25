@@ -163,7 +163,9 @@ const drawing = drawWorld(session, scene, [seedLook]);
 
 The function runs once for each thing that appears and keeps what it needs for that
 one. `frame` runs every drawn frame, `leaving` goes on after the thing left the
-world for as long as it returns true, and `session.on` lets a look answer events. A
+world for as long as it returns true, and `session.on` lets a look answer events.
+Make materials and lights once, outside that function: a new one in the middle of a
+game has the graphics card prepare again, and the picture stutters. A
 look only reads: the world it is given cannot be changed. Read how long something
 has been going on from a `stopwatch`, which runs at the moment that thing is drawn
 at, and never smooth a position again, because that hides what the network does.

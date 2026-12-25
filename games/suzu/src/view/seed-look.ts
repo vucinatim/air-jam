@@ -51,13 +51,14 @@ export const seedLook = ({ sand, stage }: Scenery) => {
     };
   });
 
-  // One lies under the garden from the start, so the first one sown is no surprise to the graphics card.
+  // One of each colour lies under the garden from the start, so the first one sown is no surprise to the graphics card.
   const buried = new Group();
-  buried.add(
-    new Mesh(shape, materials[0].top),
-    new Mesh(core, materials[0].core),
-    new Ribbon(TRAIL_POINTS, materials[0].trail).mesh,
-  );
+  for (const { top, core: glow, trail } of materials)
+    buried.add(
+      new Mesh(shape, top),
+      new Mesh(core, glow),
+      new Ribbon(TRAIL_POINTS, trail).mesh,
+    );
   buried.position.y = -2;
   stage.scene.add(buried);
 

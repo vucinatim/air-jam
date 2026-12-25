@@ -37,65 +37,68 @@ import type { Scenery } from "./scenery";
 
 const TRAIL_POINTS = 22;
 
-export const bellLook = ({ sand, dust, stage }: Scenery) =>
-  look(BellBody, (_self, session) => {
-    const glowColor = uniform(new Color("#ffffff"));
-    const glow = uniform(0);
+export const bellLook = ({ sand, dust, stage }: Scenery) => {
+  // Made once for every bell: a new material or light has the graphics card prepare again, which is a stutter.
 
-    const bronze = new MeshStandardNodeMaterial({ metalness: 0.95 });
-    const at = positionLocal.div(BELL.radius);
-    const patina = mx_noise_float(at.mul(2.6)).mul(0.5).add(0.5);
-    // The slit of a round bell: two eyes and the line between them.
-    const eyes = length(vec2(abs(at.x).sub(0.62), at.z)).sub(0.13);
-    const line = max(abs(at.z).sub(0.045), abs(at.x).sub(0.62));
-    const slit = smoothstep(0.012, -0.012, eyes.min(line)).mul(
-      smoothstep(0, -0.1, at.y),
-    );
-    const facing = normalView.dot(positionViewDirection).max(0);
-    // Lit, the bronze itself takes the colour of whoever struck it.
-    const metal = mix(
-      mix(vec3(0.95, 0.62, 0.28), vec3(0.62, 0.36, 0.17), patina),
-      glowColor,
-      glow.clamp(0, 1).mul(0.85),
-    );
-    bronze.colorNode = mix(metal, vec3(0.02, 0.012, 0.01), slit);
-    bronze.roughnessNode = mix(float(0.26), float(0.46), patina);
-    bronze.emissiveNode = glowColor
-      .mul(glow)
-      .mul(slit.mul(14).add(float(1).sub(facing).pow(1.7).mul(3.2)).add(0.38));
+  const glowColor = uniform(new Color("#ffffff"));
+  const glow = uniform(0);
 
+  const bronze = new MeshStandardNodeMaterial({ metalness: 0.95 });
+  const at = positionLocal.div(BELL.radius);
+  const patina = mx_noise_float(at.mul(2.6)).mul(0.5).add(0.5);
+  // The slit of a round bell: two eyes and the line between them.
+  const eyes = length(vec2(abs(at.x).sub(0.62), at.z)).sub(0.13);
+  const line = max(abs(at.z).sub(0.045), abs(at.x).sub(0.62));
+  const slit = smoothstep(0.012, -0.012, eyes.min(line)).mul(
+    smoothstep(0, -0.1, at.y),
+  );
+  const facing = normalView.dot(positionViewDirection).max(0);
+  // Lit, the bronze itself takes the colour of whoever struck it.
+  const metal = mix(
+    mix(vec3(0.95, 0.62, 0.28), vec3(0.62, 0.36, 0.17), patina),
+    glowColor,
+    glow.clamp(0, 1).mul(0.85),
+  );
+  bronze.colorNode = mix(metal, vec3(0.02, 0.012, 0.01), slit);
+  bronze.roughnessNode = mix(float(0.26), float(0.46), patina);
+  bronze.emissiveNode = glowColor
+    .mul(glow)
+    .mul(slit.mul(14).add(float(1).sub(facing).pow(1.7).mul(3.2)).add(0.38));
+
+  const sphere = new SphereGeometry(BELL.radius, 56, 40);
+  const ring = new TorusGeometry(BELL.radius * 0.995, 0.045, 12, 72);
+  const lamp = new PointLight("#ffffff", 0, 6, 1.6);
+  stage.scene.add(lamp);
+  const trailMaterial = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+  });
+  trailMaterial.colorNode = glowColor.mul(1.5);
+  trailMaterial.opacityNode = float(1)
+    .sub(uv().x)
+    .pow(1.6)
+    .mul(smoothstep(0, 0.25, uv().y))
+    .mul(smoothstep(1, 0.75, uv().y))
+    .mul(glow.clamp(0, 1))
+    .mul(0.72);
+
+  return look(BellBody, (_self, session) => {
     const shell = new Group();
-    const ball = new Mesh(new SphereGeometry(BELL.radius, 56, 40), bronze);
-    const band = new Mesh(
-      new TorusGeometry(BELL.radius * 0.995, 0.045, 12, 72),
-      bronze,
-    );
+    const ball = new Mesh(sphere, bronze);
+    const band = new Mesh(ring, bronze);
     band.rotation.x = Math.PI / 2;
     ball.castShadow = band.castShadow = true;
     ball.receiveShadow = true;
     shell.add(ball, band);
     const squash = new Group();
     squash.add(shell);
-    const lamp = new PointLight("#ffffff", 0, 6, 1.6);
 
-    const trailMaterial = new MeshBasicNodeMaterial({
-      transparent: true,
-      depthWrite: false,
-    });
-    trailMaterial.colorNode = glowColor.mul(1.5);
-    trailMaterial.opacityNode = float(1)
-      .sub(uv().x)
-      .pow(1.6)
-      .mul(smoothstep(0, 0.25, uv().y))
-      .mul(smoothstep(1, 0.75, uv().y))
-      .mul(glow.clamp(0, 1))
-      .mul(0.72);
     const trail = new Ribbon(TRAIL_POINTS, trailMaterial);
     const points = new Float32Array(TRAIL_POINTS * 3);
     let trailStep = 0;
 
     const object = new Group();
-    object.add(squash, lamp, trail.mesh);
+    object.add(squash, trail.mesh);
 
     const turn = new Quaternion();
     const axis = new Vector3();
@@ -184,12 +187,10 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
       },
       dispose() {
         for (const stop of stops) stop();
-        ball.geometry.dispose();
-        band.geometry.dispose();
-        bronze.dispose();
         trail.mesh.geometry.dispose();
-        trailMaterial.dispose();
-        lamp.dispose();
+        glow.value = 0;
+        lamp.intensity = 0;
       },
     };
   });
+};
