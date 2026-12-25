@@ -40,6 +40,8 @@ const MAX_COVER_MS = 400;
 /** Steps the others go on moving by themselves when nothing new arrives. */
 const MAX_COAST_STEPS = 8;
 const REMEMBER_MS = 8000;
+/** A frame this late means that this page stood still, not the line. */
+const STOOD_STILL_MS = 100;
 
 /** How the connection and the guessing are doing, for tools and tests. */
 export interface ClientReport {
@@ -141,6 +143,8 @@ export class Client implements NetworkSession {
   private view = 0;
   private own = 0;
   private lastFrameAt: number | null = null;
+  /** When this page last stood still, and the newest step it had to catch up. */
+  private stoodStill = { until: Number.NEGATIVE_INFINITY, step: 0 };
 
   constructor(
     readonly game: Game,
@@ -297,6 +301,7 @@ export class Client implements NetworkSession {
       this.lastFrameAt === null ? 0 : Math.max(0, now - this.lastFrameAt);
     this.lastFrameAt = now;
     this.now = now;
+    const stoodStill = elapsedMs > STOOD_STILL_MS;
     const { newest } = this.past;
     const quickest = this.quickest.within(1);
     if (newest && !this.ended && quickest !== null) {
@@ -321,6 +326,9 @@ export class Client implements NetworkSession {
         if (gained) this.guessAgain(newest);
       }
       while (this.tick < Math.floor(own)) this.stepOnce(view);
+      if (stoodStill)
+        // What waited for this page meanwhile is handed over right after.
+        this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
       this.view = view;
       this.own = own;
       this.report.aheadSteps = this.tick - newest.tick;
@@ -333,13 +341,20 @@ export class Client implements NetworkSession {
   private noteTiming(header: SnapshotHeader, now: number): void {
     const arrived = now / this.stepMs;
     this.quickest.add(header.tick - arrived, now);
-    this.lateness.add(this.quickest.within(1)! - (header.tick - arrived), now);
+    const here =
+      now < this.stoodStill.until ||
+      now - (this.lastFrameAt ?? now) > STOOD_STILL_MS;
+    if (!here)
+      this.lateness.add(
+        this.quickest.within(1)! - (header.tick - arrived),
+        now,
+      );
     const roundTripMs = Math.max(
       0,
       ((Math.floor(now) - header.echo) >>> 0) - header.heldMs,
     );
     if (roundTripMs < 60_000) this.report.roundTripMs = roundTripMs;
-    if (header.slack !== null)
+    if (header.slack !== null && header.stepsReceived > this.stoodStill.step)
       this.leadNeeded.add(this.lead - header.slack + SPARE_STEPS, now);
   }
 

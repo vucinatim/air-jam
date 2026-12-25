@@ -280,4 +280,21 @@ describe("an online match", () => {
       decided.world.hash(),
     );
   });
+
+  it("does not take its own page standing still for a slow line", () => {
+    const match = pretendMatch(ballArena, {
+      bots: [ballChaser(), ballChaser()],
+      network: networkProfiles.good,
+      seed: 6,
+    });
+    const { report } = match.clients.get(1)!;
+    match.play(1);
+    for (let stutter = 0; stutter < 6; stutter += 1) {
+      match.freeze(1, 0.4);
+      match.play(0.5);
+    }
+    match.play(2);
+    expect(report.behindMs).toBeLessThan(60);
+    expect(report.aheadSteps).toBeLessThan(14);
+  });
 });

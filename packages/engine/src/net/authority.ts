@@ -154,10 +154,13 @@ export class Authority {
     this.startedAt = null;
   }
 
-  /** How long the host may rest before a step is due. */
+  /**
+   * Whole milliseconds the host may rest before a step is due, never none: a
+   * platform that cuts off the fraction would otherwise wake again and again.
+   */
   msToNextStep(now: number): number {
     const steps = this.match.world.tick + 1 - this.exactTick(now);
-    return Math.max(0, (steps * 1000) / this.game.stepsPerSecond);
+    return Math.max(1, Math.ceil((steps * 1000) / this.game.stepsPerSecond));
   }
 
   controlsReport(player: PlayerId): ControlsReport | undefined {

@@ -24,6 +24,8 @@ export interface PretendMatch {
   network: NetworkProfile;
   /** Bytes each second to and from one player. */
   traffic(player: PlayerId): { down: number; up: number };
+  /** A player's page stands still, as while it loads, and its messages wait for it. */
+  freeze(player: PlayerId, seconds: number): void;
   /** Loses a player's connection, until `reconnect`. */
   disconnect(player: PlayerId): void;
   reconnect(player: PlayerId): void;
@@ -81,6 +83,8 @@ export const pretendMatch = (
         ? (index / bots.length) * (1000 / framesPerSecond)
         : Number.POSITIVE_INFINITY,
       connection: null as Connection | null,
+      frozenUntil: 0,
+      waiting: [] as Uint8Array[],
     });
   });
   const connect = (seat: (typeof seats)[number]) => {
@@ -88,7 +92,8 @@ export const pretendMatch = (
     const down = network.link(profileNow, (message, at) => {
       if (seat.connection !== connection) return;
       seat.down += message.byteLength;
-      client.receive(message, clock(at));
+      if (at < seat.frozenUntil) seat.waiting.push(message);
+      else client.receive(message, clock(at));
     });
     const connection = authority.connect(
       { id, name: bot ? `Bot ${id}` : "You" },
@@ -125,6 +130,11 @@ export const pretendMatch = (
       const seconds = Math.max(now, 1) / 1000;
       return { down: seat.down / seconds, up: seat.up / seconds };
     },
+    freeze(player, seconds) {
+      const seat = seatOf(player);
+      seat.frozenUntil = now + seconds * 1000;
+      seat.nextFrame = seat.frozenUntil;
+    },
     disconnect: (player) => disconnect(seatOf(player)),
     reconnect: (player) => connect(seatOf(player)),
     restart(saved = authority.match.save()) {
@@ -152,6 +162,8 @@ export const pretendMatch = (
           const { client, bot, random } = seat;
           client.control(bot!({ session: client, now, random }));
           client.frame(seat.clock(now));
+          for (const message of seat.waiting.splice(0))
+            client.receive(message, seat.clock(now));
           seat.nextFrame += 1000 / framesPerSecond;
           watch?.({ player: seat.id, client, now });
         }

@@ -86,7 +86,10 @@ export const matchObject = (
         const left = table.empty;
         if (left || table.seatsChanged || now - this.savedAt >= SAVE_EVERY_MS) {
           this.savedAt = now;
-          void this.state.storage.put(SAVED, table.save());
+          // Otherwise every message to the players would wait for the disk.
+          void this.state.storage.put(SAVED, table.save(), {
+            allowUnconfirmed: true,
+          });
         }
         if (left) {
           this.timer = null;
