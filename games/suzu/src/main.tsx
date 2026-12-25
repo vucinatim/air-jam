@@ -5,7 +5,7 @@ import { createBot } from "./game/bot";
 import { suzu } from "./game/game";
 import { ready, Ringer } from "./game/world";
 import { Hud } from "./menu/hud";
-import { FIRST_LINE, networkOf } from "./menu/line-strip";
+import { FIRST_LINE, networkOf } from "./menu/line";
 import { Beat } from "./menu/watch";
 import "./style.css";
 import { createCover } from "./view/cover";

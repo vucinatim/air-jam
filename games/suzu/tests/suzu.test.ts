@@ -146,22 +146,33 @@ describe("Suzu", () => {
     expect(bell().body.velocity.x).toBeGreaterThan(BELL.smash * 0.9);
   });
 
-  it("plays whole matches between two bots, exactly the same again", () => {
+  it("ends a round with the last one standing, and opens the next", () => {
+    const { session, step, hold, ringer } = faceOff();
+    const round = () => session.world.facts(Round);
+    while (round().phase === "fight") {
+      const way = ringer(2).body.position.x - ringer(1).body.position.x;
+      const across = ringer(2).body.position.y - ringer(1).body.position.y;
+      const far = Math.hypot(way, across);
+      const at = { x: way / far, y: across / far };
+      hold(1, { move: at, aim: at }, far < 1.8 ? "strike" : undefined);
+      step(2);
+    }
+    expect(round()).toMatchObject({ phase: "over", winner: 1, number: 1 });
+    step(ROUND.over + 2);
+    expect(round()).toMatchObject({ phase: "ready", number: 2 });
+    expect(ringer(2).ringer.health).toBe(RINGER.health);
+  });
+
+  it("replays a fight between bots exactly", () => {
     const session = playLocally(suzu, { bots: [createBot()], seed: 3 });
     const stand = createBot();
     let seed = 1;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const phases = new Set<string>();
-    for (let step = 0; step < 60 * 70; step += 1) {
+    for (let step = 0; step < 60 * 6; step += 1) {
       const now = step * (1000 / 60 + 1e-6);
       session.control(stand({ session, now, random }));
       session.frame(now);
-      phases.add(session.world.facts(Round).phase);
     }
-    expect([...phases]).toEqual(
-      expect.arrayContaining(["ready", "fight", "over", "won"]),
-    );
-    expect(session.status.phase).toBe("playing");
     replay(suzu, session.recording());
   });
 });

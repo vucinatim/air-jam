@@ -1,30 +1,7 @@
 import type { Practice } from "@air-jam/engine/testing";
 import { useState } from "react";
+import { FIRST_LINE, holdBack, LINES, nameOf, spoil, type Line } from "./line";
 import { useWatched, type Beat } from "./watch";
-
-/** One line's numbers as a person says them: the delay is there and back. */
-interface Line {
-  readonly delay: number;
-  readonly jitter: number;
-  readonly loss: number;
-}
-
-const LINES = [
-  { name: "Perfect", line: { delay: 0, jitter: 0, loss: 0 } },
-  { name: "Good", line: { delay: 40, jitter: 5, loss: 0.1 } },
-  { name: "Far", line: { delay: 150, jitter: 15, loss: 0 } },
-  { name: "Bad", line: { delay: 150, jitter: 25, loss: 2 } },
-] as const satisfies readonly { name: string; line: Line }[];
-
-export const networkOf = ({ delay, jitter, loss }: Line) =>
-  ({
-    delayMs: delay / 2,
-    jitterMs: jitter,
-    loss: loss / 100,
-    carries: "stream",
-  }) as const;
-
-export const FIRST_LINE: Line = LINES[0].line;
 
 const Slider = ({
   label,
@@ -62,12 +39,6 @@ const Slider = ({
   </label>
 );
 
-const nameOf = (line: Line) =>
-  LINES.find(
-    ({ line: { delay, jitter, loss } }) =>
-      delay === line.delay && jitter === line.jitter && loss === line.loss,
-  )?.name;
-
 /** Makes the connection worse while playing, to feel what the engine does about it. */
 export const LineStrip = ({
   practice,
@@ -83,7 +54,7 @@ export const LineStrip = ({
   useWatched(beat, () => Math.floor(performance.now() / 300));
   const change = (next: Line) => {
     setLine(next);
-    practice.match.network = networkOf(next);
+    spoil(practice, next);
   };
   const chosen = nameOf(line);
   return (
@@ -139,7 +110,7 @@ export const LineStrip = ({
         most={100}
         step={5}
         onChange={(value) => {
-          practice.covers.others = value / 100;
+          holdBack(practice, value / 100);
           setPatience(value / 100);
         }}
       />
