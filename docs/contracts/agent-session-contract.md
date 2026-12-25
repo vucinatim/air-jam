@@ -323,8 +323,9 @@ back the same. A new build is read again only once its build scope has closed, s
 that one reading covers installation, compilation and anything they left running;
 only then does it become reusable. A reused build is read once before play, since
 no game code runs between that reading and play. Every run is read again after play.
-A source edit made while a test seals no longer fails it: the test plays and
-records the state the first reading saw.
+A file changed or added while the game is being read and copied still fails the
+test as `build_source_changed`, so the copy is always a state the game really had.
+An edit after that does no harm: the test plays and records the copy.
 The frozen dependency installer uses independent copies and records PNPM's actual
 import method. Installed packages are read in full once, after installation.
 Every later reading compares what the file system says about each file (device,
@@ -344,8 +345,9 @@ PNPM, platform, environment, project root), so a changed line reuses the package
 and a changed lockfile installs new ones. The shared install runs in its own copy
 of the game with a pinned repository of its own, exactly as in a build's copy.
 Packages are shared only when the install read nothing else of the game: not when
-the project has its own install scripts, a pnpmfile, patched packages or local
-`file:`/`link:` packages, and not when any install script ran (a script may
+the project has its own install scripts, workspace members, a pnpmfile, patched
+packages, local `file:`/`link:` packages or its own setting for PNPM's side-effects
+cache, and not when any install script ran (a script may
 depend on the game). Then, or if the shared install fails, the build installs its
 own packages in its copy as before. With PNPM's side-effects cache, package
 scripts usually run only the first time a store sees them. Tool caches in
@@ -353,7 +355,7 @@ scripts usually run only the first time a store sees them. Tool caches in
 build, so no build inherits another's. Kept packages are read before a new build
 uses them. Packages that changed are installed afresh, and a kept build that
 changed, or whose packages changed, is built afresh: never trusted, and never a
-reason to fail the test. Its build log says so. A change made during a test is
+reason to fail the test. The build log says so, and why a build installed alone. A change made during a test is
 still reported by that test. Source, installed graph, distribution and toolchain
 identities are verified on cache reuse. The local cache retains at most three
 builds and 2 GiB of logical file bytes, evicting oldest entries. Shared packages
@@ -372,7 +374,7 @@ copy gets a Git repository of its own, never a copy of the creator's: it borrows
 the creator's objects read-only and is pinned to the commit and tags checked out
 when the copy was made, so a build asking Git for a version gets the game's answer,
 while anything that writes (an install script setting a hook path) writes only to
-the copy. The commit is not part of the identity, so a build reused after a commit
+the copy. The creator's Git configuration, remotes included, is not in it. The commit is not part of the identity, so a build reused after a commit
 keeps the version it was built with. Without Git or a commit, the copy still gets
 an empty repository of its own. Variables that point Git elsewhere (`GIT_DIR`,
 `GIT_WORK_TREE` and the like) are removed for the install and build.

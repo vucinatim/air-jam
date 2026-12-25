@@ -13,13 +13,7 @@ import {
 import path from "node:path";
 import { z } from "zod";
 
-/**
- * What the file system said about each installed file when its contents were
- * read and hashed: `[facts, sha256]`, with facts written as
- * `device:inode:size:modified-ns:changed-ns`. A later reading takes the digest
- * instead of reading the file again only while every fact is unchanged; see
- * readingMoment for which files can be listed at all.
- */
+/** `[facts, sha256]` per file: its digest stands for its contents only while every fact is unchanged. */
 export const installedIndexSchema = z.object({
   version: z.literal(1),
   installedTreeHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -34,23 +28,19 @@ const factsOf = (stat: BigIntStats) =>
   `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 
 /**
- * The moment a full reading begins, on the installed files' own clock, or null
- * when facts cannot vouch for contents here. Any write to a file, its contents
- * or its metadata, sets its change time to the clock's now, and no program can
- * set it back. So a file whose change time is still what it was, and older than
- * this moment, has not been written since it was read. A write in the same
- * clock tick as the reading looks no older than the moment, so that file is
- * always read again. Windows is not trusted: its file systems differ in whether
- * they keep a change time. Elsewhere a probe asks the file system: a change
- * time that follows a modified time set into the past is not real.
+ * When a reading begins, by the files' own clock; null where change times cannot
+ * be trusted. A write always sets a file's change time to now, so only a file
+ * last changed before this moment can later prove it was not written since.
  */
 async function readingMoment(directory: string) {
+  // Windows file systems differ in whether they keep a change time.
   if (process.platform === "win32") return null;
   const probe = path.join(directory, `.reading-${randomUUID()}`);
   try {
     await writeFile(probe, "", { flag: "wx", mode: 0o600 });
     await utimes(probe, 1, 1);
     const stat = await lstat(probe, { bigint: true });
+    // A change time that followed the modified time into the past is not a real one.
     return stat.ctimeNs > 1_000_000_000n && stat.ino > 0n
       ? { dev: stat.dev, ctimeNs: stat.ctimeNs }
       : null;
@@ -62,11 +52,8 @@ async function readingMoment(directory: string) {
 }
 
 /**
- * Hash installed code, including postinstall output; mutable tool caches are not
- * dependencies. With an index from an earlier full reading, a file whose facts
- * are unchanged is not read again; any other file is, so a doubt is always
- * settled by reading, never by passing or failing. With `record`, the result
- * carries an index of this reading for later ones.
+ * Hash installed code, including postinstall output; mutable tool caches are not dependencies.
+ * With an index, a doubt about a file is settled by reading it, never by passing or failing.
  */
 export async function inspectInstalledDependencies(
   rootDir: string,

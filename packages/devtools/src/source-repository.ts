@@ -25,7 +25,7 @@ const gitEnvironment = () => {
 };
 
 async function git(cwd: string, args: string[]) {
-  // Ownership checks guard against running another user's hooks and config; these commands only read.
+  // These commands run no hooks, so another user's checkout is safe to read.
   const { stdout } = await promisify(execFile)(
     "git",
     ["-c", "safe.directory=*", ...args],
@@ -72,14 +72,9 @@ async function readCreatorRepository(projectDir: string) {
 }
 
 /**
- * Gives a sealed copy a repository of its own at `.git`. Without one, Git run
- * in the copy (an install script setting a hook path, a build asking for a
- * version) discovers the creator's repository, which lives above the copy, and
- * can write to it. The copy's repository borrows the creator's objects
- * read-only and is pinned to the commit checked out when the copy was made, so
- * `rev-parse`, `describe` and `log` answer as they would in the game. Git never
- * writes into borrowed objects. Nothing here may fail a test: without Git or
- * without a commit, the copy still gets an empty repository of its own.
+ * Without a repository of its own, Git in the copy would find and write to the
+ * creator's, which lives above it. This one borrows the creator's objects, so
+ * version questions still get the game's answer.
  */
 export async function pinSourceRepository(projectDir: string, copyDir: string) {
   const creator = await readCreatorRepository(projectDir).catch(() => null);
@@ -122,7 +117,7 @@ export async function writeEmptyRepository(
   directory: string,
   options: { objectFormat?: "sha1" | "sha256"; head?: string } = {},
 ) {
-  for (const name of ["objects/info", "refs/heads", "refs/tags"])
+  for (const name of ["hooks", "objects/info", "refs/heads", "refs/tags"])
     await mkdir(path.join(directory, name), { recursive: true });
   await writeFile(
     path.join(directory, "HEAD"),

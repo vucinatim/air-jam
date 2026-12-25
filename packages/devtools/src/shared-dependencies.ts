@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { installDependencies } from "./dependencies.js";
 import { dependencyInstallObservationSchema } from "./dependency-install-contract.js";
+import { directoryBytes } from "./fs-utils.js";
 import type { PinnedGameBuild } from "./game-build-protocol.js";
 import {
   inspectInstalledDependencies,
@@ -12,12 +13,7 @@ import {
 import { pinSourceRepository } from "./source-repository.js";
 import { copyTreeEntries, type readSourceTree } from "./source-tree.js";
 
-/**
- * Everything a frozen PNPM install reads from the project, when the project is
- * eligible for sharing (see unsharedReason). The lockfile pins every package by
- * integrity; the rest decides layout, hoisting and settings. The toolchain
- * (Node, PNPM, platform, environment, project root) is part of the key too.
- */
+/** All that a frozen install reads of the project, unless unsharedReason names something more. */
 export const INSTALL_INPUTS = [
   "package.json",
   "pnpm-lock.yaml",
@@ -38,11 +34,7 @@ const PROJECT_INSTALL_SCRIPTS = [
 
 type SourceTree = Awaited<ReturnType<typeof readSourceTree>>;
 
-/**
- * Why an install could read more of the game than INSTALL_INPUTS, so that its
- * packages must be installed in the build's own copy as before; null when the
- * inputs are all it reads.
- */
+/** Why this game needs its own install, or null when INSTALL_INPUTS and the toolchain decide its packages. */
 export async function unsharedReason(rootDir: string, source: SourceTree) {
   const entry = (name: string) =>
     source.entries.find((candidate) => candidate.path === name);
@@ -65,8 +57,14 @@ export async function unsharedReason(rootDir: string, source: SourceTree) {
   if (/[\s'"](?:file|link):/.test(lockfile))
     return "the lockfile refers to local files";
   if (/^patchedDependencies:/m.test(lockfile)) return "packages are patched";
-  if (/pnpmfile/.test(await read(".npmrc")))
-    return "a pnpmfile can read anything";
+  // Members have a node_modules each, which one shared folder cannot stand in for.
+  const importers = /^importers:\n((?:\n| .*\n)*)/m.exec(lockfile)?.[1] ?? "";
+  if (/^ {2}(?!\.:)\S/m.test(importers)) return "the workspace has members";
+  const settings = (await read(".npmrc")) + (await read("pnpm-workspace.yaml"));
+  if (/pnpmfile/i.test(settings)) return "a pnpmfile can read anything";
+  // Its scripts would run on every install, so a shared one would only be thrown away.
+  if (/side-?effects-?cache/i.test(settings))
+    return "the project configures PNPM's script cache";
   return null;
 }
 
@@ -98,17 +96,6 @@ export const SHARED_INDEX = "installed-index.json";
 /** Tool caches that live in node_modules are not packages, and no build may inherit another's. */
 const TOOL_CACHES = [".cache", ".vite", ".vite-temp"];
 
-async function directoryBytes(directory: string): Promise<number> {
-  let bytes = 0;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const target = path.join(directory, entry.name);
-    bytes += entry.isDirectory()
-      ? await directoryBytes(target)
-      : (await lstat(target)).size;
-  }
-  return bytes;
-}
-
 export async function readSharedDependencies(directory: string) {
   try {
     return sharedDependenciesRecordSchema.parse(
@@ -120,19 +107,9 @@ export async function readSharedDependencies(directory: string) {
 }
 
 /**
- * Packages installed once for one set of install inputs, outside any build,
- * and kept for every build with the same inputs. Kept packages are read before
- * a new build uses them; if they changed, they are installed afresh, never
- * trusted and never a reason to fail.
- *
- * The install runs in a copy of the game with a repository of its own, as it
- * would in the build's copy, so a script sees what it always saw and writes to
- * no repository of the creator's. A script may depend on the game, so if any
- * script ran, the packages are not kept and null tells the caller to install in
- * the build's own copy. PNPM has by then cached that script's output from the
- * same source, as it would have. Without scripts, a frozen install reads only
- * INSTALL_INPUTS, so the packages depend on nothing else of the game, and the
- * copy is removed. Any other failure also returns null.
+ * One checked set of packages for every build with the same install inputs, or
+ * null when the build must install its own. An install script may depend on the
+ * game, so packages are kept only from an install that ran none.
  */
 export async function provideSharedDependencies(options: {
   store: string;
@@ -166,8 +143,9 @@ export async function provideSharedDependencies(options: {
           });
         return { directory, record: kept };
       }
-    } catch {
-      // Unreadable kept packages are installed afresh, like changed ones.
+      console.error("Installing kept packages afresh: they changed.");
+    } catch (error) {
+      console.error(`Installing kept packages afresh: ${String(error)}`);
     }
   }
   await rm(directory, { recursive: true, force: true });
@@ -175,15 +153,15 @@ export async function provideSharedDependencies(options: {
     await copyTreeEntries(options.rootDir, directory, options.source);
     await pinSourceRepository(options.liveRoot, directory);
     const installation = await options.install(directory);
-    // Unknown counts as ran.
-    if (installation.lifecycleScripts !== 0) throw new Error("scripts ran");
+    if (installation.lifecycleScripts !== 0)
+      throw new Error("an install script ran and may depend on the game");
     const installed = await inspectInstalledDependencies(
       directory,
       options.liveRoot,
       { record: true },
     );
     if (installed.installedLockfileHash !== options.lockfileHash)
-      throw new Error("lockfile differs");
+      throw new Error("the installed lockfile differs from the game's");
     // Only the packages stay; no build reads this copy of the game.
     for (const entry of options.source.entries)
       if (!entry.path.includes("/"))
@@ -210,7 +188,11 @@ export async function provideSharedDependencies(options: {
       mode: 0o600,
     });
     return { directory, record };
-  } catch {
+  } catch (error) {
+    // The build's own install repeats a real failure and reports it.
+    console.error(
+      `Installing packages for this build alone: ${error instanceof Error ? error.message : String(error)}`,
+    );
     await rm(directory, { recursive: true, force: true });
     return null;
   }

@@ -1,7 +1,6 @@
 /**
- * The files Studio recovery preserves, private ones included. A game's identity
- * also leaves out SOURCE_IDENTITY_EXCLUDED_NAMES. What a shareable archive leaves
- * out is isPrivateSourceName's question, never this list's.
+ * The files Studio recovery preserves, private ones included.
+ * What a shareable archive leaves out is isPrivateSourceName's question, never this list's.
  */
 export const SOURCE_EXCLUDES = [
   "node_modules/",
@@ -83,20 +82,23 @@ else {
 }
 `;
 
-/**
- * "Is there something new to save?" Studio recovery asks this, so Git history
- * counts: a new commit is new work. Its bytes must never change.
- */
+/** "Is there something new to save?" Git history counts, and stored hashes depend on these exact bytes. */
 export const SOURCE_TREE_PROGRAM = sourceTreeProgram("");
 
 /** Left out of a game's identity wherever they appear: Git's own bookkeeping, never the game. */
-export const SOURCE_IDENTITY_EXCLUDED_NAMES = [".git"];
+const SOURCE_IDENTITY_EXCLUDED_NAMES = [".git"];
 
-/**
- * "Is this still the same game?" A sealed test asks this. It is the save
- * question without Git's bookkeeping, so `git status` or a commit leaves a
- * game unchanged. Same output format, same "fold".
- */
+/** The programs' own rule, for a path whose folder is part of the game. */
+export const isOutsideIdentity = (filename: string) => {
+  const name = filename.slice(filename.lastIndexOf("/") + 1);
+  return (
+    name === "node_modules" ||
+    SOURCE_IDENTITY_EXCLUDED_NAMES.includes(name) ||
+    SOURCE_EXCLUDES.some((value) => value.replace(/^\/|\/$/g, "") === filename)
+  );
+};
+
+/** "Is this still the same game?" The save question without Git's bookkeeping. */
 export const SOURCE_IDENTITY_PROGRAM = sourceTreeProgram(
   ` || ${JSON.stringify(SOURCE_IDENTITY_EXCLUDED_NAMES)}.includes(name)`,
 );

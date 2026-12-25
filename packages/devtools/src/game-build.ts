@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync, writeSync } from "node:fs";
 import {
   copyFile,
-  lstat,
   mkdir,
   readdir,
   readFile,
@@ -17,6 +16,7 @@ import {
 import path from "node:path";
 import { finished } from "node:stream/promises";
 import type { installDependencies } from "./dependencies.js";
+import { directoryBytes } from "./fs-utils.js";
 import {
   gameBuildManifestSchema,
   gameBuildMarkerSchema,
@@ -63,17 +63,6 @@ const digest = (value: string | Buffer) =>
 export const GAME_BUILD_CACHE_MAXIMUM_BYTES = 2 * 1024 * 1024 * 1024;
 const GAME_BUILD_CACHE_MAXIMUM_ENTRIES = 3;
 
-async function directoryBytes(directory: string): Promise<number> {
-  let bytes = 0;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const target = path.join(directory, entry.name);
-    bytes += entry.isDirectory()
-      ? await directoryBytes(target)
-      : (await lstat(target)).size;
-  }
-  return bytes;
-}
-
 /** Where packages shared by builds with the same install inputs are kept, beside the builds. */
 const sharedStore = (cache: string) =>
   path.join(path.dirname(cache), "game-dependencies");
@@ -98,11 +87,7 @@ async function sharedDependenciesOf(cache: string, buildDir: string) {
     : null;
 }
 
-/**
- * Logical bytes include dependencies and evidence, without following package
- * symlinks. Shared packages count once, however many builds use them, and are
- * removed with the last build that uses them, never before.
- */
+/** Shared packages count once and leave with the last build that uses them, never before. */
 export async function enforceGameBuildCacheLimits(
   cache: string,
   currentKey: string,
@@ -360,7 +345,10 @@ export async function materializeGameBuild(options: {
     ownedDirectory = directory;
     const { rootDir } = paths(directory);
     await pinSourceRepository(options.projectDir, rootDir);
-    const shared = (await unsharedReason(rootDir, source))
+    const unshared = await unsharedReason(rootDir, source);
+    if (unshared)
+      console.error(`Installing packages for this build alone: ${unshared}.`);
+    const shared = unshared
       ? null
       : await provideSharedDependencies({
           store: sharedStore(cache),
@@ -444,11 +432,7 @@ export async function materializeGameBuild(options: {
 
 const PENDING_MANIFEST = "build.pending.json";
 
-/**
- * A kept build, read once before play, or null. A kept build that changed, or
- * whose packages changed, is removed and built afresh: never trusted, and never
- * a reason to fail the test.
- */
+/** A kept build that still matches its record. A changed one is built afresh, never a reason to fail the test. */
 async function reuseGameBuild(options: {
   directory: string;
   paths: Omit<PinnedGameBuild, "manifest" | "reused" | "dependenciesDir">;
@@ -505,12 +489,7 @@ async function reuseGameBuild(options: {
   }
 }
 
-/**
- * Seals a new build once its build scope has closed, so no install script,
- * compiler or process they left behind can still write. This one reading
- * covers installation, compilation and everything after; only then does the
- * build become reusable.
- */
+/** Call only once the build scope has closed: nothing it left running may write after this reading. */
 export async function completeGameBuild(build: PinnedGameBuild) {
   if (build.reused) return;
   try {

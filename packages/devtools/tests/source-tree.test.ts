@@ -127,6 +127,18 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test("a copy is refused when a file was added after its folder was read, and Git's own files are not such a file", async () => {
+  const source = await fixture();
+  await mkdir(path.join(source, "src"));
+  const before = await readSourceTree(source);
+  await mkdir(path.join(source, ".git"));
+  await copySourceTree(source, path.join(await fixture(), "copy"), before);
+  await writeFile(path.join(source, "src/new.ts"), "added");
+  await expect(
+    copySourceTree(source, path.join(await fixture(), "copy"), before),
+  ).rejects.toThrow("src/new.ts was added");
+});
+
 test("a game's identity ignores Git's bookkeeping while the save question still sees it", async () => {
   // Studio decides what to save with these bytes; they must never change.
   expect(createHash("sha256").update(SOURCE_TREE_PROGRAM).digest("hex")).toBe(

@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { SOURCE_IDENTITY_PROGRAM } from "./source-tree-contract.js";
+import {
+  isOutsideIdentity,
+  SOURCE_IDENTITY_PROGRAM,
+} from "./source-tree-contract.js";
 
 const entry = z.object({
   path: z.string().min(1),
@@ -70,11 +73,26 @@ export async function copyTreeEntries(
       await chmod(path.join(destination, entry.path), entry.mode);
 }
 
-/**
- * Copies the tree a reading of `source` found, and accepts the copy only when it
- * reads back the same. That proves the copy is the state the reading saw: an
- * edit during the copy makes the copy differ from the reading.
- */
+/** A file added while `tree` was read can be missing from it, and the copy would not show that. */
+async function assertNothingAdded(
+  source: string,
+  tree: Awaited<ReturnType<typeof readSourceTree>>,
+) {
+  const known = new Set(tree.entries.map((entry) => entry.path));
+  const directories = tree.entries.filter(
+    (entry) => entry.kind === "directory",
+  );
+  for (const directory of ["", ...directories.map((entry) => entry.path)])
+    for (const name of await readdir(path.join(source, directory))) {
+      const filename = path.posix.join(directory, name);
+      if (!known.has(filename) && !isOutsideIdentity(filename))
+        throw new Error(
+          `build_source_changed: ${filename} was added while the game was read.`,
+        );
+    }
+}
+
+/** The copy must read back as `before`, so it is a state the game really had. */
 export async function copySourceTree(
   source: string,
   destination: string,
@@ -88,6 +106,7 @@ export async function copySourceTree(
     throw new Error(
       "build_source_too_large: Source exceeds the 512 MiB build limit.",
     );
+  await assertNothingAdded(source, before);
   await copyTreeEntries(source, destination, before);
   const copied = await readSourceTree(destination);
   if (before.hash !== copied.hash)
