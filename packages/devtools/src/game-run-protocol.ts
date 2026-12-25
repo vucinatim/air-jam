@@ -216,7 +216,11 @@ export const gameRunRecordSchema = z
     policyArtifacts: policyArtifactReceiptSchema.optional(),
     decisionModel: z.string().min(1).max(200).optional(),
     build: gameBuildIdentitySchema
-      .extend({ integrity: z.enum(["sealed", "verified", "changed"]) })
+      .extend({
+        integrity: z.enum(["sealed", "verified", "changed"]),
+        /** When the run ended, the game's files were no longer the ones it tested. */
+        gameChangedSince: z.boolean().optional(),
+      })
       .optional(),
     session: gameRunSessionIdentitySchema.optional(),
     expected: hostObservationIdentitySchema.optional(),

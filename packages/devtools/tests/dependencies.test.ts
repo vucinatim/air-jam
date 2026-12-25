@@ -64,6 +64,9 @@ it("records actual import methods and refuses shared dependency inodes", () => {
   );
   expect(() => copied.assertIndependentImports()).not.toThrow();
   expect(copied.finish().importMethods).toEqual(["copy"]);
+  for (const event of [{ script: "node install.js" }, { exitCode: 0 }])
+    copied.accept(JSON.stringify({ name: "pnpm:lifecycle", ...event }));
+  expect(copied.finish().lifecycleScripts).toBe(1);
   const cloned = new DependencyInstallObservation();
   cloned.accept(
     JSON.stringify({

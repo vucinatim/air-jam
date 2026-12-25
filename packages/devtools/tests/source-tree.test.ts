@@ -10,16 +10,31 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   SOURCE_EXCLUDES,
   SOURCE_TREE_PROGRAM,
 } from "../src/source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "../src/source-tree.js";
+
+const copying = vi.hoisted(() => ({
+  after: (): Promise<unknown> => Promise.resolve(),
+}));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    copyFile: async (...args: Parameters<typeof real.copyFile>) => {
+      await real.copyFile(...args);
+      await copying.after();
+    },
+  };
+});
 
 const directories: string[] = [];
 async function fixture() {
@@ -30,6 +45,7 @@ async function fixture() {
   return directory;
 }
 afterEach(async () => {
+  copying.after = () => Promise.resolve();
   await Promise.all(
     directories
       .splice(0)
@@ -96,7 +112,8 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
     }),
   ).toBe(expected);
   const destination = path.join(await fixture(), "copy");
-  expect((await copySourceTree(source, destination)).hash).toBe(expected);
+  await copySourceTree(source, destination, await readSourceTree(source));
+  expect((await readSourceTree(destination)).hash).toBe(expected);
   await writeFile(path.join(source, "src/game.ts"), "changed");
   expect((await readSourceTree(destination)).hash).toBe(expected);
   expect((await readSourceTree(source)).hash).not.toBe(expected);
@@ -109,12 +126,62 @@ test.skipIf(process.platform === "win32")(
     await writeFile(path.join(source, "game.ts"), "hello");
     await symlink("game.ts", path.join(source, "linked.ts"));
     const copy = path.join(await fixture(), "copy");
-    expect((await copySourceTree(source, copy)).hash).toBe(
+    await copySourceTree(source, copy, await readSourceTree(source));
+    expect((await readSourceTree(copy)).hash).toBe(
       (await readSourceTree(source)).hash,
     );
     await symlink("../outside", path.join(source, "outside"));
     await expect(
-      copySourceTree(source, path.join(await fixture(), "copy")),
+      copySourceTree(
+        source,
+        path.join(await fixture(), "copy"),
+        await readSourceTree(source),
+      ),
     ).rejects.toThrow("build_external_link");
   },
 );
+
+test("a file added while the game is being copied is noticed, and Git's own files are not such a file", async () => {
+  const source = await fixture();
+  await mkdir(path.join(source, "src"));
+  await writeFile(path.join(source, "src/game.ts"), "game");
+  const before = await readSourceTree(source);
+  copying.after = () => mkdir(path.join(source, ".git"));
+  await copySourceTree(source, path.join(await fixture(), "copy"), before);
+  copying.after = () => writeFile(path.join(source, "src/new.ts"), "added");
+  await expect(
+    copySourceTree(source, path.join(await fixture(), "copy"), before),
+  ).rejects.toThrow("build_source_changed");
+});
+
+test("a game's identity ignores Git's bookkeeping while the save question still sees it", async () => {
+  // Studio decides what to save with these bytes; they must never change.
+  expect(createHash("sha256").update(SOURCE_TREE_PROGRAM).digest("hex")).toBe(
+    "a4ac61c6be1262d49f7495e681cf40b7a672ff8eacbdf23b46926253b66bea3c",
+  );
+  const source = await fixture();
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      {
+        cwd: source,
+      },
+    );
+  git("init", "-q");
+  await writeFile(path.join(source, "game.ts"), "export const score = 7;");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  const save = () =>
+    execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, source], {
+      encoding: "utf8",
+    });
+  const identity = (await readSourceTree(source)).hash;
+  const saved = save();
+  // A touched file makes `git status` rewrite the index.
+  await utimes(path.join(source, "game.ts"), 1, 1);
+  git("status", "--short");
+  git("commit", "-q", "--allow-empty", "-m", "nothing changed");
+  expect((await readSourceTree(source)).hash).toBe(identity);
+  expect(save()).not.toBe(saved);
+});

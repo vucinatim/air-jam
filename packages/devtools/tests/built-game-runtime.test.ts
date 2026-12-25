@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { startBuiltGameRuntime } from "../src/built-game-runtime.js";
-import { materializeGameBuild } from "../src/game-build.js";
+import { completeGameBuild, materializeGameBuild } from "../src/game-build.js";
 
 test("the pinned runtime serves only built assets and uses one loopback relay origin", async () => {
   const projectDir = await mkdtemp(
@@ -23,6 +23,7 @@ test("the pinned runtime serves only built assets and uses one loopback relay or
     const build = await materializeGameBuild({
       projectDir,
       configRelative: "airjam.config.ts",
+      installSettings: "c".repeat(64),
       toolchain: {
         node: process.version,
         pnpm: "9.9.0",
@@ -63,6 +64,7 @@ test("the pinned runtime serves only built assets and uses one loopback relay or
         );
       },
     });
+    await completeGameBuild(build);
     runtime = await startBuiltGameRuntime(build.manifestPath);
     const url = new URL(runtime.urls.hostUrl);
     expect(url.hostname).toBe("127.0.0.1");

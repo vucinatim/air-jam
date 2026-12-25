@@ -3,7 +3,7 @@ import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { SOURCE_TREE_PROGRAM } from "./source-tree-contract.js";
+import { SOURCE_IDENTITY_PROGRAM } from "./source-tree-contract.js";
 
 const entry = z.object({
   path: z.string().min(1),
@@ -26,28 +26,24 @@ export const sourceTreeSchema = z.object({
     .max(100_000),
 });
 
+/** The game's identity: its source without Git's bookkeeping. */
 export async function readSourceTree(directory: string) {
   const result = await promisify(execFile)(
     process.execPath,
-    ["-e", SOURCE_TREE_PROGRAM, directory, "manifest"],
+    ["-e", SOURCE_IDENTITY_PROGRAM, directory, "manifest"],
     { maxBuffer: 32 * 1024 * 1024 },
   );
   return sourceTreeSchema.parse(JSON.parse(result.stdout));
 }
 
-/** A copy is accepted only when it matches both reads of the original tree. */
-export async function copySourceTree(source: string, destination: string) {
-  const before = await readSourceTree(source);
-  const bytes = before.entries.reduce(
-    (total, entry) => total + (entry.kind === "file" ? entry.size : 0),
-    0,
-  );
-  if (bytes > 512 * 1024 * 1024)
-    throw new Error(
-      "build_source_too_large: Source exceeds the 512 MiB build limit.",
-    );
+/** Copies the entries a reading of `source` found, without reading them back. */
+export async function copyTreeEntries(
+  source: string,
+  destination: string,
+  tree: Awaited<ReturnType<typeof readSourceTree>>,
+) {
   await mkdir(destination, { recursive: true });
-  for (const entry of before.entries) {
+  for (const entry of tree.entries) {
     const target = path.join(destination, entry.path);
     if (entry.kind === "directory") await mkdir(target);
     else if (entry.kind === "link") {
@@ -69,16 +65,32 @@ export async function copySourceTree(source: string, destination: string) {
       await chmod(target, entry.mode);
     }
   }
-  for (const entry of [...before.entries].reverse())
+  for (const entry of [...tree.entries].reverse())
     if (entry.kind === "directory")
       await chmod(path.join(destination, entry.path), entry.mode);
-  const [original, copied] = await Promise.all([
-    readSourceTree(source),
-    readSourceTree(destination),
-  ]);
-  if (before.hash !== original.hash || before.hash !== copied.hash)
+}
+
+/**
+ * Copies a state the game really had. The live game is read again only once the
+ * copy is done, so a file added or edited meanwhile is always noticed; the copy
+ * itself is read when its build is verified, before anything trusts it.
+ */
+export async function copySourceTree(
+  source: string,
+  destination: string,
+  before: Awaited<ReturnType<typeof readSourceTree>>,
+) {
+  const bytes = before.entries.reduce(
+    (total, entry) => total + (entry.kind === "file" ? entry.size : 0),
+    0,
+  );
+  if (bytes > 512 * 1024 * 1024)
+    throw new Error(
+      "build_source_too_large: Source exceeds the 512 MiB build limit.",
+    );
+  await copyTreeEntries(source, destination, before);
+  if ((await readSourceTree(source)).hash !== before.hash)
     throw new Error(
       "build_source_changed: Source changed while materializing the build.",
     );
-  return copied;
 }
