@@ -1,17 +1,32 @@
-import { networkProfiles, pretendMatch } from "@air-jam/engine/testing";
+import {
+  networkProfiles,
+  pretendMatch,
+  type NetworkProfile,
+} from "@air-jam/engine/testing";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
 import { SEATS } from "../src/game/garden";
 import { BELL, DASH } from "../src/game/tuning";
 import { Bell, Body, Ringer, Round, Seed } from "../src/game/world";
+import { networkOf } from "../src/menu/line";
 
 /**
  * Plays bots over each pretend network and looks for movement no rule allows:
  * anything drawn further from its last frame than its fastest speed could take it.
+ *
+ * `pnpm run feel [seconds] [network]`, where a network is one of the engine's
+ * by name or a line as the strip shows it, such as `150,75,7.5` for its delay,
+ * jitter and loss. DETAIL=1 lists every such frame.
  */
 const seconds = Number(process.argv[2] ?? 40);
-for (const [name, network] of Object.entries(networkProfiles)) {
-  if (process.argv[3] && name !== process.argv[3]) continue;
+const asked = process.argv[3];
+const [delay, jitter = 0, loss = 0] = (asked ?? "").split(",").map(Number);
+const networks: Record<string, NetworkProfile> =
+  Number.isFinite(delay) && asked
+    ? { [asked]: networkOf({ delay, jitter, loss }) }
+    : networkProfiles;
+for (const [name, network] of Object.entries(networks)) {
+  if (asked && name !== asked) continue;
   const jumps = { own: [], rival: [], bell: [], seed: [] } as Record<
     string,
     number[]
