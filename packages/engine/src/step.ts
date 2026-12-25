@@ -103,7 +103,10 @@ export interface StepWork {
 }
 
 /** Runs a game's systems and rules once, in their order, at the world's tick. */
-export const runSystems = (game: Game, work: StepWork): void => {
+export const runSystems = (game: Game, work: StepWork): void =>
+  work.world.change(() => runEach(game, work));
+
+const runEach = (game: Game, work: StepWork): void => {
   const { world, happenings } = work;
   const moment = momentOf(game, world.tick);
   game.systems.forEach((one, index) => {

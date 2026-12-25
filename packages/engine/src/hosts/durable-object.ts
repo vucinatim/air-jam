@@ -2,15 +2,18 @@ import type { Game } from "../game";
 import type { Authority } from "../net/authority";
 import { MatchTable, type TableOptions } from "./table";
 
-/** The platform gives no warning before it stops an object, so this is what a match can lose. */
+/**
+ * From the start of one save to the next. The platform gives no warning
+ * before it stops an object, so a match can lose this and the time a save takes.
+ */
 const SAVE_EVERY_MS = 2_000;
 const SAVED = "match";
 
 /**
  * A Durable Object class that decides one match of a game for whoever
  * connects to it. Several players' steps cost one running object, so it stays
- * in memory while anyone is there. A restart costs the match at most the time
- * since its last save, and with nobody left it is forgotten.
+ * in memory while anyone is there. A restart sets the match back to its last
+ * finished save, and with nobody left it is forgotten.
  */
 export const matchObject = (
   game: Game,
@@ -19,7 +22,11 @@ export const matchObject = (
   class MatchObject {
     table: MatchTable | null = null;
     timer: ReturnType<typeof setTimeout> | null = null;
-    savedAt = 0;
+    /** When the last save began, and whether it is still on its way to the disk. */
+    savingSince = 0;
+    saving = false;
+    /** The newest step known to be on the disk, and when it was the match's. */
+    checkpoint: { tick: number; at: number } | null = null;
 
     constructor(readonly state: DurableObjectState) {}
 
@@ -77,6 +84,23 @@ export const matchObject = (
       ));
     }
 
+    private async save(table: MatchTable, now: number): Promise<void> {
+      this.saving = true;
+      this.savingSince = now;
+      const { tick } = table.authority.match.world;
+      const { storage } = this.state;
+      try {
+        // Otherwise every message to the players would wait for the disk.
+        await storage.put(SAVED, table.save(), { allowUnconfirmed: true });
+        await storage.sync();
+        this.checkpoint = { tick, at: now };
+      } catch (error) {
+        console.error(`The match could not be saved at step ${tick}.`, error);
+      } finally {
+        this.saving = false;
+      }
+    }
+
     private run(): void {
       if (this.timer !== null) return;
       const table = this.table!;
@@ -84,13 +108,12 @@ export const matchObject = (
         const now = Date.now();
         table.advance(now);
         const left = table.empty;
-        if (left || table.seatsChanged || now - this.savedAt >= SAVE_EVERY_MS) {
-          this.savedAt = now;
-          // Otherwise every message to the players would wait for the disk.
-          void this.state.storage.put(SAVED, table.save(), {
-            allowUnconfirmed: true,
-          });
-        }
+        if (
+          left ||
+          (!this.saving &&
+            (table.seatsChanged || now - this.savingSince >= SAVE_EVERY_MS))
+        )
+          void this.save(table, now);
         if (left) {
           this.timer = null;
           void this.state.storage.setAlarm(now + table.keepSeatMs);

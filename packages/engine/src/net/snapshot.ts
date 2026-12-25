@@ -231,7 +231,8 @@ export const readSnapshot = (
     }
   };
   readOperations(0);
-  for (let id = reader.count(); id !== 0; id = reader.count()) world.remove(id);
+  for (let id = reader.count(); id !== 0; id = reader.count())
+    world.removeId(id);
   world.sweep();
   for (let id = reader.count(); id !== 0; id = reader.count()) {
     const headed = reader.u8() === 1;

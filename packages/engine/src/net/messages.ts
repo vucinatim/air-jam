@@ -17,7 +17,7 @@ export interface StampedControls {
 export interface NumberedCommand {
   readonly number: number;
   readonly name: string;
-  readonly payload: unknown;
+  readonly payload?: unknown;
 }
 
 /** Everything a client says, said again until the authority confirms it. */
@@ -28,10 +28,14 @@ export interface ClientMessage {
   readonly run: number;
   /** The client's own clock, echoed back to measure the round trip. */
   readonly sentAt: number;
-  /** The newest snapshot it has. */
+  /** Milliseconds its newest snapshot came later than the quickest did. */
+  readonly lateMs: number;
+  /** The newest snapshot it has; 0 when it needs a whole one. */
   readonly confirmed: number;
   readonly steps: readonly StampedControls[];
   readonly commands: readonly NumberedCommand[];
+  /** Every command up to this number has its answer. */
+  readonly answered: number;
 }
 
 const CLIENT_MESSAGE = 1;
@@ -41,6 +45,8 @@ const BROKEN_MESSAGE = 3;
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024;
 export const MAX_STEPS_PER_MESSAGE = 64;
 export const MAX_COMMANDS_PER_MESSAGE = 16;
+/** The longest payload a command may carry, and the most of them one message does. */
+export const MAX_PAYLOAD_LENGTH = 2_000;
 
 const SEEN_PARTS = 256;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
@@ -58,6 +64,7 @@ export const writeClientMessage = (
   writer.u32(message.page);
   writer.u32(message.run);
   writer.u32(message.sentAt >>> 0);
+  writer.u16(Math.min(0xffff, Math.round(message.lateMs)));
   writer.u32(message.confirmed);
   writer.u8(message.steps.length);
   let previous: string | null = null;
@@ -69,11 +76,13 @@ export const writeClientMessage = (
     previous = now;
     writer.u16(Math.round((tick - seen) * SEEN_PARTS));
   });
+  writer.count(message.answered);
   writer.u8(message.commands.length);
   for (const { number, name, payload } of message.commands) {
     writer.count(number);
     writer.u8(game.commands.findIndex((command) => command.name === name));
-    writer.json(payload ?? null);
+    writer.u8(payload === undefined ? 0 : 1);
+    if (payload !== undefined) writer.json(payload);
   }
 };
 
@@ -90,6 +99,7 @@ export const readClientMessage = (
   const page = reader.u32();
   const run = reader.u32();
   const sentAt = reader.u32();
+  const lateMs = reader.u16();
   const confirmed = reader.u32();
   const stepCount = reader.u8();
   if (stepCount > MAX_STEPS_PER_MESSAGE)
@@ -104,6 +114,7 @@ export const readClientMessage = (
     const tick = first + index;
     steps.push({ tick, controls, seen: tick - reader.u16() / SEEN_PARTS });
   }
+  const answered = reader.count();
   const commandCount = reader.u8();
   if (commandCount > MAX_COMMANDS_PER_MESSAGE)
     throw new RangeError("Too many commands in one message.");
@@ -112,9 +123,13 @@ export const readClientMessage = (
     const number = reader.count();
     const command = game.commands[reader.u8()];
     if (!command) throw new RangeError("There is no such command.");
-    commands.push({ number, name: command.name, payload: reader.json() });
+    commands.push({
+      number,
+      name: command.name,
+      ...(reader.u8() === 1 && { payload: reader.json() }),
+    });
   }
-  return { page, run, sentAt, confirmed, steps, commands };
+  return { page, run, sentAt, lateMs, confirmed, steps, commands, answered };
 };
 
 /** What comes with every snapshot besides the world. */
@@ -141,7 +156,7 @@ export interface SnapshotHeader {
   readonly slack: number | null;
   /** Entities made so far for this player, so both sides name the next alike. */
   readonly made: number;
-  /** Answers to commands since the baseline. */
+  /** Answers the client has not yet said it has. */
   readonly answers: readonly { number: number; answer: Answer }[];
   /** What happened since the baseline. */
   readonly happenings: readonly Happening[];

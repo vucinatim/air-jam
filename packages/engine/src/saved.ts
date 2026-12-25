@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { Fields } from "./fields";
 import type { Game } from "./game";
 import { Hash } from "./hash";
 import { ByteReader, ByteWriter } from "./net/bytes";
@@ -9,26 +11,40 @@ const SAVE_VERSION = 1;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
 
-/** A number that changes when a game declares its data, commands or events differently. */
-export const fingerprintOf = (game: Game): number => {
-  const text = JSON.stringify([
-    game.name,
-    game.stepsPerSecond,
-    game.input,
-    game.world.map(({ type, name, fields }) => [
-      type,
-      name,
-      Object.entries(fields).map(([field, { spec }]) => [
-        field,
-        spec.kind === "plain" ? spec.kind : spec,
-      ]),
-    ]),
-    ...[game.prefabs, game.commands, game.events].map((list) =>
-      list.map(({ name }) => name),
-    ),
+const shapeOf = (schema: z.ZodType, io: "input" | "output"): unknown =>
+  z.toJSONSchema(schema, { io, unrepresentable: "any" });
+
+const layoutOf = (fields: Fields): unknown =>
+  Object.entries(fields).map(([name, { spec }]) => [
+    name,
+    spec.kind === "plain"
+      ? { kind: spec.kind, shape: shapeOf(spec.schema, "output") }
+      : spec,
   ]);
-  return new Hash().text(text).value;
-};
+
+/**
+ * A number that changes when a game declares its data, controls, commands or
+ * events differently: a save or a page of one version does not fit another.
+ */
+export const fingerprintOf = (game: Game): number =>
+  new Hash().text(
+    JSON.stringify([
+      game.name,
+      game.stepsPerSecond,
+      game.input,
+      game.world.map(({ type, name, fields }) => [
+        type,
+        name,
+        layoutOf(fields),
+      ]),
+      game.prefabs.map(({ name }) => name),
+      game.commands.map(({ name, accepts }) => [
+        name,
+        shapeOf(accepts, "input"),
+      ]),
+      game.events.map(({ name, fields }) => [name, layoutOf(fields)]),
+    ]),
+  ).value;
 
 export interface SavedMatch {
   readonly seed: number;

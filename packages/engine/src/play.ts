@@ -8,7 +8,7 @@ import {
   holdControls,
   type HeldControls,
 } from "./input";
-import { Match, type Answer, type SentCommand } from "./match";
+import { Match, takePayload, type Answer, type SentCommand } from "./match";
 import { knowledgeOf } from "./net/snapshot";
 import type { Recording } from "./recording";
 import type { Happening } from "./step";
@@ -20,6 +20,8 @@ export type SessionStatus =
   | { readonly phase: "playing" }
   /** The connection is lost and being made again; the last picture stays. */
   | { readonly phase: "reconnecting" }
+  /** This page left for good. */
+  | { readonly phase: "left" }
   /** The server let nobody more in, or not this page. */
   | { readonly phase: "refused"; readonly reason: string }
   /** This page has another version of the game than the match; loading it again helps. */
@@ -144,7 +146,11 @@ export const playLocally = (
         ? Promise.resolve({ accepted: false, reason: "The match has ended." })
         : new Promise((answer) => {
             waiting.push({
-              sent: { from: seat.id, name: command.name, payload },
+              sent: {
+                from: seat.id,
+                name: command.name,
+                ...takePayload(command.name, payload),
+              },
               answer,
             });
           }),

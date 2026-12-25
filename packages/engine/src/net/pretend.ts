@@ -15,7 +15,15 @@ export interface NetworkProfile {
    * what is lost and delivers the rest when it comes.
    */
   readonly carries: "stream" | "packets";
+  /**
+   * A line somebody else is filling, as a video being sent beside the game:
+   * every message waits behind theirs and then leaves at what is left over.
+   */
+  readonly busy?: { readonly waitMs: number; readonly bytesPerSecond: number };
 }
+
+/** What every message costs besides itself, in headers. */
+const HEADER_BYTES = 60;
 
 /** The networks feel is judged on. Delays are round trips: 150 is 75 each way. */
 export const networkProfiles = {
@@ -23,6 +31,16 @@ export const networkProfiles = {
   good: { delayMs: 20, jitterMs: 5, loss: 0.001, carries: "stream" },
   far: { delayMs: 75, jitterMs: 15, loss: 0, carries: "stream" },
   bad: { delayMs: 75, jitterMs: 25, loss: 0.02, carries: "stream" },
+  /** What Tim first called barely playable: stalls run into one another. */
+  awful: { delayMs: 75, jitterMs: 75, loss: 0.075, carries: "stream" },
+  /** A good line on which somebody sends a video beside the game. */
+  crowded: {
+    delayMs: 20,
+    jitterMs: 5,
+    loss: 0,
+    carries: "stream",
+    busy: { waitMs: 1500, bytesPerSecond: 3000 },
+  },
   badPackets: { delayMs: 75, jitterMs: 25, loss: 0.02, carries: "packets" },
 } as const satisfies Record<string, NetworkProfile>;
 
@@ -55,14 +73,24 @@ export class PretendNetwork {
     receive: (message: Uint8Array, now: number) => void,
   ): Link {
     let lastArrival = 0;
+    let lastLeft = 0;
     return {
+      get ordered() {
+        return profileNow().carries === "stream";
+      },
       congested: () => false,
       send: (message) => {
         const profile = profileNow();
         // Most messages are near the best delay and a few well past it.
         const travel = () =>
           profile.delayMs + profile.jitterMs * this.random() ** 2;
-        let at = this.now + travel();
+        if (profile.busy) {
+          const { waitMs, bytesPerSecond } = profile.busy;
+          lastLeft =
+            Math.max(lastLeft, this.now + waitMs) +
+            ((message.byteLength + HEADER_BYTES) * 1000) / bytesPerSecond;
+        }
+        let at = Math.max(lastLeft, this.now) + travel();
         const lost = () => this.random() < profile.loss;
         if (profile.carries === "packets") {
           if (lost()) return;
