@@ -4,7 +4,9 @@ import type { Game } from "../game";
 import {
   completeInputState,
   ControlSampler,
+  holdControls,
   type AirJamInputState,
+  type HeldControls,
   type StepControls,
 } from "../input";
 import { controlsAtRest, type Answer } from "../match";
@@ -13,7 +15,7 @@ import { runSystems, type Happening } from "../step";
 import { KEPT_SNAPSHOTS, PastWorlds, SNAPSHOT_STEPS } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
-import { GentleClock, RecentWorst } from "./clock";
+import { GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
 import type { Link } from "./link";
 import {
@@ -79,6 +81,14 @@ export class Client implements NetworkSession {
     coastedFrames: 0,
   };
 
+  /**
+   * The share of recent deliveries that come in time to be shown or used, for
+   * the others' picture and the own controls. More makes a slow line smooth by
+   * holding the others further back; less keeps them recent, and moves them on
+   * by themselves when something comes later than that.
+   */
+  readonly covers = { others: 0.9, own: 1 };
+
   private readonly shown: World;
   private readonly past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
@@ -94,9 +104,9 @@ export class Client implements NetworkSession {
   private readonly ownClock: GentleClock;
   private readonly viewClock: GentleClock;
   /** Server steps minus local time in steps, at the quickest delivery seen lately. */
-  private readonly quickest = new RecentWorst(REMEMBER_MS);
-  private readonly lateness = new RecentWorst(REMEMBER_MS);
-  private readonly leadNeeded = new RecentWorst(REMEMBER_MS);
+  private readonly quickest = new RecentSamples(REMEMBER_MS);
+  private readonly lateness = new RecentSamples(REMEMBER_MS);
+  private readonly leadNeeded = new RecentSamples(REMEMBER_MS);
   private lead = 0;
 
   private header: SnapshotHeader | null = null;
@@ -157,8 +167,8 @@ export class Client implements NetworkSession {
     return this.shown;
   }
 
-  control(state: Partial<AirJamInputState>): void {
-    this.held = completeInputState(this.game.input, state);
+  control(held: HeldControls): void {
+    this.held = holdControls(this.game.input, this.held, held);
   }
 
   send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer> {
@@ -235,8 +245,12 @@ export class Client implements NetworkSession {
     this.now = now;
     const { newest } = this.past;
     if (newest && this.header && this.status.phase !== "broken") {
-      const serverNow = now / this.stepMs + this.quickest.value!;
-      const behind = this.cover(this.lateness) + SNAPSHOT_STEPS;
+      const serverNow = now / this.stepMs + this.quickest.within(1)!;
+      const behind =
+        Math.min(
+          this.lateness.within(this.covers.others)!,
+          MAX_COVER_MS / this.stepMs,
+        ) + SNAPSHOT_STEPS;
       const view = this.viewClock.follow(serverNow - behind, now);
       this.report.behindMs = (serverNow - view) * this.stepMs;
       const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
@@ -264,7 +278,7 @@ export class Client implements NetworkSession {
   private noteTiming(header: SnapshotHeader, now: number): void {
     const arrived = now / this.stepMs;
     this.quickest.add(header.tick - arrived, now);
-    this.lateness.add(this.quickest.value! - (header.tick - arrived), now);
+    this.lateness.add(this.quickest.within(1)! - (header.tick - arrived), now);
     const roundTripMs = Math.max(
       0,
       ((Math.floor(now) - header.echo) >>> 0) - header.heldMs,
@@ -274,17 +288,13 @@ export class Client implements NetworkSession {
       this.leadNeeded.add(this.lead - header.slack + SPARE_STEPS, now);
   }
 
-  /** The steps of delay worth covering: the worst seen lately, within reason. */
-  private cover(worst: RecentWorst): number {
-    return Math.min(worst.value ?? 0, MAX_COVER_MS / this.stepMs);
-  }
-
   private leadTarget(): number {
     const roundTrip = this.report.roundTripMs / this.stepMs;
-    if (this.leadNeeded.value === null) return roundTrip + SPARE_STEPS + 2;
+    const needed = this.leadNeeded.within(this.covers.own);
+    if (needed === null) return roundTrip + SPARE_STEPS + 2;
     return Math.max(
       0,
-      Math.min(this.leadNeeded.value, roundTrip + MAX_COVER_MS / this.stepMs),
+      Math.min(needed, roundTrip + MAX_COVER_MS / this.stepMs),
     );
   }
 
@@ -437,7 +447,6 @@ export class Client implements NetworkSession {
   private composePicture(target: World, view: number, own: number): void {
     const { past } = this;
     past.show(target, Math.min(view, past.newest!.tick + MAX_COAST_STEPS));
-    target.tick = Math.floor(view);
     const latest = this.guesses.get(this.tick)?.world;
     if (!latest) return;
     for (const slot of target.living())

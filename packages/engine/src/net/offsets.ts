@@ -116,7 +116,7 @@ const glides = (world: World): readonly Column[] => {
     .filter((store) => store.has)
     .flatMap((store) => store.fields)
     .flatMap((field) => field.columns)
-    .filter((column) => column.blend !== "step");
+    .filter(({ blend }) => blend === "glide" || blend === "turn");
   cached.set(world, found);
   return found;
 };

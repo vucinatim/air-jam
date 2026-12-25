@@ -1,6 +1,7 @@
-/** The worst of recent samples, forgetting each after a while. */
-export class RecentWorst {
+/** Recent samples, each forgotten after a while, and how bad they get. */
+export class RecentSamples {
   private readonly samples: { at: number; value: number }[] = [];
+  private sorted: readonly number[] | null = null;
 
   constructor(private readonly forgetAfterMs: number) {}
 
@@ -8,14 +9,18 @@ export class RecentWorst {
     const { samples } = this;
     while (samples.length > 0 && now - samples[0].at > this.forgetAfterMs)
       samples.shift();
-    // Only a sample no later one exceeds can still become the worst.
-    while (samples.length > 0 && samples[samples.length - 1].value <= value)
-      samples.pop();
     samples.push({ at: now, value });
+    this.sorted = null;
   }
 
-  get value(): number | null {
-    return this.samples[0]?.value ?? null;
+  /** The value a share of the samples stay within; 1 is the worst. */
+  within(share: number): number | null {
+    this.sorted ??= this.samples
+      .map(({ value }) => value)
+      .sort((one, other) => one - other);
+    const { length } = this.sorted;
+    if (length === 0) return null;
+    return this.sorted[Math.min(length - 1, Math.floor(share * length))];
   }
 }
 

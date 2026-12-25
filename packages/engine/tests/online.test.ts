@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { replay } from "../src/index";
 import {
   networkProfiles,
+  practiceOnline,
   pretendMatch,
   type Bot,
   type NetworkProfile,
@@ -53,7 +54,6 @@ const roughest = (network: NetworkProfile, seed: number) => {
 
 /** Follows the rival as drawn and strikes whenever they are in reach on this screen. */
 const hunter = (): Bot => {
-  let hits = 0;
   let struckAt = 0;
   return ({ session, now }) => {
     const fighters = session.world.each(Body, Fighter);
@@ -63,12 +63,10 @@ const hunter = (): Bot => {
     const x = rival.body.position.x - me.body.position.x;
     const y = rival.body.position.y - me.body.position.y;
     const distance = Math.hypot(x, y) || 1;
-    if (distance < 1.7 && now - struckAt > 450) {
-      hits += 1;
-      struckAt = now;
-    }
+    const hit = distance < 1.7 && now - struckAt > 450;
+    if (hit) struckAt = now;
     const aim = { x: x / distance, y: y / distance };
-    return { move: aim, aim, hit: { down: false, presses: hits } };
+    return { move: aim, aim, hit };
   };
 };
 
@@ -212,5 +210,30 @@ describe("an online match", () => {
     });
     match.play(0.4);
     expect(match.clients.get(30)!.world.each(Fighter)).toHaveLength(30);
+  });
+
+  it("puts a person at the screen of an online match, on a line that changes as they play", () => {
+    const { session, match, covers } = practiceOnline(ballArena, {
+      bots: [ballChaser()],
+      network: networkProfiles.local,
+      seed: 6,
+    });
+    const frames = (count: number) => {
+      for (let frame = 0; frame < count; frame += 1) {
+        now += 1000 / 60;
+        session.control({ move: { x: 1, y: 0 } });
+        session.frame(now);
+      }
+    };
+    let now = 5000;
+    frames(60);
+    expect(session.status.phase).toBe("playing");
+    expect(session.world.each(Fighter)).toHaveLength(2);
+    const { report } = match.clients.get(1)!;
+    expect(report.roundTripMs).toBeLessThan(20);
+    match.network = networkProfiles.far;
+    covers.others = 1;
+    frames(120);
+    expect(report.roundTripMs).toBeGreaterThan(140);
   });
 });

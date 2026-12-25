@@ -64,6 +64,8 @@ const columnsOf = (spec: FieldSpec, single: boolean): Column[] => {
       return [
         createColumn(spec.whole ? "i32" : "f32", { blend: spec.blend, single }),
       ];
+    case "stopwatch":
+      return [createColumn("i32", { blend: "since", single })];
     case "flag":
     case "choice":
       return [createColumn("u8", { single })];
@@ -103,6 +105,32 @@ export class Touches {
     if (this.watching) this.slots.add(slot);
   }
 }
+
+/** The step each entity stands at: everywhere the world's own, but not in a picture. */
+export class Moments {
+  /** Steps with their fraction. */
+  world = 0;
+  private readonly slots = new Map<number, number>();
+
+  constructor(readonly stepsPerSecond: number) {}
+
+  at(slot: number | null): number {
+    return slot === null ? this.world : (this.slots.get(slot) ?? this.world);
+  }
+
+  set(slot: number, moment: number): void {
+    this.slots.set(slot, moment);
+  }
+
+  /** Everything stands at one moment again. */
+  allAt(moment: number): void {
+    this.world = moment;
+    this.slots.clear();
+  }
+}
+
+/** Stored for a stopwatch that was never set. */
+const NEVER = -0x80000000;
 
 /** What a row reads and writes: its slot in the columns of its component. */
 class Slot {
@@ -189,6 +217,8 @@ const accessorOf = (
   stored: StoredField,
   path: string,
   touches: Touches,
+  moments: Moments,
+  single: boolean,
 ): Accessor => {
   const { spec, columns } = stored;
   const [column] = columns;
@@ -203,6 +233,25 @@ const accessorOf = (
           if (spec.whole && number !== (number | 0))
             throw new Error(`${path} takes a whole number, not ${number}.`);
           writeCell(column, this.slot, number, touches);
+        },
+      };
+    case "stopwatch":
+      return {
+        get() {
+          const began = column.array[this.slot];
+          if (began === NEVER) return Number.POSITIVE_INFINITY;
+          const moment = moments.at(single ? null : this.slot);
+          return Math.max(0, moment - began) / moments.stepsPerSecond;
+        },
+        set(value: unknown) {
+          const began =
+            value === Number.POSITIVE_INFINITY
+              ? NEVER
+              : Math.round(
+                  moments.at(single ? null : this.slot) -
+                    finite(value, path) * moments.stepsPerSecond,
+                );
+          writeCell(column, this.slot, began, touches);
         },
       };
     case "flag":
@@ -269,6 +318,7 @@ export class RowStore {
   constructor(
     readonly declaration: Component | Facts,
     touches: Touches,
+    moments: Moments,
   ) {
     // Facts belong to no entity, so nobody watches them.
     if (declaration.type === "facts") touches = new Touches();
@@ -289,7 +339,13 @@ export class RowStore {
       Object.fromEntries(
         this.fields.map((stored) => [
           stored.name,
-          accessorOf(stored, `${this.name}.${stored.name}`, touches),
+          accessorOf(
+            stored,
+            `${this.name}.${stored.name}`,
+            touches,
+            moments,
+            single,
+          ),
         ]),
       ),
     );

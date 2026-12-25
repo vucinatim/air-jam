@@ -168,8 +168,9 @@ export interface SystemContext<C extends Component = Component> extends Moment {
   readonly self: With<C>;
   readonly world: SystemWorld;
   /**
-   * The world as this entity's player saw it when they acted. Judge aim and
-   * hits by it, and whether the target dodged by `world`.
+   * The world as this entity's player saw it when they acted: rivals where
+   * their screen drew them, everything else as it is. Judge aim and hits by
+   * it, and whether the target dodged by `world`.
    */
   readonly seen: ReadWorld;
   /** The controls of the player who owns the entity; at rest when nobody does. */

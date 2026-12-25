@@ -46,9 +46,12 @@ export class PretendNetwork {
     this.random = sharedChance(seed, 1);
   }
 
-  /** One direction of a connection. `receive` hears each message as it arrives. */
+  /**
+   * One direction of a connection, which may change while it is used.
+   * `receive` hears each message as it arrives.
+   */
   link(
-    profile: NetworkProfile,
+    profileNow: () => NetworkProfile,
     receive: (message: Uint8Array, now: number) => void,
   ): Link & { readonly bytes: number } {
     let lastArrival = 0;
@@ -60,6 +63,7 @@ export class PretendNetwork {
       congested: () => false,
       send: (message) => {
         bytes += message.byteLength;
+        const profile = profileNow();
         // Most messages are near the best delay and a few well past it.
         const travel = () =>
           profile.delayMs + profile.jitterMs * this.random() ** 2;

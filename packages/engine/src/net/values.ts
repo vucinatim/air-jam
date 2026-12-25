@@ -49,6 +49,8 @@ const writeValue = (
       if (spec.whole) writer.i32(value as number);
       else writer.f32(value as number);
       return;
+    case "stopwatch":
+      return writer.f32(value as number);
     case "flag":
       return writer.u8(value ? 1 : 0);
     case "choice":
@@ -68,6 +70,8 @@ const readValue = (reader: ByteReader, spec: FieldSpec): unknown => {
   switch (spec.kind) {
     case "number":
       return spec.whole ? reader.i32() : reader.f32();
+    case "stopwatch":
+      return reader.f32();
     case "flag":
       return reader.u8() === 1;
     case "choice":

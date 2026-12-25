@@ -7,6 +7,7 @@ import {
   prefab,
   replay,
   rule,
+  stopwatch,
   system,
   type Player,
   type StepArrivals,
@@ -164,7 +165,7 @@ describe("a match", () => {
 describe("playing on one machine", () => {
   it("draws smoothly between steps, never loses a tap and answers commands", async () => {
     const session = playLocally(arena.arena, {
-      players: ["Ana", "Bor"],
+      bots: [() => ({})],
       seed: 3,
     });
     const heard: number[] = [];
@@ -183,8 +184,48 @@ describe("playing on one machine", () => {
     for (const distance of moves) expect(distance).toBeCloseTo(5 / 120, 5);
 
     // Pressed and let go between two steps.
-    session.control({ hit: { down: false, presses: 1 } });
+    session.control({ hit: true });
+    session.control({ hit: false });
     for (let frame = 13; frame <= 20; frame += 1) session.frame(frame * step);
     expect(heard).toEqual([2]);
+  });
+
+  it("runs a stopwatch smoothly in the picture and restarts it without a half-way value", () => {
+    const Bell = component("bell", { rung: stopwatch() });
+    const BellPrefab = prefab("bell", [Bell]);
+    const tower = defineGame({
+      name: "tower",
+      input: {},
+      world: [Bell],
+      prefabs: [BellPrefab],
+      systems: [
+        rule("hang", ({ world, tick }) => {
+          if (tick === 1) world.spawn(BellPrefab);
+        }),
+        system("ring", [Bell], ({ self, tick }) => {
+          if (tick % 10 === 0) self.bell.rung = 0;
+        }),
+      ],
+    });
+    const session = playLocally(tower, { seed: 1 });
+    const read: number[] = [];
+    // Frames twice as often as steps, drawn from one step behind.
+    for (let frame = 0; frame < 48; frame += 1) {
+      session.frame((frame * 1000) / 120);
+      read.push(session.world.each(Bell)[0].bell.rung);
+    }
+    const rings = read.flatMap((value, index) =>
+      value < (read[index - 1] ?? 0) ? [index] : [],
+    );
+    expect(read[0]).toBe(Number.POSITIVE_INFINITY);
+    expect(rings).toHaveLength(2);
+    expect(rings[1] - rings[0]).toBe(20);
+    const [first] = rings;
+    read
+      .slice(first, first + 20)
+      .forEach((value, index) =>
+        expect(value - read[first]).toBeCloseTo(index / 120, 5),
+      );
+    expect(read[first]).toBeLessThan(1 / 100);
   });
 });

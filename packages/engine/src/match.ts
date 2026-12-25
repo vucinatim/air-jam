@@ -64,6 +64,9 @@ const COMMAND_CHANCE = 0x10000;
  */
 const MAX_REWIND_STEPS = 45;
 
+const isRival = (owner: PlayerId, player: PlayerId): boolean =>
+  owner !== 0 && owner !== player;
+
 /** The controls of a player who touches nothing. */
 export const controlsAtRest = (game: Game): StepControls =>
   new ControlSampler(game.input).sample(completeInputState(game.input, {}));
@@ -136,7 +139,10 @@ export class Match {
     return this.recorder.recording(this.world);
   }
 
-  /** Everyone else as the player's screen showed them, and the player's own as they are. */
+  /**
+   * The rivals as the player's screen showed them, and the rest as it is:
+   * their own, and what nobody owns, which is shown now where it is near them.
+   */
   private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
     const tick = player === null ? undefined : seen?.get(player);
     if (player === null || tick === undefined || this.past.newest === null)
@@ -149,10 +155,11 @@ export class Match {
       view.takeFacts(this.world);
     }
     for (const slot of [...view.living()])
-      if (view.owners.array[slot] === player) view.removeAt(slot);
+      if (!isRival(view.owners.array[slot], player)) view.removeAt(slot);
     view.sweep();
     for (const slot of this.world.living())
-      if (this.world.owners.array[slot] === player) view.take(this.world, slot);
+      if (!isRival(this.world.owners.array[slot], player))
+        view.take(this.world, slot);
     return view;
   }
 

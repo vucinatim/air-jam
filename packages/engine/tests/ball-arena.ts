@@ -5,13 +5,13 @@ import {
   defineGame,
   event,
   flag,
-  float,
   int,
   player,
   position2,
   prefab,
   rule,
   stick,
+  stopwatch,
   system,
   vec2,
 } from "../src/index";
@@ -23,6 +23,7 @@ const FIGHTER_RADIUS = 0.5;
 const BALL_RADIUS = 1;
 const RUN = 8;
 const DASH = 24;
+const DASH_SECONDS = 0.12;
 
 export const controls = defineAirJamInput({
   move: stick(),
@@ -37,9 +38,8 @@ export const Body = component("body", {
 });
 export const Fighter = component("fighter", {
   health: int(100),
-  dashing: float(),
-  dashRest: float(),
-  hitRest: float(),
+  dashed: stopwatch(),
+  struck: stopwatch(),
 });
 const Ball = component("ball", { heavy: flag(true) });
 
@@ -63,15 +63,12 @@ const run = system("run", [Body, Fighter], ({ self, input, dt }) => {
   const { move, aim, dash } = input(controls);
   const { velocity } = self.body;
   const { fighter } = self;
-  fighter.dashRest = Math.max(0, fighter.dashRest - dt);
-  fighter.dashing = Math.max(0, fighter.dashing - dt);
-  if (dash && fighter.dashRest === 0) {
-    fighter.dashing = 0.12;
-    fighter.dashRest = 0.8;
+  if (dash && fighter.dashed > 0.8) {
+    fighter.dashed = 0;
     velocity.x = aim.x * DASH;
     velocity.y = aim.y * DASH;
   }
-  if (fighter.dashing > 0) return;
+  if (fighter.dashed < DASH_SECONDS) return;
   const grip = Math.min(1, dt * 14);
   velocity.x += (move.x * RUN - velocity.x) * grip;
   velocity.y += (move.y * RUN - velocity.y) * grip;
@@ -126,11 +123,10 @@ const knock = system("knock", [Body, Fighter], ({ self, world }) => {
 const hit = system(
   "hit",
   [Body, Fighter],
-  ({ self, seen, world, input, emit, dt }) => {
+  ({ self, seen, world, input, emit }) => {
     const { hit, aim } = input(controls);
-    self.fighter.hitRest = Math.max(0, self.fighter.hitRest - dt);
-    if (!hit || self.fighter.hitRest > 0) return;
-    self.fighter.hitRest = 0.4;
+    if (!hit || self.fighter.struck < 0.4) return;
+    self.fighter.struck = 0;
     const { x, y } = self.body.position;
     for (const target of seen.each(Body, Fighter)) {
       if (target.id === self.id) continue;
@@ -138,7 +134,7 @@ const hit = system(
       const away = Math.hypot(position.x - x - aim.x, position.y - y - aim.y);
       if (away > 1.2) continue;
       const now = world.get(target.id, Fighter);
-      if (!now || now.fighter.dashing > 0) continue;
+      if (!now || now.fighter.dashed < DASH_SECONDS) continue;
       now.fighter.health = Math.max(1, now.fighter.health - 5);
       emit(Hit, { by: self.owner, at: position });
     }

@@ -12,6 +12,10 @@ compared, hashed, blended with another and described as plain JSON without the
 game's help. Numbers are stored in 32 bits, exactly as they will travel. Slow,
 irregular data is `plain`, checked by a zod schema and replaced whole.
 
+A `stopwatch` holds the step something began: a swing, a dash, the last hit. It
+is set once, sent once and runs by itself, smoothly in a picture and at the moment
+the entity is shown at, so an animation driven by it always fits the movement.
+
 Entities are visited in the order of their ids on every machine. An id says in
 its top byte for whom the entity was made and counts up from there.
 
@@ -35,7 +39,8 @@ named by where they are drawn, not by what was drawn before, because a player's
 machine runs only part of each step.
 
 In a system, `seen` is the world as the acting player saw it and `world` is the
-world as it is. Aim is judged by the first, a dodge by the second.
+world as it is: rivals stand where that player's screen drew them, and everything
+else where it is now. Aim is judged by the first, a dodge by the second.
 
 Removing another player's entity in a system is a guess nobody is shown: their
 machine and this one draw it until the authority agrees.
@@ -81,7 +86,10 @@ world is corrected at once; the picture keeps its place and motion and bends ove
 a fifth of a second towards what is right.
 
 **Everyone else** is drawn a little in the past, between two snapshots that both
-arrived. `seen` on the authority is that same moment, for up to three quarters of a
+arrived. How far is set by nine in ten of the recent deliveries. Waiting for the
+slowest would make a rival on a WebSocket losing one packet in fifty a quarter of
+a second staler and the picture barely smoother; instead they move on by
+themselves until the late one comes, and bend to where they are. `seen` on the authority is that same moment, for up to three quarters of a
 second back.
 
 **What nobody owns**, such as a ball, stands between two moments: the player is
@@ -97,5 +105,7 @@ moment when their systems change it.
 `pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one
 process and no real time, over a network that delays, loses and, as a WebSocket
 does, holds everything back behind one lost packet.
+`practiceOnline` puts a person in one seat of such a match, on this machine alone,
+with a line that can be changed while they play.
 `pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
 line, worst moments included.

@@ -15,6 +15,7 @@ import {
   createColumn,
   fieldDiffers,
   layColumns,
+  Moments,
   RowStore,
   Touches,
   type Column,
@@ -35,6 +36,8 @@ type Shared = Component<string, Fields, "shared">;
 /** The world to read. */
 export interface ReadWorld<Known extends Component = Shared> {
   readonly tick: number;
+  /** Seconds of game time since the match began, in a picture with the fraction of the step shown. */
+  readonly time: number;
   readonly players: readonly Player[];
   player(id: PlayerId | null): Player | undefined;
   /** Every entity carrying all these components, oldest first within each owner. */
@@ -121,18 +124,19 @@ class Handle implements Entity {
  * new entity alike.
  */
 export class World implements RuleWorld {
-  tick = 0;
   players: readonly Player[] = [];
   /** For whom entities are made now: the player whose system runs, or 0. */
   spawningFor = 0;
 
   readonly touches = new Touches();
+  readonly moments: Moments;
   readonly ids = createColumn("u32");
   readonly owners = createColumn("u8");
   readonly prefabs = createColumn("u8");
   readonly jumps = createColumn("u8");
   readonly stores: readonly RowStore[];
 
+  private step = 0;
   private readonly order = createColumn("u32");
   private readonly places: readonly {
     has: Column;
@@ -150,8 +154,9 @@ export class World implements RuleWorld {
   private slotsMade = 0;
 
   constructor(readonly game: Game) {
+    this.moments = new Moments(game.stepsPerSecond);
     this.stores = game.world.map(
-      (declaration) => new RowStore(declaration, this.touches),
+      (declaration) => new RowStore(declaration, this.touches, this.moments),
     );
     for (const store of this.stores) this.storeOf.set(store.declaration, store);
     this.columns = [
@@ -179,6 +184,19 @@ export class World implements RuleWorld {
     }
     this.resize(FIRST_CAPACITY);
     for (const store of this.stores) if (!store.has) store.start(0);
+  }
+
+  get tick(): number {
+    return this.step;
+  }
+
+  set tick(tick: number) {
+    this.step = tick;
+    this.moments.allAt(tick);
+  }
+
+  get time(): number {
+    return this.moments.world / this.game.stepsPerSecond;
   }
 
   /** Slots of the living entities in the order of their ids. */
@@ -424,6 +442,9 @@ export class World implements RuleWorld {
   blend(before: World, after: World, amount: number): void {
     this.copy(after);
     if (amount === 1 || before === after) return;
+    const moment = before.tick + (after.tick - before.tick) * amount;
+    this.tick = Math.floor(moment);
+    this.moments.allAt(moment);
     this.stores.forEach((store, index) => {
       if (!store.has) this.mixRow(before, index, 0, 0, amount);
     });
@@ -435,8 +456,9 @@ export class World implements RuleWorld {
     const there = after.slotOf(id);
     if (there === undefined) return;
     this.take(after, there);
-    if (amount !== 1 && before !== after)
-      this.mixEntity(before, this.slots.get(id)!, amount);
+    const slot = this.slots.get(id)!;
+    this.moments.set(slot, before.tick + (after.tick - before.tick) * amount);
+    if (amount !== 1 && before !== after) this.mixEntity(before, slot, amount);
   }
 
   private mixEntity(before: World, slot: number, amount: number): void {
@@ -464,7 +486,15 @@ export class World implements RuleWorld {
     for (let index = 0; index < fields.length; index += 1) {
       const { columns } = fields[index];
       for (let part = 0; part < columns.length; part += 1)
-        if (columns[part].blend !== "step")
+        if (columns[part].blend === "since") {
+          // Something that begins between the two has not begun yet.
+          const moment = this.moments.at(
+            this.stores[storeIndex].has ? slot : null,
+          );
+          if (columns[part].array[slot] > moment)
+            columns[part].array[slot] =
+              oldFields[index].columns[part].array[oldSlot];
+        } else if (columns[part].blend !== "step")
           mix(
             columns[part],
             oldFields[index].columns[part],

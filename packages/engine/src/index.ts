@@ -33,6 +33,7 @@ export {
   player,
   position2,
   position3,
+  stopwatch,
   vec2,
   vec3,
   type EntityId,

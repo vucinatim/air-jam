@@ -265,3 +265,36 @@ export class ControlSampler {
     return values;
   }
 }
+
+/** Controls as a game hands them over: a button may simply be held or not. */
+export type HeldControls = Readonly<
+  Record<
+    string,
+    boolean | AirJamButtonState | number | AirJamVector | undefined
+  >
+>;
+
+/**
+ * Every control as it is held from now on, with those left out released or
+ * centred. A button given as true counts one press when it was not held.
+ */
+export const holdControls = (
+  input: AirJamInput,
+  before: AirJamInputState,
+  held: HeldControls,
+): AirJamInputState => {
+  for (const name of Object.keys(held))
+    if (!input[name]) throw new Error(`The game has no control ${name}.`);
+  const released = Object.fromEntries(
+    Object.values(input).map((control) => [
+      control.name,
+      control.kind === "button"
+        ? { ...(before[control.name] as AirJamButtonState), down: false }
+        : neutralState(control),
+    ]),
+  );
+  const given = Object.fromEntries(
+    Object.entries(held).filter(([, value]) => value !== undefined),
+  );
+  return { ...released, ...agentValuesToInputState(before, given) };
+};

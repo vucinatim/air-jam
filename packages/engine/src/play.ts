@@ -1,10 +1,12 @@
+import { sharedChance } from "./chance";
 import type { Command, GameEvent, ReadonlyRow } from "./declarations";
 import type { Fields, PlayerId } from "./fields";
 import type { Game } from "./game";
 import {
   completeInputState,
   ControlSampler,
-  type AirJamInputState,
+  holdControls,
+  type HeldControls,
 } from "./input";
 import { Match, type Answer, type SentCommand } from "./match";
 import type { Recording } from "./recording";
@@ -29,7 +31,7 @@ export interface Session {
   readonly world: ReadWorld;
   frame(now: number): void;
   /** The controls held from now on; those left out are released or centred. */
-  control(state: Partial<AirJamInputState>): void;
+  control(held: HeldControls): void;
   send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer>;
   on<F extends Fields>(
     event: GameEvent<F>,
@@ -37,9 +39,15 @@ export interface Session {
   ): () => void;
 }
 
+/** Plays one seat: asked before each frame, it says which controls are held. */
+export type Bot = (seat: {
+  session: Session;
+  /** Milliseconds since the match began. */
+  now: number;
+  random: () => number;
+}) => HeldControls;
+
 export interface LocalSession extends Session {
-  /** Controls for a player other than this screen's, such as a bot. */
-  controlFor(player: PlayerId, state: Partial<AirJamInputState>): void;
   recording(): Recording;
 }
 
@@ -51,38 +59,31 @@ const NOBODY_TO_HIDE_FROM = "0".repeat(64);
 export const playLocally = (
   game: Game,
   {
-    players = ["Player"],
+    name = "Player",
+    bots = [],
     seed,
   }: {
-    /** Names of the seated players; the first is this screen's. */
-    players?: readonly string[];
+    /** What the player at this screen is called. */
+    name?: string;
+    /** Who plays the other seats. */
+    bots?: readonly Bot[];
     seed: number;
   },
 ): LocalSession => {
-  const me = 1;
   const match = new Match(game, { seed, secret: NOBODY_TO_HIDE_FROM });
   const before = new World(game);
   const shown = new World(game);
-  const seats = players.map(
-    (name, index): Player => ({
-      id: index + 1,
-      name,
-      connected: true,
-      leader: index === 0,
-    }),
-  );
-  const sources = new Map(
-    seats.map(({ id }) => [
-      id,
-      {
-        state: completeInputState(game.input, {}),
-        sampler: new ControlSampler(game.input),
-      },
-    ]),
-  );
-  const listeners = new Map<string, Set<(happening: Happening) => void>>();
-  const waiting: { sent: SentCommand; answer: (answer: Answer) => void }[] = [];
   const stepMs = 1000 / game.stepsPerSecond;
+  const seats = [null, ...bots].map((bot, index) => ({
+    id: index + 1,
+    bot,
+    random: sharedChance(seed, index),
+    held: completeInputState(game.input, {}),
+    sampler: new ControlSampler(game.input),
+    listeners: new Map<string, Set<(happening: Happening) => void>>(),
+  }));
+  const waiting: { sent: SentCommand; answer: (answer: Answer) => void }[] = [];
+  let playedMs = 0;
   let lastFrameAt: number | null = null;
   let owed = 0;
 
@@ -90,12 +91,18 @@ export const playLocally = (
     before.copy(match.world);
     const commands = waiting.splice(0);
     const { answers, happenings } = match.step({
-      ...(match.world.tick === 0 && { players: seats }),
+      ...(match.world.tick === 0 && {
+        players: seats.map(
+          ({ id, bot }): Player => ({
+            id,
+            name: bot ? `Bot ${id - 1}` : name,
+            connected: true,
+            leader: !bot,
+          }),
+        ),
+      }),
       controls: new Map(
-        [...sources].map(([id, { sampler, state }]) => [
-          id,
-          sampler.sample(state),
-        ]),
+        seats.map(({ id, sampler, held }) => [id, sampler.sample(held)]),
       ),
       commands: commands.map(({ sent }) => sent),
     });
@@ -105,61 +112,72 @@ export const playLocally = (
       ),
     );
     for (const happening of happenings)
-      if (!happening.to || happening.to.includes(me))
-        for (const listener of listeners.get(happening.event.name) ?? [])
-          listener(happening);
-  };
-  const controlFor: LocalSession["controlFor"] = (player, state) => {
-    const source = sources.get(player);
-    if (!source) throw new Error(`Nobody is seated as player ${player}.`);
-    source.state = completeInputState(game.input, state);
+      for (const { id, listeners } of seats)
+        if (!happening.to || happening.to.includes(id))
+          for (const listener of listeners.get(happening.event.name) ?? [])
+            listener(happening);
   };
 
-  return {
-    me,
+  const sessionOf = (seat: (typeof seats)[number]): Session => ({
+    me: seat.id,
     world: shown,
+    // Only the screen in front of the match moves it on.
+    frame: () => {},
     get status(): SessionStatus {
       return match.broken
         ? { phase: "broken", reason: match.broken.message }
         : { phase: "playing" };
     },
-    frame(now) {
-      if (!match.broken) {
-        owed += lastFrameAt === null ? stepMs : Math.max(0, now - lastFrameAt);
-        lastFrameAt = now;
-        for (let steps = 0; owed >= stepMs && !match.broken; steps += 1) {
-          if (steps === MAX_STEPS_PER_FRAME) {
-            owed = 0;
-            break;
-          }
-          owed -= stepMs;
-          step();
-        }
-      }
-      shown.blend(
-        before,
-        match.world,
-        match.broken ? 1 : Math.min(1, owed / stepMs),
-      );
+    control(held) {
+      seat.held = holdControls(game.input, seat.held, held);
     },
-    control: (state) => controlFor(me, state),
-    controlFor,
     send: (command, payload) =>
       match.broken
         ? Promise.resolve({ accepted: false, reason: "The match has ended." })
         : new Promise((answer) => {
             waiting.push({
-              sent: { from: me, name: command.name, payload },
+              sent: { from: seat.id, name: command.name, payload },
               answer,
             });
           }),
     on(event, listener) {
       const heard = (happening: Happening) =>
         listener(happening.values as ReadonlyRow<typeof event.fields>);
-      const all = listeners.get(event.name) ?? new Set();
-      listeners.set(event.name, all.add(heard));
+      const all = seat.listeners.get(event.name) ?? new Set();
+      seat.listeners.set(event.name, all.add(heard));
       return () => all.delete(heard);
     },
-    recording: () => match.recording(),
+  });
+
+  const [mine, ...others] = seats.map((seat) => ({
+    seat,
+    session: sessionOf(seat),
+  }));
+  mine.session.frame = (now) => {
+    if (!match.broken) {
+      const passed =
+        lastFrameAt === null ? stepMs : Math.max(0, now - lastFrameAt);
+      playedMs += passed;
+      owed += passed;
+      lastFrameAt = now;
+      for (const { seat, session } of others)
+        session.control(
+          seat.bot!({ session, now: playedMs, random: seat.random }),
+        );
+      for (let steps = 0; owed >= stepMs && !match.broken; steps += 1) {
+        if (steps === MAX_STEPS_PER_FRAME) {
+          owed = 0;
+          break;
+        }
+        owed -= stepMs;
+        step();
+      }
+    }
+    shown.blend(
+      before,
+      match.world,
+      match.broken ? 1 : Math.min(1, owed / stepMs),
+    );
   };
+  return Object.assign(mine.session, { recording: () => match.recording() });
 };

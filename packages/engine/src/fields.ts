@@ -8,11 +8,15 @@ export type EntityId = number;
 export type Vec2 = { x: number; y: number };
 export type Vec3 = { x: number; y: number; z: number };
 
-/** How a field is shown between two steps: gliding, turning the short way round, or changing at once. */
-export type Blend = "glide" | "turn" | "step";
+/**
+ * How a field is shown between two steps: gliding, turning the short way
+ * round, changing at once, or a step something began, once that step is shown.
+ */
+export type Blend = "glide" | "turn" | "step" | "since";
 
 export type FieldSpec =
   | { kind: "number"; whole: boolean; blend: Blend; initial: number }
+  | { kind: "stopwatch"; initial: number }
   | { kind: "flag"; initial: boolean }
   | { kind: "choice"; options: readonly string[]; initial: string }
   | { kind: "reference" }
@@ -49,6 +53,15 @@ export const angle = (initial = 0) =>
 /** A whole number: health, a score, a step count. */
 export const int = (initial = 0) =>
   field<number>({ kind: "number", whole: true, blend: "step", initial });
+
+/**
+ * Seconds since something began: a swing, a dash, the last hit. Set it to 0
+ * when it begins and only read it after that; it runs by itself and is sent
+ * once. It reads `Infinity` until it is first set, so `rest < 0.4` is false.
+ * In a picture it runs smoothly at the moment the entity is shown at.
+ */
+export const stopwatch = () =>
+  field<number>({ kind: "stopwatch", initial: Number.POSITIVE_INFINITY });
 
 export const flag = (initial = false) =>
   field<boolean>({ kind: "flag", initial });
