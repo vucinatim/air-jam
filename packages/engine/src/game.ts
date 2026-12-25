@@ -1,13 +1,16 @@
 import type {
   Command,
   Component,
+  Entity,
   Facts,
   GameEvent,
   Prefab,
   Rule,
   System,
 } from "./declarations";
+import type { PlayerId } from "./fields";
 import type { AirJamInput } from "./input";
+import type { ReadWorld } from "./world";
 
 export interface GameDeclaration {
   name: string;
@@ -21,9 +24,19 @@ export interface GameDeclaration {
   commands?: readonly Command[];
   events?: readonly GameEvent[];
   stepsPerSecond?: number;
+  /**
+   * Which entities a player is told about, such as those near them. Everything
+   * when left out. A player always knows their own.
+   */
+  sight?: (viewer: {
+    player: PlayerId;
+    entity: Entity;
+    world: ReadWorld;
+  }) => boolean;
 }
 
-export interface Game extends Required<GameDeclaration> {
+export interface Game extends Required<Omit<GameDeclaration, "sight">> {
+  readonly sight: GameDeclaration["sight"];
   readonly components: readonly Component[];
   readonly facts: readonly Facts[];
 }
@@ -42,6 +55,7 @@ export const defineGame = (declaration: GameDeclaration): Game => {
     commands: [],
     events: [],
     stepsPerSecond: 60,
+    sight: undefined,
     ...declaration,
     components: declaration.world.filter((one) => one.type === "component"),
     facts: declaration.world.filter((one) => one.type === "facts"),
@@ -66,6 +80,15 @@ export const defineGame = (declaration: GameDeclaration): Game => {
       throw new Error(
         `The ${user.type} ${user.name} uses ${missing.name}, which the game's world does not list.`,
       );
+  }
+  for (const { name, components } of game.prefabs) {
+    const places = components.flatMap(({ fields }) =>
+      Object.values(fields).filter(
+        ({ spec }) => spec.kind === "vector" && spec.place,
+      ),
+    );
+    if (places.length > 1)
+      throw new Error(`The prefab ${name} says twice where it is.`);
   }
   return Object.freeze(game);
 };

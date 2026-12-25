@@ -11,7 +11,14 @@ import type {
 } from "./declarations";
 import type { EntityId, Fields, PlayerId } from "./fields";
 import type { Game } from "./game";
-import { createColumn, layColumns, RowStore, type Column } from "./rows";
+import {
+  createColumn,
+  fieldDiffers,
+  layColumns,
+  RowStore,
+  Touches,
+  type Column,
+} from "./rows";
 
 /** Someone with a seat in the match. */
 export interface Player {
@@ -119,6 +126,7 @@ export class World implements RuleWorld {
   /** For whom entities are made now: the player whose system runs, or 0. */
   spawningFor = 0;
 
+  readonly touches = new Touches();
   readonly ids = createColumn("u32");
   readonly owners = createColumn("u8");
   readonly prefabs = createColumn("u8");
@@ -126,6 +134,10 @@ export class World implements RuleWorld {
   readonly stores: readonly RowStore[];
 
   private readonly order = createColumn("u32");
+  private readonly places: readonly {
+    has: Column;
+    columns: readonly Column[];
+  }[];
   private readonly storeOf = new Map<Component | Facts, RowStore>();
   private readonly columns: readonly Column[];
   private readonly counters = new Uint32Array(256);
@@ -134,11 +146,13 @@ export class World implements RuleWorld {
   private readonly handles: Handle[] = [];
   private readonly Handle: typeof Handle;
   private bytes: Uint8Array = new Uint8Array(0);
-  private capacity = 0;
   private count = 0;
+  private slotsMade = 0;
 
   constructor(readonly game: Game) {
-    this.stores = game.world.map((declaration) => new RowStore(declaration));
+    this.stores = game.world.map(
+      (declaration) => new RowStore(declaration, this.touches),
+    );
     for (const store of this.stores) this.storeOf.set(store.declaration, store);
     this.columns = [
       this.ids,
@@ -148,6 +162,11 @@ export class World implements RuleWorld {
       this.order,
       ...this.stores.flatMap((store) => store.columns),
     ];
+    this.places = this.stores.flatMap(({ has, fields }) =>
+      fields.flatMap(({ spec, columns }) =>
+        has && spec.kind === "vector" && spec.place ? [{ has, columns }] : [],
+      ),
+    );
     this.Handle = class extends Handle {};
     for (const store of this.stores) {
       if (!store.has) continue;
@@ -166,6 +185,18 @@ export class World implements RuleWorld {
   *living(): Generator<number> {
     for (let index = 0; index < this.count; index += 1)
       yield this.order.array[index];
+  }
+
+  /** Where an entity is, one number per axis, or null when nothing says. */
+  placeOf(slot: number): readonly number[] | null {
+    for (const { has, columns } of this.places)
+      if (has.array[slot] === 1)
+        return columns.map((column) => column.array[slot]);
+    return null;
+  }
+
+  entityAt(slot: number): Entity {
+    return this.handle(slot);
   }
 
   player(id: PlayerId | null): Player | undefined {
@@ -255,6 +286,10 @@ export class World implements RuleWorld {
     this.jumps.array[this.requireSlot(entity)] += 1;
   }
 
+  removeAt(slot: number): void {
+    this.leaving.add(slot);
+  }
+
   /** The slot of a living entity. */
   slotOf(id: EntityId): number | undefined {
     const slot = this.slots.get(id);
@@ -304,37 +339,140 @@ export class World implements RuleWorld {
     );
   }
 
+  /** Whether another world holds the entity just as this one does. */
+  sameEntity(other: World, id: EntityId): boolean {
+    const slot = this.slotOf(id);
+    const there = other.slotOf(id);
+    if (slot === undefined || there === undefined) return slot === there;
+    return (
+      this.owners.array[slot] === other.owners.array[there] &&
+      this.jumps.array[slot] === other.jumps.array[there] &&
+      this.stores.every((store, index) => {
+        if (!store.has) return true;
+        const twin = other.stores[index];
+        const carries = store.has.array[slot];
+        return (
+          carries === twin.has!.array[there] &&
+          (carries === 0 ||
+            store.fields.every(
+              (field, position) =>
+                !fieldDiffers(field, slot, twin.fields[position], there),
+            ))
+        );
+      })
+    );
+  }
+
+  /** Takes over one entity from another world of the same game, whole. */
+  take(from: World, slotThere: number): void {
+    const id = from.ids.array[slotThere];
+    const slot = this.slots.get(id) ?? this.place(id);
+    this.leaving.delete(slot);
+    this.owners.array[slot] = from.owners.array[slotThere];
+    this.prefabs.array[slot] = from.prefabs.array[slotThere];
+    this.jumps.array[slot] = from.jumps.array[slotThere];
+    this.stores.forEach((store, index) => {
+      if (!store.has) return;
+      const other = from.stores[index];
+      store.has.array[slot] = other.has!.array[slotThere];
+      if (store.has.array[slot] === 0) return;
+      store.fields.forEach((field, position) => {
+        const otherField = other.fields[position];
+        field.columns.forEach((column, part) => {
+          column.array[slot] = otherField.columns[part].array[slotThere];
+        });
+        if (field.spec.kind === "plain")
+          field.plain[slot] = otherField.plain[slotThere];
+      });
+    });
+  }
+
+  /** Takes over the facts and players of another world. */
+  takeFacts(from: World): void {
+    this.players = from.players;
+    this.stores.forEach((store, index) => {
+      if (store.has) return;
+      store.fields.forEach((field, position) => {
+        const other = from.stores[index].fields[position];
+        field.columns.forEach((column, part) => {
+          column.array[0] = other.columns[part].array[0];
+        });
+        if (field.spec.kind === "plain") field.plain[0] = other.plain[0];
+      });
+    });
+  }
+
+  /** Goes on counting ids for a player where another world stopped. */
+  takeCounter(from: World, player: PlayerId): void {
+    this.counters[player] = from.counters[player];
+  }
+
+  counterOf(player: PlayerId): number {
+    return this.counters[player];
+  }
+
+  setCounter(player: PlayerId, count: number): void {
+    this.counters[player] = count;
+  }
+
   /**
    * Shows the world somewhere between two others: `amount` from 0 to 1 on the
-   * way from `before` to `after`. What appeared, jumped or changes at once
-   * stands as it is in `after`.
+   * way from `before` to `after`, or a little further when nothing newer is
+   * known. What appeared, jumped or changes at once stands as it is in
+   * `after`.
    */
   blend(before: World, after: World, amount: number): void {
     this.copy(after);
-    if (amount >= 1) return;
-    for (const store of this.stores)
-      for (const field of store.fields)
-        for (const [index, column] of field.columns.entries()) {
-          if (column.blend === "step") continue;
-          const old =
-            before.stores[this.stores.indexOf(store)].fields[
-              store.fields.indexOf(field)
-            ].columns[index];
-          if (!store.has) mix(column, old, 0, 0, amount);
-          else
-            for (const slot of this.living()) {
-              const oldSlot = before.slotOf(this.ids.array[slot]);
-              if (
-                oldSlot !== undefined &&
-                store.has.array[slot] === 1 &&
-                before.stores[this.stores.indexOf(store)].has!.array[
-                  oldSlot
-                ] === 1 &&
-                before.jumps.array[oldSlot] === this.jumps.array[slot]
-              )
-                mix(column, old, slot, oldSlot, amount);
-            }
-        }
+    if (amount === 1 || before === after) return;
+    this.stores.forEach((store, index) => {
+      if (!store.has) this.mixRow(before, index, 0, 0, amount);
+    });
+    for (const slot of this.living()) this.mixEntity(before, slot, amount);
+  }
+
+  /** Takes over one entity from between two other worlds; see `blend`. */
+  takeBlend(before: World, after: World, id: EntityId, amount: number): void {
+    const there = after.slotOf(id);
+    if (there === undefined) return;
+    this.take(after, there);
+    if (amount !== 1 && before !== after)
+      this.mixEntity(before, this.slots.get(id)!, amount);
+  }
+
+  private mixEntity(before: World, slot: number, amount: number): void {
+    const old = before.slotOf(this.ids.array[slot]);
+    if (old === undefined || before.jumps.array[old] !== this.jumps.array[slot])
+      return;
+    this.stores.forEach((store, index) => {
+      if (
+        store.has?.array[slot] === 1 &&
+        before.stores[index].has!.array[old] === 1
+      )
+        this.mixRow(before, index, slot, old, amount);
+    });
+  }
+
+  private mixRow(
+    before: World,
+    storeIndex: number,
+    slot: number,
+    oldSlot: number,
+    amount: number,
+  ): void {
+    const { fields } = this.stores[storeIndex];
+    const oldFields = before.stores[storeIndex].fields;
+    for (let index = 0; index < fields.length; index += 1) {
+      const { columns } = fields[index];
+      for (let part = 0; part < columns.length; part += 1)
+        if (columns[part].blend !== "step")
+          mix(
+            columns[part],
+            oldFields[index].columns[part],
+            slot,
+            oldSlot,
+            amount,
+          );
+    }
   }
 
   /** A number that two worlds share exactly when they hold the same things. */
@@ -434,7 +572,8 @@ export class World implements RuleWorld {
     }
   }
 
-  private place(id: EntityId): number {
+  /** Makes room for an entity by the id it has. It carries nothing yet. */
+  place(id: EntityId): number {
     if (this.count === this.capacity) this.resize(this.capacity * 2);
     const slot = this.ids.array.indexOf(0);
     this.ids.array[slot] = id;
@@ -456,7 +595,12 @@ export class World implements RuleWorld {
       const old = before[index];
       column.array.set(old.subarray(0, column.array.length));
     });
-    this.capacity = capacity;
+    this.slotsMade = capacity;
+  }
+
+  /** Slots the world has room for before it grows. */
+  get capacity(): number {
+    return this.slotsMade;
   }
 }
 

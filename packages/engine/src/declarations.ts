@@ -124,7 +124,7 @@ export type Initial<C extends Component> = {
 export interface Prefab<C extends Component = Component> {
   readonly type: "prefab";
   readonly name: string;
-  readonly components: readonly C[];
+  readonly components: readonly Component[];
   readonly initial: Initial<C>;
 }
 

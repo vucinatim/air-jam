@@ -22,7 +22,7 @@ const seated = (...names: string[]): Player[] =>
     leader: index === 0,
   }));
 
-const options = { seed: 7, secret: 11 };
+const options = { seed: 7, secret: "ab".repeat(32) };
 
 const right = { move: { x: 1, y: 0 }, hit: false };
 const hitting = { move: { x: 0, y: 0 }, hit: true };

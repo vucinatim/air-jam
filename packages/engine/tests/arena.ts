@@ -11,6 +11,7 @@ import {
   int,
   oneOf,
   plain,
+  position2,
   prefab,
   refuse,
   rule,
@@ -27,7 +28,10 @@ export const controls = defineAirJamInput({
   hit: button("pressed"),
 });
 
-export const Body = component("body", { position: vec2(), velocity: vec2() });
+export const Body = component("body", {
+  position: position2(),
+  velocity: vec2(),
+});
 export const Fighter = component("fighter", {
   health: int(3),
   team: oneOf("none", "red", "blue"),

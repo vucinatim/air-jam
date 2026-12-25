@@ -1,4 +1,4 @@
-import { chanceAt } from "./chance";
+import { secretChance } from "./chance";
 import type { Command, Sender } from "./declarations";
 import type { PlayerId } from "./fields";
 import type { Game } from "./game";
@@ -11,7 +11,8 @@ import {
   runSystems,
   type Happening,
 } from "./step";
-import { World, type Player } from "./world";
+import { PastWorlds, SNAPSHOT_STEPS } from "./view";
+import { World, type Player, type ReadWorld } from "./world";
 
 /** A command as it arrived; `from` is stamped by the room, never by the sender. */
 export interface SentCommand {
@@ -26,6 +27,11 @@ export interface StepArrivals {
   readonly players?: readonly Player[];
   /** Each player's controls for this step; at rest when left out. */
   readonly controls?: ReadonlyMap<PlayerId, StepControls>;
+  /**
+   * The step each player's screen was showing of everyone else when they
+   * acted, with its fraction; the present when left out.
+   */
+  readonly seen?: ReadonlyMap<PlayerId, number>;
   readonly commands?: readonly SentCommand[];
 }
 
@@ -44,11 +50,23 @@ export interface StepResult {
 export interface MatchOptions {
   /** Known to every machine; systems draw their chance from it. */
   readonly seed: number;
-  /** Known only where the match is decided; rules and commands draw from it. */
-  readonly secret: number;
+  /**
+   * 32 random bytes in hexadecimal, drawn fresh for each match and known only
+   * where it is decided; rules and commands draw their chance from it.
+   */
+  readonly secret: string;
 }
 
 const COMMAND_CHANCE = 0x10000;
+/**
+ * How far back an aim is judged. A player whose connection is worse than that
+ * has to lead their target, rather than others being hit long after they left.
+ */
+const MAX_REWIND_STEPS = 45;
+
+/** The controls of a player who touches nothing. */
+export const controlsAtRest = (game: Game): StepControls =>
+  new ControlSampler(game.input).sample(completeInputState(game.input, {}));
 
 /**
  * One match of a game: a world and the steps that move it. It holds no clock
@@ -56,6 +74,8 @@ const COMMAND_CHANCE = 0x10000;
  */
 export class Match {
   readonly world: World;
+  /** The world at the steps snapshots are taken of, for a second and more back. */
+  readonly past: PastWorlds;
   /** The error that ended the match, or null. The world stays as it was before that step. */
   broken: GameFault | null = null;
 
@@ -63,6 +83,7 @@ export class Match {
   private readonly beforeCommand: World;
   private readonly atRest: StepControls;
   private readonly recorder: Recorder;
+  private readonly views = new Map<PlayerId, World>();
 
   constructor(
     readonly game: Game,
@@ -71,9 +92,8 @@ export class Match {
     this.world = new World(game);
     this.before = new World(game);
     this.beforeCommand = new World(game);
-    this.atRest = new ControlSampler(game.input).sample(
-      completeInputState(game.input, {}),
-    );
+    this.past = new PastWorlds(game);
+    this.atRest = controlsAtRest(game);
     this.recorder = new Recorder(game, options);
   }
 
@@ -90,15 +110,18 @@ export class Match {
       const answers = (arrivals.commands ?? []).map((sent, index) =>
         this.answer(sent, index, happenings, faults),
       );
+      for (const view of this.views.values()) view.tick = -1;
       runSystems(game, {
         world,
-        ...this.options,
+        seed: this.options.seed,
+        secret: this.options.secret,
         controls: (player) =>
           (player === null ? undefined : arrivals.controls?.get(player)) ??
           this.atRest,
-        seen: () => world,
-        emit: createEmit(world.tick, happenings),
+        seen: (player) => this.seenBy(player, arrivals),
+        happenings,
       });
+      if (world.tick % SNAPSHOT_STEPS === 0) this.past.keep(world);
       return { happenings, answers, faults };
     } catch (error) {
       if (!(error instanceof GameFault)) throw error;
@@ -111,6 +134,26 @@ export class Match {
   /** What reached the match so far; `replay` plays it again exactly. */
   recording(): Recording {
     return this.recorder.recording(this.world);
+  }
+
+  /** Everyone else as the player's screen showed them, and the player's own as they are. */
+  private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
+    const tick = player === null ? undefined : seen?.get(player);
+    if (player === null || tick === undefined || this.past.newest === null)
+      return this.world;
+    const view = this.views.get(player) ?? new World(this.game);
+    this.views.set(player, view);
+    if (view.tick !== this.world.tick) {
+      this.past.show(view, Math.max(tick, this.world.tick - MAX_REWIND_STEPS));
+      view.tick = this.world.tick;
+      view.takeFacts(this.world);
+    }
+    for (const slot of [...view.living()])
+      if (view.owners.array[slot] === player) view.removeAt(slot);
+    view.sweep();
+    for (const slot of this.world.living())
+      if (this.world.owners.array[slot] === player) view.take(this.world, slot);
+    return view;
   }
 
   private answer(
@@ -135,7 +178,7 @@ export class Match {
         world,
         from: sent.from,
         payload: payload.data as never,
-        random: chanceAt(
+        random: secretChance(
           this.options.secret,
           world.tick,
           COMMAND_CHANCE + index,

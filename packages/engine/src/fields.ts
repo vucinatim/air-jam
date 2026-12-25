@@ -16,7 +16,13 @@ export type FieldSpec =
   | { kind: "flag"; initial: boolean }
   | { kind: "choice"; options: readonly string[]; initial: string }
   | { kind: "reference" }
-  | { kind: "vector"; axes: readonly string[]; initial: Vec2 | Vec3 }
+  | {
+      kind: "vector";
+      axes: readonly string[];
+      initial: Vec2 | Vec3;
+      /** Whether it says where the entity is. */
+      place: boolean;
+    }
   | { kind: "plain"; schema: z.ZodType; initial: unknown };
 
 declare const fieldValue: unique symbol;
@@ -53,10 +59,41 @@ export const oneOf = <const Options extends readonly [string, ...string[]]>(
 ) => field<Options[number]>({ kind: "choice", options, initial: options[0] });
 
 export const vec2 = (x = 0, y = 0) =>
-  field<Vec2>({ kind: "vector", axes: ["x", "y"], initial: { x, y } });
+  field<Vec2>({
+    kind: "vector",
+    axes: ["x", "y"],
+    initial: { x, y },
+    place: false,
+  });
 
 export const vec3 = (x = 0, y = 0, z = 0) =>
-  field<Vec3>({ kind: "vector", axes: ["x", "y", "z"], initial: { x, y, z } });
+  field<Vec3>({
+    kind: "vector",
+    axes: ["x", "y", "z"],
+    initial: { x, y, z },
+    place: false,
+  });
+
+/**
+ * Where an entity is. The engine reads it to know what is near a player: a
+ * ball beside them answers at once, one beside a rival moves with the rival.
+ */
+export const position2 = (x = 0, y = 0) =>
+  field<Vec2>({
+    kind: "vector",
+    axes: ["x", "y"],
+    initial: { x, y },
+    place: true,
+  });
+
+/** Where an entity is, in three dimensions; see `position2`. */
+export const position3 = (x = 0, y = 0, z = 0) =>
+  field<Vec3>({
+    kind: "vector",
+    axes: ["x", "y", "z"],
+    initial: { x, y, z },
+    place: true,
+  });
 
 /** A player, or null. */
 export const player = () => field<PlayerId | null>({ kind: "reference" });

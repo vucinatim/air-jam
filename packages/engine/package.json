@@ -20,9 +20,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./input": "./src/input.ts",
-    "./play": "./src/play.ts"
+    "./play": "./src/play.ts",
+    "./net/authority": "./src/net/authority.ts",
+    "./net/client": "./src/net/client.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
+    "feel": "tsx tools/feel.ts",
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit"
   },
@@ -30,6 +34,8 @@
     "zod": "^4.2.1"
   },
   "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "vitest": "^3.2.4"
   }

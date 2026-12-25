@@ -94,6 +94,16 @@ const freeze = (value: unknown): unknown => {
   return value;
 };
 
+/** Notes which entities change while someone is watching. */
+export class Touches {
+  watching = false;
+  readonly slots = new Set<number>();
+
+  note(slot: number): void {
+    if (this.watching) this.slots.add(slot);
+  }
+}
+
 /** What a row reads and writes: its slot in the columns of its component. */
 class Slot {
   constructor(readonly slot: number) {}
@@ -122,9 +132,21 @@ const defineAccessors = (
   });
 };
 
+const writeCell = (
+  column: Column,
+  slot: number,
+  value: number,
+  touches: Touches,
+): void => {
+  const before = column.array[slot];
+  column.array[slot] = value;
+  if (column.array[slot] !== before) touches.note(slot);
+};
+
 const vectorAccessor = (
   { spec, columns }: StoredField,
   path: string,
+  touches: Touches,
 ): Accessor => {
   const axes = (spec as Extract<FieldSpec, { kind: "vector" }>).axes;
   class Vector extends Slot {}
@@ -141,7 +163,7 @@ const vectorAccessor = (
               return column.array[this.slot];
             },
             set(value: unknown) {
-              column.array[this.slot] = finite(value, partPath);
+              writeCell(column, this.slot, finite(value, partPath), touches);
             },
           } satisfies Accessor,
         ];
@@ -158,12 +180,16 @@ const vectorAccessor = (
         finite(value[axis as keyof Vec3], `${path}.${axis}`),
       );
       for (let index = 0; index < parts.length; index += 1)
-        columns[index].array[this.slot] = parts[index];
+        writeCell(columns[index], this.slot, parts[index], touches);
     },
   };
 };
 
-const accessorOf = (stored: StoredField, path: string): Accessor => {
+const accessorOf = (
+  stored: StoredField,
+  path: string,
+  touches: Touches,
+): Accessor => {
   const { spec, columns } = stored;
   const [column] = columns;
   switch (spec.kind) {
@@ -176,7 +202,7 @@ const accessorOf = (stored: StoredField, path: string): Accessor => {
           const number = finite(value, path);
           if (spec.whole && number !== (number | 0))
             throw new Error(`${path} takes a whole number, not ${number}.`);
-          column.array[this.slot] = number;
+          writeCell(column, this.slot, number, touches);
         },
       };
     case "flag":
@@ -185,7 +211,7 @@ const accessorOf = (stored: StoredField, path: string): Accessor => {
           return column.array[this.slot] === 1;
         },
         set(value: unknown) {
-          column.array[this.slot] = value ? 1 : 0;
+          writeCell(column, this.slot, value ? 1 : 0, touches);
         },
       };
     case "choice":
@@ -199,7 +225,7 @@ const accessorOf = (stored: StoredField, path: string): Accessor => {
             throw new Error(
               `${path} is one of ${spec.options.join(", ")}, not ${String(value)}.`,
             );
-          column.array[this.slot] = index;
+          writeCell(column, this.slot, index, touches);
         },
       };
     case "reference":
@@ -208,11 +234,16 @@ const accessorOf = (stored: StoredField, path: string): Accessor => {
           return column.array[this.slot] || null;
         },
         set(value: unknown) {
-          column.array[this.slot] = value === null ? 0 : finite(value, path);
+          writeCell(
+            column,
+            this.slot,
+            value === null ? 0 : finite(value, path),
+            touches,
+          );
         },
       };
     case "vector":
-      return vectorAccessor(stored, path);
+      return vectorAccessor(stored, path, touches);
     case "plain":
       return {
         get() {
@@ -220,6 +251,7 @@ const accessorOf = (stored: StoredField, path: string): Accessor => {
         },
         set(value: unknown) {
           stored.plain[this.slot] = freeze(spec.schema.parse(value));
+          touches.note(this.slot);
         },
       };
   }
@@ -234,7 +266,12 @@ export class RowStore {
   private readonly rows: Slot[] = [];
   private readonly Row: new (slot: number) => Slot;
 
-  constructor(readonly declaration: Component | Facts) {
+  constructor(
+    readonly declaration: Component | Facts,
+    touches: Touches,
+  ) {
+    // Facts belong to no entity, so nobody watches them.
+    if (declaration.type === "facts") touches = new Touches();
     const single = declaration.type === "facts";
     this.name = declaration.name;
     this.has = single ? null : createColumn("u8");
@@ -252,7 +289,7 @@ export class RowStore {
       Object.fromEntries(
         this.fields.map((stored) => [
           stored.name,
-          accessorOf(stored, `${this.name}.${stored.name}`),
+          accessorOf(stored, `${this.name}.${stored.name}`, touches),
         ]),
       ),
     );
@@ -286,3 +323,17 @@ export class RowStore {
       }
   }
 }
+
+/** Whether two worlds hold different values in a field. */
+export const fieldDiffers = (
+  one: StoredField,
+  slot: number,
+  other: StoredField,
+  otherSlot: number,
+): boolean =>
+  one.spec.kind === "plain"
+    ? one.plain[slot] !== other.plain[otherSlot]
+    : one.columns.some(
+        (column, index) =>
+          !Object.is(column.array[slot], other.columns[index].array[otherSlot]),
+      );

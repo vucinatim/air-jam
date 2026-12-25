@@ -12,6 +12,8 @@ import type { Happening } from "./step";
 import { World, type Player, type ReadWorld } from "./world";
 
 export type SessionStatus =
+  /** Waiting to hear from the match for the first time. */
+  | { readonly phase: "joining" }
   | { readonly phase: "playing" }
   /** The game's own code broke; the last good world stays readable. */
   | { readonly phase: "broken"; readonly reason: string };
@@ -42,6 +44,8 @@ export interface LocalSession extends Session {
 }
 
 const MAX_STEPS_PER_FRAME = 5;
+/** Everything runs on the one machine that plays, so nothing can be kept from it. */
+const NOBODY_TO_HIDE_FROM = "0".repeat(64);
 
 /** Plays a match on this machine alone, deciding everything here. */
 export const playLocally = (
@@ -56,7 +60,7 @@ export const playLocally = (
   },
 ): LocalSession => {
   const me = 1;
-  const match = new Match(game, { seed, secret: seed ^ 0x5bd1e995 });
+  const match = new Match(game, { seed, secret: NOBODY_TO_HIDE_FROM });
   const before = new World(game);
   const shown = new World(game);
   const seats = players.map(

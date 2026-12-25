@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import { replay } from "../src/index";
+import {
+  networkProfiles,
+  pretendMatch,
+  type Bot,
+  type NetworkProfile,
+} from "../src/testing";
+import * as cards from "./arena";
+import {
+  ballArena,
+  ballChaser,
+  BallMark,
+  Body,
+  Fighter,
+  Hit,
+} from "./ball-arena";
+
+const still: Bot = () => ({});
+
+/** The largest change of a drawn step, frame to frame, by what was drawn. */
+const roughest = (network: NetworkProfile, seed: number) => {
+  const match = pretendMatch(ballArena, {
+    bots: [ballChaser(), ballChaser()],
+    network,
+    seed,
+  });
+  match.play(4);
+  const last = new Map<
+    number,
+    { x: number; y: number; dx: number; dy: number }
+  >();
+  const worst = { own: 0, rival: 0, ball: 0 };
+  match.play(8, ({ player, client }) => {
+    if (player !== 1) return;
+    for (const { id, owner, body } of client.world.each(Body)) {
+      const { x, y } = body.position;
+      const before = last.get(id);
+      const dx = before ? x - before.x : 0;
+      const dy = before ? y - before.y : 0;
+      const kind =
+        owner === null ? "ball" : owner === client.me ? "own" : "rival";
+      if (before)
+        worst[kind] = Math.max(
+          worst[kind],
+          Math.hypot(dx - before.dx, dy - before.dy),
+        );
+      last.set(id, { x, y, dx, dy });
+    }
+  });
+  return worst;
+};
+
+/** Follows the rival as drawn and strikes whenever they are in reach on this screen. */
+const hunter = (): Bot => {
+  let hits = 0;
+  let struckAt = 0;
+  return ({ session, now }) => {
+    const fighters = session.world.each(Body, Fighter);
+    const me = fighters.find(({ owner }) => owner === session.me);
+    const rival = fighters.find(({ owner }) => owner !== session.me);
+    if (!me || !rival) return {};
+    const x = rival.body.position.x - me.body.position.x;
+    const y = rival.body.position.y - me.body.position.y;
+    const distance = Math.hypot(x, y) || 1;
+    if (distance < 1.7 && now - struckAt > 450) {
+      hits += 1;
+      struckAt = now;
+    }
+    const aim = { x: x / distance, y: y / distance };
+    return { move: aim, aim, hit: { down: false, presses: hits } };
+  };
+};
+
+const wanderer = (): Bot => {
+  let until = 0;
+  let move = { x: 1, y: 0 };
+  return ({ now, random }) => {
+    if (now > until) {
+      until = now + 300 + random() * 600;
+      const angle = random() * Math.PI * 2;
+      move = { x: Math.cos(angle), y: Math.sin(angle) };
+    }
+    return { move };
+  };
+};
+
+describe("an online match", () => {
+  // A dash changes a drawn step by 24 / 60 and turning round adds 16 / 60;
+  // anything rougher was not the game but the network showing through.
+  it.each([
+    ["far", networkProfiles.far],
+    ["bad", networkProfiles.bad],
+    ["bad, dropping packets", networkProfiles.badPackets],
+  ])(
+    "draws nothing rougher than the game itself moves on a %s line",
+    (_name, network) => {
+      const worst = roughest(network, 5);
+      expect(worst.own).toBeLessThan(0.67);
+      expect(worst.rival).toBeLessThan(0.67);
+      // The ball also slides between two moments as rivals take turns nearest it.
+      expect(worst.ball).toBeLessThan(1.2);
+    },
+  );
+
+  it("lets a resting ball answer at once, however far the authority is", () => {
+    const walker: Bot = ({ session, now }) => {
+      const me = session.world
+        .each(Body, Fighter)
+        .find(({ owner }) => owner === session.me);
+      const [ball] = session.world.each(Body, BallMark);
+      if (!me || !ball || now < 4000) return {};
+      const x = ball.body.position.x - me.body.position.x;
+      const y = ball.body.position.y - me.body.position.y;
+      const distance = Math.hypot(x, y);
+      return { move: { x: x / distance, y: y / distance } };
+    };
+    const match = pretendMatch(ballArena, {
+      bots: [walker, still],
+      network: networkProfiles.bad,
+      seed: 3,
+    });
+    let touchedAt = Number.POSITIVE_INFINITY;
+    let movedAt = Number.POSITIVE_INFINITY;
+    match.play(8, ({ player, client, now }) => {
+      const me = client.world
+        .each(Body, Fighter)
+        .find(({ owner }) => owner === 1);
+      const [ball] = client.world.each(Body, BallMark);
+      if (player !== 1 || !me || !ball) return;
+      const { x, y } = ball.body.position;
+      if (Math.hypot(x - me.body.position.x, y - me.body.position.y) < 1.56)
+        touchedAt = Math.min(touchedAt, now);
+      if (Math.hypot(x, y) > 0.02) movedAt = Math.min(movedAt, now);
+    });
+    expect(movedAt - touchedAt).toBeLessThan(40);
+  });
+
+  it("counts the hits an attacker saw land on a bad line, and tells each once", () => {
+    const match = pretendMatch(ballArena, {
+      bots: [hunter(), wanderer()],
+      network: networkProfiles.bad,
+      seed: 9,
+    });
+    let seen = 0;
+    let felt = 0;
+    match.clients.get(1)!.on(Hit, () => (seen += 1));
+    match.clients.get(2)!.on(Hit, () => (felt += 1));
+    let health = 0;
+    match.play(14, ({ client }) => {
+      const rival = client.world.each(Fighter).find(({ owner }) => owner === 2);
+      health = rival?.fighter.health ?? health;
+    });
+    const landed = match.authority.match.world
+      .each(Fighter)
+      .find(({ owner }) => owner === 2)!;
+    // Health starts at 100, loses 5 a hit and stops at 1.
+    expect(landed.fighter.health).toBe(1);
+    expect(health).toBe(1);
+    expect(seen).toBeGreaterThan(20);
+    expect(Math.abs(seen - felt)).toBeLessThanOrEqual(2);
+    // What the attacker saw is part of the recording, so it replays as judged.
+    const decided = match.authority.match;
+    expect(replay(ballArena, decided.recording()).world.hash()).toBe(
+      decided.world.hash(),
+    );
+  });
+
+  it("answers commands and never sends a player what they may not know", async () => {
+    const match = pretendMatch(cards.arena, {
+      bots: [still, still],
+      network: networkProfiles.badPackets,
+      seed: 4,
+    });
+    match.play(1);
+    const [ana, bor] = [match.clients.get(1)!, match.clients.get(2)!];
+    const answers = Promise.all([
+      ana.send(cards.joinTeam, { team: "red" }),
+      bor.send(cards.start, {}),
+      ana.send(cards.start, {}),
+    ]);
+    match.play(1);
+    expect((await answers).map(({ accepted }) => accepted)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(bor.world.facts(cards.Match).phase).toBe("playing");
+
+    const [truth, known] = [match.authority.match.world, bor.world].map(
+      (world) =>
+        JSON.parse(JSON.stringify(world)) as {
+          facts: { deck: { cards: string[] } };
+          entities: { owner: number; hand?: { cards: string[] } }[];
+        },
+    );
+    expect(truth.entities.map(({ hand }) => hand?.cards.length)).toEqual([
+      1, 1,
+    ]);
+    expect(known.entities[0].hand).toBeUndefined();
+    expect(known.entities[1].hand).toEqual(truth.entities[1].hand);
+    expect(truth.facts.deck.cards).toHaveLength(2);
+    // Never told, so it still stands where the declaration starts it.
+    expect(known.facts.deck.cards).toHaveLength(4);
+  });
+
+  it("carries a crowd whose first snapshot is larger than any message before", () => {
+    const match = pretendMatch(ballArena, {
+      bots: Array.from({ length: 30 }, () => still),
+      network: networkProfiles.good,
+      seed: 2,
+    });
+    match.play(0.4);
+    expect(match.clients.get(30)!.world.each(Fighter)).toHaveLength(30);
+  });
+});

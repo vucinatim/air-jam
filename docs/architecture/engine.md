@@ -37,6 +37,9 @@ machine runs only part of each step.
 In a system, `seen` is the world as the acting player saw it and `world` is the
 world as it is. Aim is judged by the first, a dodge by the second.
 
+Removing another player's entity in a system is a guess nobody is shown: their
+machine and this one draw it until the authority agrees.
+
 ## Commands
 
 A command declares what it accepts and who may send it, and both are required.
@@ -49,8 +52,50 @@ whose code throws, leaves the world untouched and everybody else playing.
 and holds no clock. Those arrivals are its recording, and `replay` plays them
 again and compares the worlds, refusing a game that keeps something outside. A
 step that throws ends the match at the last good world, and the recording leads
-back to the error.
+back to the error. The secret behind rules' chance is 32 random bytes the host
+draws for each match, and the stream drawn from it does not give it away.
 
 `playLocally` from `@air-jam/engine/play` runs a match on one machine behind the
 `Session` a screen talks to. A screen calls `frame` and draws `world`, which is
 smooth between steps.
+
+## Online
+
+`Authority` decides a match and `Client` is one player's `Session` to it. Both
+are plain programs: a host gives them the time, a `Link` to send on and the
+messages that arrive. Everything either side says is said again until the other
+confirms it, so the same messages work on a WebSocket and on a connection that
+drops them.
+
+**Controls** travel stamped with their step, ahead of the authority by as much as
+the worst recent delay asked for. The authority reports how early they came. When
+they come too late it holds on to what was held, and a press that missed its step
+counts at the next.
+
+**Snapshots** go out every second step as the difference from the last one the
+player confirmed, and hold only what that player may know.
+
+**Guessing.** The client steps its player's own entities at once. When a snapshot
+disagrees, it starts over from the snapshot and takes every step since again. The
+world is corrected at once; the picture keeps its place and motion and bends over
+a fifth of a second towards what is right.
+
+**Everyone else** is drawn a little in the past, between two snapshots that both
+arrived. `seen` on the authority is that same moment, for up to three quarters of a
+second back.
+
+**What nobody owns**, such as a ball, stands between two moments: the player is
+drawn now and a rival a little in the past. So the ball has a moment of its own.
+It is now while it is nearest the player, which is why it answers a touch at once,
+and the rival's while it is nearest a rival, so nobody is seen kicking a ball that
+already left. In between it slides. This needs to know where entities are, which
+is what `position2` and `position3` say. An entity without one joins the player's
+moment when their systems change it.
+
+## Measuring feel
+
+`pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one
+process and no real time, over a network that delays, loses and, as a WebSocket
+does, holds everything back behind one lost packet.
+`pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
+line, worst moments included.

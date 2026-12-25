@@ -31,6 +31,8 @@ export {
   oneOf,
   plain,
   player,
+  position2,
+  position3,
   vec2,
   vec3,
   type EntityId,

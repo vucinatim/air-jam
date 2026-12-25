@@ -14,6 +14,8 @@ interface RecordedStep {
   readonly players?: readonly Player[];
   /** Controls that differ from the step before; null when a player's are at rest again. */
   readonly controls?: Readonly<Record<PlayerId, StepControls | null>>;
+  /** The step each player saw of the others when they acted, as `StepArrivals` has it. */
+  readonly seen?: Readonly<Record<PlayerId, number>>;
   readonly commands?: readonly SentCommand[];
 }
 
@@ -45,7 +47,10 @@ export class Recorder {
     private readonly options: MatchOptions,
   ) {}
 
-  record(tick: number, { players, controls, commands }: StepArrivals): void {
+  record(
+    tick: number,
+    { players, controls, seen, commands }: StepArrivals,
+  ): void {
     this.ticks = tick;
     const changed: Record<PlayerId, StepControls | null> = {};
     for (const [player, values] of controls ?? []) {
@@ -64,6 +69,7 @@ export class Recorder {
       tick,
       ...(players && { players }),
       ...(Object.keys(changed).length > 0 && { controls: changed }),
+      ...(seen?.size && { seen: Object.fromEntries(seen) }),
       ...(commands?.length && { commands: kept(commands) }),
     };
     if (Object.keys(step).length > 1) this.steps.push(step);
@@ -109,6 +115,14 @@ export const replay = (game: Game, recording: Recording): Match => {
       players: recorded?.players,
       commands: recorded?.commands,
       controls,
+      ...(recorded?.seen && {
+        seen: new Map(
+          Object.entries(recorded.seen).map(([player, seen]) => [
+            Number(player),
+            seen,
+          ]),
+        ),
+      }),
     });
   }
   if (match.world.hash() !== recording.hash)
