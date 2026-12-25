@@ -223,18 +223,15 @@ export class HostRuntime {
   /** The last room ended with players in it; they need this one's code. */
   private renewed = false;
   private releaseRoom: (() => void) | null = null;
-  /** Takes a channel back from the room's copy; false when the game no longer reads it. */
-  /**
-   * Each player's controls as first heard since the match began to wait for
-   * its people; null while it does not wait.
-   */
+  /** Set while a match waits for its people. */
   private waiting: {
     readonly since: number;
-    /** Where each phone's controls rest. */
+    /** Each player's controls as first heard since; only a change is somebody there. */
     readonly resting: Map<SeatId, string>;
   } | null = null;
   /** Runs while a match under way has nobody at it. */
   private deserted: ReturnType<typeof setTimeout> | null = null;
+  /** Takes a channel back from the room's copy; false when the game no longer reads it. */
   private readonly restorers = new Map<
     string,
     (copy: ChannelCopy) => boolean
