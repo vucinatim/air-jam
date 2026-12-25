@@ -61,13 +61,22 @@ const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
     ? { ...notice, detail: reason }
     : notice;
 
+/** With no code to scan, the screen itself is the only way on. */
+const withoutCode = (notice: RoomNotice): RoomNotice =>
+  notice.situation.kind === "renewed"
+    ? { ...notice, detail: "Press any key to go on." }
+    : notice;
+
 /** The room's own words over a game's screen. */
 export const ScreenNotice = (): JSX.Element => {
   const [embedded] = useState(() => readEmbeddedHostChildSession() !== null);
   const situation = spokenHere(useRoomNotice(), embedded);
-  const { joinUrl, roomId, lastError, resumeRuntime } = useAirJamHost();
-  const notice =
+  const { joinUrl, joinUrlStatus, roomId, lastError, resumeRuntime } =
+    useAirJamHost();
+  const said =
     situation && lastError ? withReason(situation, lastError) : situation;
+  const notice =
+    said && joinUrlStatus === "unavailable" ? withoutCode(said) : said;
   const renewed = notice?.situation.kind === "renewed";
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
