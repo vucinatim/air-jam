@@ -4,6 +4,7 @@ import type { Practice } from "@air-jam/engine/testing";
 import { useState } from "react";
 import { RINGER, ROUND } from "../game/tuning";
 import { Ringer, Round } from "../game/world";
+import type { LineWatch } from "../line-watch";
 import type { Way } from "../seat";
 import { seatColors } from "../view/palette";
 import { LineStrip } from "./line-strip";
@@ -15,6 +16,8 @@ interface HudProps {
   readonly way: Way;
   /** The line in between, when there is one to spoil. */
   readonly practice: Practice | null;
+  /** How this player's own line is, known here before the match hears of it. */
+  readonly watch: LineWatch;
   readonly onQuiet: (quiet: boolean) => void;
 }
 
@@ -23,9 +26,10 @@ const count = (amount: number) => Array.from({ length: amount }, (_, i) => i);
 const Side = ({
   session,
   beat,
+  watch,
   player,
   right,
-}: Pick<HudProps, "session" | "beat"> & {
+}: Pick<HudProps, "session" | "beat" | "watch"> & {
   player: PlayerId;
   right: boolean;
 }) => {
@@ -33,9 +37,13 @@ const Side = ({
     session.world.each(Ringer).find(({ owner }) => owner === player);
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
   const wins = useWatched(beat, () => mine()?.ringer.wins ?? 0);
+  const own = useWatched(beat, () => session.me) === player;
+  const slow = useWatched(
+    beat,
+    () => (own ? watch.slow : mine()?.ringer.slowLine) ?? false,
+  );
   const colors = seatColors(player);
-  const name =
-    useWatched(beat, () => session.me) === player ? "You" : colors.name;
+  const name = own ? "You" : colors.name;
   return (
     <section
       className={`flex flex-col gap-2 ${right ? "items-end" : "items-start"}`}
@@ -74,6 +82,30 @@ const Side = ({
           </span>
         ))}
       </div>
+      <p
+        role="status"
+        className={`flex items-center gap-2 rounded-full px-3 py-1 transition duration-300 ${right ? "flex-row-reverse" : ""} ${slow ? "bg-ink/70" : "-translate-y-1 opacity-0"}`}
+      >
+        {slow && (
+          <>
+            <span
+              aria-hidden
+              className={`flex gap-1 ${right ? "flex-row-reverse" : ""}`}
+            >
+              {count(3).map((index) => (
+                <span
+                  key={index}
+                  className="late bg-gold size-1.5 rounded-full"
+                  style={{ animationDelay: `${index * 200}ms` }}
+                />
+              ))}
+            </span>
+            {own
+              ? "Slow connection. It’s the line, not you"
+              : "Slow connection on their side"}
+          </>
+        )}
+      </p>
     </section>
   );
 };
@@ -170,7 +202,14 @@ const Invitation = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
   );
 };
 
-export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
+export const Hud = ({
+  session,
+  beat,
+  way,
+  practice,
+  watch,
+  onQuiet,
+}: HudProps) => {
   const [quiet, setQuiet] = useState(false);
   const [spoiling, setSpoiling] = useState(false);
   const trouble = useWatched(beat, () => troubleOf(session.status));
@@ -189,6 +228,7 @@ export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
               key={id}
               session={session}
               beat={beat}
+              watch={watch}
               player={Number(id)}
               right={index % 2 === 1}
             />

@@ -1,4 +1,5 @@
 import { joinMatch, newSeatKey } from "@air-jam/engine/join";
+import type { ClientReport } from "@air-jam/engine/net/client";
 import { playLocally, type Session } from "@air-jam/engine/play";
 import { practiceOnline, type Practice } from "@air-jam/engine/testing";
 import { createBot } from "./game/bot";
@@ -12,6 +13,8 @@ export interface Seat {
   readonly session: Session;
   /** The line in between, when it is a pretend one that can be spoiled. */
   readonly practice: Practice | null;
+  /** How the line to the match is doing; none where the match is decided here. */
+  readonly report: ClientReport | null;
 }
 
 const ROOM_LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -52,26 +55,25 @@ export const takeSeat = (): Seat => {
   const seed = Date.now() >>> 0;
   if (asked.has("friend")) {
     const room = roomOf(asked.get("friend"));
-    return {
-      way: "friend",
-      session: joinMatch(
-        suzu,
-        `${location.origin.replace(/^http/, "ws")}/match/${room}`,
-        { name: "Ringer", seat: seatKey(room) },
-      ),
-      practice: null,
-    };
+    const session = joinMatch(
+      suzu,
+      `${location.origin.replace(/^http/, "ws")}/match/${room}`,
+      { name: "Ringer", seat: seatKey(room) },
+    );
+    return { way: "friend", session, practice: null, report: session.report };
   }
   if (asked.has("alone"))
     return {
       way: "alone",
       session: playLocally(suzu, { name: "You", seed }),
       practice: null,
+      report: null,
     };
   const practice = practiceOnline(suzu, {
     bots: [createBot()],
     network: networkOf(FIRST_LINE),
     seed,
   });
-  return { way: "bot", session: practice.session, practice };
+  const { session, report } = practice;
+  return { way: "bot", session, practice, report };
 };

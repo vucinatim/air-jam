@@ -37,8 +37,30 @@ body {
   animation: call 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Three beads that come one after another, as moves do on a slow line. */
+.late {
+  animation: late 1400ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .late {
+    animation: none;
+  }
+}
+
 @utility quiet-button {
   @apply text-paper/85 hover:bg-ink/40 hover:text-paper focus-visible:outline-paper pointer-events-auto cursor-pointer rounded-full px-4 py-2 text-base whitespace-nowrap transition duration-150 focus-visible:outline-2 active:scale-97;
+}
+
+@keyframes late {
+  0%,
+  70%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
 }
 
 @keyframes call {
