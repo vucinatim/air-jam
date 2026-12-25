@@ -678,6 +678,8 @@ export async function runGameSessionBroker({
     if (!owned || draining || sweeping) return;
     sweeping = true;
     const now = Date.now();
+    // Work under way is activity, however long it takes; idleness counts from its end.
+    if (runs.busy()) lastOperationAt = now;
     const expired = [...sessions].filter(
       ([, lease]) =>
         !lease.cleanupFailure &&

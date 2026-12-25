@@ -555,6 +555,13 @@ export class GameRunOwner {
       };
     return record;
   }
+  /** Work under way, however long it takes: admission, sealing, play or unconfirmed teardown. */
+  busy() {
+    return (
+      this.admissions.size > 0 ||
+      [...this.runs.values()].some((run) => !this.quiescent(run))
+    );
+  }
   list(): AirJamGameRunRecord[] {
     return [...this.runs.values()].map((run) => this.copy(run.record));
   }

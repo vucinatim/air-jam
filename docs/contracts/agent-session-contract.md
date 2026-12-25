@@ -79,7 +79,9 @@ its owner record with file mode 0600 and authenticates every request against its
 instance and secret. Exclusive creation admits only one owner. Shutdown rejects
 new work, drains in-progress opens and disconnects their late controllers.
 Fifteen minutes without a session operation expires that session; one hour is
-the maximum session lifetime. An empty owner exits after five minutes.
+the maximum session lifetime. An empty owner exits after five minutes. A run still
+being admitted, sealed, played or torn down is work, however long it takes;
+the five minutes count from when it ends.
 
 `airjam session status`, `airjam status`, `airjam session stop` and `airjam reset
 local` expose owner inspection and cleanup. Discovery never automatically deletes
