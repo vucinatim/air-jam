@@ -114,7 +114,7 @@ const KEYS = [
   ["Mouse", "aim"],
   ["Click", "strike"],
   ["Space", "dash"],
-  ["E or right click", "sow a seed"],
+  ["E", "sow a seed"],
 ] as const;
 
 const HINTS_FOR_MS = 40_000;
@@ -142,21 +142,30 @@ const troubleOf = (status: SessionStatus): string | null => {
 
 /** The address of this very page is what a friend needs. */
 const Invitation = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"no" | "yes" | "refused">("no");
   const alone = useWatched(beat, () => session.world.players.length < 2);
   if (!alone) return null;
+  const link = `${location.origin}${location.pathname}${location.search}`;
+  const place =
+    "rise bg-ink text-paper pointer-events-auto absolute inset-x-0 top-[73%] mx-auto w-fit rounded-full px-6 py-3 text-lg";
+  // Some browsers keep the clipboard to themselves; the link can still be taken by hand.
+  if (copied === "refused")
+    return <p className={`${place} select-text`}>{link}</p>;
   return (
     <button
       type="button"
-      className="rise bg-ink text-paper hover:bg-ink/85 focus-visible:outline-ink pointer-events-auto absolute inset-x-0 top-[73%] mx-auto w-fit cursor-pointer rounded-full px-6 py-3 text-lg transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-97"
+      className={`${place} hover:bg-ink/85 focus-visible:outline-ink cursor-pointer transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-97`}
       onClick={(event) => {
         event.currentTarget.blur();
-        void navigator.clipboard
-          .writeText(`${location.origin}${location.pathname}${location.search}`)
-          .then(() => setCopied(true));
+        navigator.clipboard.writeText(link).then(
+          () => setCopied("yes"),
+          () => setCopied("refused"),
+        );
       }}
     >
-      {copied ? "Copied. Send it to your friend" : "Copy the link for a friend"}
+      {copied === "yes"
+        ? "Copied. Send it to your friend"
+        : "Copy the link for a friend"}
     </button>
   );
 };
@@ -199,7 +208,7 @@ export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
           <LineStrip practice={practice} beat={beat} />
         ) : (
           <ul
-            className={`bg-ink/55 flex gap-6 rounded-full px-5 py-2 transition-opacity duration-700 ${known ? "opacity-0" : ""}`}
+            className={`bg-ink/55 hidden gap-6 rounded-full px-5 py-2 whitespace-nowrap transition-opacity duration-700 lg:flex ${known ? "opacity-0" : ""}`}
           >
             {KEYS.map(([key, does]) => (
               <li key={key} className="flex items-baseline gap-2">

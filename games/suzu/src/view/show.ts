@@ -22,6 +22,9 @@ import { seedLook } from "./seed-look";
 import type { Sound } from "./sound";
 import type { Stage } from "./stage";
 
+/** Where the rake starts and ends, beyond the field on both sides. */
+const EDGE = 11;
+
 /** Puts a session on the stage. Call the result once per frame, after the session's own. */
 export const showSuzu = (session: Session, stage: Stage, sound: Sound) => {
   const sand = new Sand();
@@ -63,16 +66,25 @@ export const showSuzu = (session: Session, stage: Stage, sound: Sound) => {
   });
   session.on(Slipped, ({ at }) => dust.burst(at, 0.2));
 
-  let raked = -13;
+  // How far the rake has come, and the round it came for.
+  let raked = EDGE;
+  let rakedFor = 0;
   return (dt: number) => {
     const { world } = session;
     const round = world.facts(Round);
-    if (round.phase === "ready") {
-      const reach =
-        -12.5 + 25 * Math.min(1, round.entered / (seconds(ROUND.ready) * 0.55));
-      if (reach < raked) raked = -13;
+    if (round.number !== rakedFor) {
+      rakedFor = round.number;
+      raked = -EDGE;
+    }
+    if (raked < EDGE) {
+      // A picture that stuttered past the raking still finds the sand smooth.
+      const part =
+        round.phase === "ready"
+          ? Math.min(1, round.entered / (seconds(ROUND.ready) * 0.55))
+          : 1;
+      const reach = (part * 2 - 1) * EDGE;
       if (reach > raked) sand.rake(raked, reach);
-      raked = reach;
+      raked = Math.max(raked, reach);
     }
     drawing.frame(dt);
     dust.frame(dt);

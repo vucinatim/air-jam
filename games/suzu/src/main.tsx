@@ -53,20 +53,21 @@ const show = (now: number) => {
 
 /** What a player reads while there is no match to show. */
 const waitingFor = (status: SessionStatus) => {
-  if (status.phase === "refused") return `No seat here: ${status.reason}`;
+  if (status.phase === "refused")
+    return `You can’t join: ${status.reason[0].toLowerCase()}${status.reason.slice(1)}`;
   if (status.phase === "outdated")
     return "The game has changed. Reload the page to play.";
   return way === "friend" ? "Looking for the match" : "Raking the sand";
 };
 
 /** Draws under the cover until frames come quickly, so the first round starts smooth. */
-const warm = { since: 0, quick: 0, done: false };
+const warm = { since: 0, quick: 0, done: false, shown: false };
 const warmUp = (tookMs: number) => {
   const mine = session.world
     .each(Ringer)
     .some(({ owner }) => owner === session.me);
   if (!mine) {
-    cover.say(waitingFor(session.status));
+    cover.say(waitingFor(session.status), session.status.phase === "refused");
     return;
   }
   cover.say("Raking the sand");
@@ -76,7 +77,19 @@ const warmUp = (tookMs: number) => {
   if (warm.quick < 10 && !late) return;
   warm.done = true;
   if (!stage.shows()) return cover.say(NOT_DRAWN);
+  warm.shown = true;
   cover.lift();
+};
+
+const ASK_AGAIN_MS = 1000;
+let askedAt = Number.NEGATIVE_INFINITY;
+/** Says that this player can see the garden, to every match that has not heard it: a lost one starts anew. */
+const sayReady = (now: number) => {
+  const mine = session.world
+    .each(Ringer)
+    .find(({ owner }) => owner === session.me);
+  if (!mine || mine.ringer.ready || now - askedAt < ASK_AGAIN_MS) return;
+  askedAt = now;
   void session.send(ready, {});
 };
 
@@ -89,6 +102,7 @@ const frame = (now: number) => {
   else hands.drive();
   show(now);
   if (!warm.done) warmUp(took);
+  if (warm.shown) sayReady(now);
 };
 requestAnimationFrame(frame);
 
