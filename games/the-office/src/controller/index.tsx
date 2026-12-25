@@ -53,6 +53,7 @@ export function ControllerView() {
     (state) => state.connectionStatus,
   );
   const runtimeState = useAirJamController((state) => state.runtimeState);
+  const awaitsPeople = useAirJamController((state) => state.awaitsPeople);
   const players = useAirJamController((state) => state.players);
 
   const matchPhase = useOfficeMatchPhase();
@@ -103,7 +104,8 @@ export function ControllerView() {
     matchPhase === "playing" &&
     runtimeState === "playing" &&
     connectionStatus === "connected";
-  const showPausedView = matchPhase === "playing" && !showGameplayView;
+  const showPausedView =
+    matchPhase === "playing" && !showGameplayView && !awaitsPeople;
   const lobbyPrimaryHelper = canStartMatch
     ? "Everyone has picked a coworker."
     : !hasCharacterSelection

@@ -126,8 +126,14 @@ step: (sim, { input, players }) => {
 A phone that loses its connection, or is locked, keeps its place while the room
 waits for it to come back (two minutes by default). The game hears at once: the
 player stays in `players` with `connected: false`, and becomes connected again
-when the phone is back. The simulation step also gets `reconnectingPlayerIds`,
-so each game decides whether to wait, let a bot cover or carry on:
+when the phone is back.
+
+Ben's phone locks for a minute, or he takes a call. What does your game do to
+him, and to everybody else? If you decide nothing, it plays on without him: his
+ship drifts, his turn never ends, or his team lets every word through because
+nobody is there to catch one. A fast duel may hold still for him, a quiz may
+stop expecting his answer, and a race may let a bot drive. The simulation step
+gets `reconnectingPlayerIds` for whichever you choose:
 
 ```ts
 step: (sim, { players, reconnectingPlayerIds }) => {
@@ -143,8 +149,9 @@ After the two minutes the place goes free, `onPlayerLeave` runs and somebody
 else can sit down. The room still knows whose place it was: the same phone gets
 its `playerId` back, and its private entry, for as long as the room lives and
 has a free chair. So keep what somebody earned until the match ends, and walking
-back in simply works. Somebody who left on purpose, or was removed, comes back
-as a new player.
+back in simply works. Keep their name beside it: `players` holds only those with
+a place, and the final score still has to say who won the second round. Somebody
+who left on purpose, or was removed, comes back as a new player.
 
 Somebody who takes an old place back and does nothing is not waited for: the
 place goes free as soon as that phone drops again. Doing something is an action
@@ -194,7 +201,8 @@ the match has dropped.
 
 The SDK says so on the screen and gives every phone a Continue button, in the
 Arcade too, so you draw nothing for it, and `useAirJamHost()` says
-`awaitsPeople: true` so that a pause screen of your own can stay away. A moved
+`awaitsPeople: true`, as `useAirJamController()` does on the phone, so that a
+pause screen of your own can stay away. A moved
 control, an action, or a key or touch at the screen goes on as well. A match
 that only agents play never waits. Tell the SDK when a match is under way with `useHostMatchPhase`; a lobby
 never waits.

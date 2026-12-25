@@ -265,10 +265,12 @@ the SDK says it over the screen and the phone: what happened, and whether to
 wait, scan again or press something. In the Arcade, the Arcade says it. Short
 interruptions stay quiet. When a match stopped because nobody was there, the
 SDK offers every phone a Continue button on either page, and a key or a touch at
-the screen goes on too. A pause screen of your own stays away meanwhile:
+the screen goes on too. A pause screen of your own stays away meanwhile, on the
+screen and on the phone:
 
 ```tsx
-const pausedByHand = host.runtimeState === "paused" && !host.awaitsPeople;
+const { runtimeState, awaitsPeople } = useAirJamController(); // or useAirJamHost()
+const pausedByHand = runtimeState === "paused" && !awaitsPeople;
 ```
 
 `useRoomNotice()` gives the same words to a surface that wants to place them
