@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ROOM_LIMITS,
   decodeHostInputFrame,
   type RoomAddress,
   type RoomWireData,
@@ -109,7 +110,7 @@ describe("memory room host", () => {
     const phone = connectTo(rooms, { role: "phone", code: "GAME" });
     phone.receive(phoneHello("phone-key-0000001"));
     host.closed();
-    await clock.advance(59_999);
+    await clock.advance(DEFAULT_ROOM_LIMITS.hostGraceMs - 1);
     expect(phone.closeCodes).toEqual([]);
     await clock.advance(1);
     expect(phone.closeCodes).toEqual([4003]);

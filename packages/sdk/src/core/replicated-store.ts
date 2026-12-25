@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 import { createStore, type StateCreator, type StoreApi } from "zustand/vanilla";
 import { emitAirJamDiagnostic } from "../diagnostics";
+import type { AirJamPlayer } from "../protocol";
 import {
   airJamActionInvocationResultSchema,
   type AirJamActionActor,
@@ -8,7 +9,6 @@ import {
   type AirJamActionInvocationResult,
   type AirJamActionPayload,
 } from "../protocol/actions";
-import type { AirJamPlayer } from "../protocol";
 import { AIRJAM_DEV_LOG_EVENTS } from "../protocol/dev-log-events";
 import type { ChannelCopy, SeatId, StateDocument } from "../room-protocol";
 import type { PublishOptions } from "../room-session/channel-state";

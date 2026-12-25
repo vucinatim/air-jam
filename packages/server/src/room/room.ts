@@ -632,9 +632,7 @@ export class Room {
         (!dropped && this.nextSeatNumber > MAXIMUM_SEAT_NUMBER)
       )
         return this.closeConnection(connection, "full");
-      seat = dropped
-        ? this.returnSeat(dropped, hello)
-        : this.createSeat(hello);
+      seat = dropped ? this.returnSeat(dropped, hello) : this.createSeat(hello);
       resumed = false;
     }
     seat.page = hello.page;
