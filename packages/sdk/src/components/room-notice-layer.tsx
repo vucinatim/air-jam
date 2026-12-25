@@ -39,7 +39,7 @@ const styles = `
 .airjam-notice:not([data-layout=cover]) .airjam-notice-dot{display:none}
 .airjam-notice-title{margin:0;font-size:clamp(1.375rem,3vw,4rem);line-height:1.2;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
 .airjam-notice-detail{max-width:100%;margin:.6em 0 0;overflow-wrap:anywhere;font-size:clamp(1.0625rem,1.6vw,2.125rem);line-height:1.5;color:rgb(255 255 255/.68);text-wrap:balance}
-.airjam-notice[data-layout=card] .airjam-notice-body{padding:clamp(24px,3vw,56px) clamp(32px,4vw,80px)}
+.airjam-notice[data-layout=card] .airjam-notice-body{background:#121217;padding:clamp(24px,3vw,56px) clamp(32px,4vw,80px)}
 .airjam-notice[data-layout=float] .airjam-notice-title{font-size:clamp(1.125rem,1.7vw,2.25rem)}
 .airjam-notice[data-layout=float] .airjam-notice-detail{margin-top:.3em;font-size:clamp(.9375rem,1.25vw,1.625rem)}
 .airjam-notice-action{min-height:52px;margin-top:30px;padding:0 30px;border:0;border-radius:16px;background:#fff;color:#0a0a0c;font:600 1.0625rem/1 inherit;font-family:inherit;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out,background 120ms ease-out}
