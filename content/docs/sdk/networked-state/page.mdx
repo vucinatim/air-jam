@@ -65,7 +65,7 @@ the same authoritative state; it is not a separate RPC or an encrypted channel.
 
 Actions always use this shape on the host:
 
-1. First argument: `ctx` (identity, role, connected players and game time `now`)
+1. First argument: `ctx` (identity, role, `players` and game time `now`)
 2. Second argument: `payload` (either `undefined` or one typed plain-object payload)
 
 Dispatch always goes through the store's `actions`:
@@ -238,10 +238,12 @@ export const HostView = () => {
 7. Never set a networked store's fields from a controller; the next state from the host replaces them.
 8. Use `ctx.actorId` for identity-aware actions (team join, ownership, etc.).
 9. `ctx.actorId` is always the dispatcher identity. If host code dispatches through `store.actions`, then `ctx.actorId` is the host.
-10. Read time as `ctx.now`, never `Date.now()`: it is game time, the simulation's when the game declares one, so headless runs and replays see the same time. Store deadlines in it and let the simulation act on them; phones show what the host writes to the store, such as whole seconds left, because they cannot read the host's clock.
+10. Read time as `ctx.now`, never `Date.now()`: it is game time, the simulation's when the game declares one, so a reloaded screen goes on from it and headless runs and replays see the same time. Store deadlines in it and let the simulation act on them; phones show what the host writes to the store, such as whole seconds left, because they cannot read the host's clock.
 11. If the host intentionally needs to run the same semantic player action as controller `X`, use `store.asPlayer("X")` instead of inventing a target payload for an actor-owned action.
 12. Keep per-frame gameplay input in declared controls, read in simulation steps, not in this store.
-13. For a host-only side effect of an action, such as a sound, use `useHostActionListener(store, listener)`.
+13. Forget a player only once they are gone from `ctx.players`. It holds everyone with a place in the room; a locked phone's player is there with `connected: false` and comes back. During a match, keep even those who are gone: the same phone may [walk back in](/docs/how-it-works/host-system#when-a-phone-drops).
+14. Put what must survive a reload of the screen in a store; see [One room, one run](/docs/how-it-works/host-system#one-room-one-run).
+15. For a host-only side effect of an action, such as a sound, use `useHostActionListener(store, listener)`.
 
 ## Accept And Reject Examples
 
