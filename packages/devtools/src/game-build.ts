@@ -37,6 +37,7 @@ import {
   type ProcessScopeObserver,
 } from "./managed-process-scope.js";
 import { archiveSource } from "./source-archive.js";
+import { pinSourceRepository } from "./source-repository.js";
 import {
   SOURCE_ARCHIVE_LEFT_OUT,
   SOURCE_ARCHIVE_MANIFEST,
@@ -257,6 +258,7 @@ export async function materializeGameBuild(options: {
     await rename(temporary, directory);
     ownedDirectory = directory;
     rootDir = paths(directory).rootDir;
+    await pinSourceRepository(options.projectDir, rootDir);
     const installation = await options.install(rootDir);
     const dependencies = {
       ...(await inspectInstalledDependencies(rootDir, options.projectDir)),

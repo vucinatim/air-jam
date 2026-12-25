@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -183,4 +184,37 @@ test("an oversized current build is refused before evicting recoverable older bu
     "build_cache_too_large",
   );
   expect((await readdir(cache)).sort()).toEqual([current, previous]);
+});
+
+test("Git in the sealed copy answers from the creator's commit but writes only to the copy, and a commit reuses the build", async () => {
+  const options = await fixture();
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  git(options.projectDir, "init", "-q");
+  git(options.projectDir, "add", "-A");
+  git(options.projectDir, "commit", "-qm", "first");
+  git(options.projectDir, "tag", "v1");
+  const config = path.join(options.projectDir, ".git/config");
+  const before = await readFile(config, "utf8");
+  const install = options.install.getMockImplementation()!;
+  options.install.mockImplementationOnce(async (rootDir) => {
+    // What an install script such as husky does.
+    git(rootDir, "config", "core.hooksPath", ".husky");
+    expect(git(rootDir, "describe", "--tags", "--dirty")).toBe("v1");
+    return install(rootDir);
+  });
+  const first = await materializeGameBuild(options);
+  expect(await readFile(config, "utf8")).toBe(before);
+  expect(git(first.rootDir, "config", "core.hooksPath")).toBe(".husky");
+  expect(git(first.rootDir, "rev-parse", "HEAD")).toBe(
+    git(options.projectDir, "rev-parse", "HEAD"),
+  );
+  git(options.projectDir, "commit", "-q", "--allow-empty", "-m", "second");
+  const second = await materializeGameBuild(options);
+  expect(second.reused).toBe(true);
+  expect(options.install).toHaveBeenCalledOnce();
 });

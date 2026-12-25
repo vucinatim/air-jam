@@ -1,6 +1,7 @@
 /**
- * Source identity, and the files Studio recovery preserves, private ones included.
- * What a shareable archive leaves out is isPrivateSourceName's question, never this list's.
+ * The files Studio recovery preserves, private ones included. A game's identity
+ * also leaves out SOURCE_IDENTITY_EXCLUDED_NAMES. What a shareable archive leaves
+ * out is isPrivateSourceName's question, never this list's.
  */
 export const SOURCE_EXCLUDES = [
   "node_modules/",
@@ -42,7 +43,7 @@ export const isDigestOnlySourceFile = (entry: { path: string; size: number }) =>
 // Portable so a fresh container can fingerprint before installing game packages.
 // With "fold" it reads a manifest's entries from stdin and prints their hash,
 // so an archive that omits assets can still be checked against its source hash.
-export const SOURCE_TREE_PROGRAM = `
+const sourceTreeProgram = (namesAnywhere: string) => `
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -50,7 +51,7 @@ const excluded = ${JSON.stringify(SOURCE_EXCLUDES)}.map(value => value.replace(/
 function walk(directory, entries, relative = '') {
   for (const name of fs.readdirSync(directory).sort()) {
     const filename = relative ? relative + '/' + name : name;
-    if (excluded.some(value => filename === value || filename.startsWith(value + '/') || (value === 'node_modules' && name === value))) continue;
+    if (excluded.some(value => filename === value || filename.startsWith(value + '/') || (value === 'node_modules' && name === value))${namesAnywhere}) continue;
     const absolute = path.join(directory, name);
     const stat = fs.lstatSync(absolute);
     const mode = stat.mode & 511;
@@ -81,3 +82,21 @@ else {
   process.stdout.write(process.argv[2] === 'manifest' ? JSON.stringify(result) : result.hash);
 }
 `;
+
+/**
+ * "Is there something new to save?" Studio recovery asks this, so Git history
+ * counts: a new commit is new work. Its bytes must never change.
+ */
+export const SOURCE_TREE_PROGRAM = sourceTreeProgram("");
+
+/** Left out of a game's identity wherever they appear: Git's own bookkeeping, never the game. */
+export const SOURCE_IDENTITY_EXCLUDED_NAMES = [".git"];
+
+/**
+ * "Is this still the same game?" A sealed test asks this. It is the save
+ * question without Git's bookkeeping, so `git status` or a commit leaves a
+ * game unchanged. Same output format, same "fold".
+ */
+export const SOURCE_IDENTITY_PROGRAM = sourceTreeProgram(
+  ` || ${JSON.stringify(SOURCE_IDENTITY_EXCLUDED_NAMES)}.includes(name)`,
+);

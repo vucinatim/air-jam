@@ -3,7 +3,7 @@ import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { SOURCE_TREE_PROGRAM } from "./source-tree-contract.js";
+import { SOURCE_IDENTITY_PROGRAM } from "./source-tree-contract.js";
 
 const entry = z.object({
   path: z.string().min(1),
@@ -26,10 +26,11 @@ export const sourceTreeSchema = z.object({
     .max(100_000),
 });
 
+/** The game's identity: its source without Git's bookkeeping. */
 export async function readSourceTree(directory: string) {
   const result = await promisify(execFile)(
     process.execPath,
-    ["-e", SOURCE_TREE_PROGRAM, directory, "manifest"],
+    ["-e", SOURCE_IDENTITY_PROGRAM, directory, "manifest"],
     { maxBuffer: 32 * 1024 * 1024 },
   );
   return sourceTreeSchema.parse(JSON.parse(result.stdout));

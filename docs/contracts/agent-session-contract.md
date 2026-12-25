@@ -328,7 +328,20 @@ archive carries `.airjam-source.json`, the full source tree manifest whose
 per-file digests reproduce the source hash; large static assets (models, audio,
 video, images and fonts of 256 KiB or more) are recorded there by size and
 digest instead of being copied, so asset-heavy games fit while staying pinned.
-Files that can hold secrets or private history (`.git`, `.env` and its variants
+A game's identity is its source without Git's bookkeeping: `.git` is left out
+wherever it appears (`SOURCE_IDENTITY_PROGRAM` in `@air-jam/devtools/source-tree`
+answers "is this still the same game?"; `SOURCE_TREE_PROGRAM` still answers "is
+there something new to save?" and still counts history). So `git status` or a
+commit during a test does no harm, and a commit alone reuses the build. The sealed
+copy gets a Git repository of its own, never a copy of the creator's: it borrows
+the creator's objects read-only and is pinned to the commit and tags checked out
+when the copy was made, so a build asking Git for a version gets the game's answer,
+while anything that writes (an install script setting a hook path) writes only to
+the copy. The commit is not part of the identity, so a build reused after a commit
+keeps the version it was built with. Without Git or a commit, the copy still gets
+an empty repository of its own. Variables that point Git elsewhere (`GIT_DIR`,
+`GIT_WORK_TREE` and the like) are removed for the install and build.
+Files that can hold secrets (`.env` and its variants
 except `.env.example`, `.npmrc`, key files) and whatever the game's own
 `.gitignore` ignores are left out the same way: named and pinned by digest, their
 contents never copied. `AIRJAM-LEFT-OUT.txt` in the archive lists what is missing

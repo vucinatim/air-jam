@@ -9,6 +9,7 @@ import { distributionFiles, materializeGameBuild } from "../game-build.js";
 import { resolveDevtoolsHelperScript } from "../helper-scripts.js";
 import { resolvePnpmExecutable } from "../package-manager.js";
 import { validateLocalRelease } from "../release.js";
+import { GIT_REPOSITORY_VARIABLES } from "../source-repository.js";
 
 const input = z
   .object({
@@ -22,6 +23,8 @@ const input = z
       ),
   })
   .parse(JSON.parse(process.argv[2] ?? "null"));
+// Git in the sealed copy must find the copy's own repository, never one named from outside.
+for (const name of GIT_REPOSITORY_VARIABLES) delete process.env[name];
 async function command(command: string, args: string[], cwd: string) {
   const child = crossSpawn(command, args, {
     cwd,

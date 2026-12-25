@@ -10,6 +10,7 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -118,3 +119,35 @@ test.skipIf(process.platform === "win32")(
     ).rejects.toThrow("build_external_link");
   },
 );
+
+test("a game's identity ignores Git's bookkeeping while the save question still sees it", async () => {
+  // Studio decides what to save with these bytes; they must never change.
+  expect(createHash("sha256").update(SOURCE_TREE_PROGRAM).digest("hex")).toBe(
+    "a4ac61c6be1262d49f7495e681cf40b7a672ff8eacbdf23b46926253b66bea3c",
+  );
+  const source = await fixture();
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      {
+        cwd: source,
+      },
+    );
+  git("init", "-q");
+  await writeFile(path.join(source, "game.ts"), "export const score = 7;");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  const save = () =>
+    execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, source], {
+      encoding: "utf8",
+    });
+  const identity = (await readSourceTree(source)).hash;
+  const saved = save();
+  // A touched file makes `git status` rewrite the index.
+  await utimes(path.join(source, "game.ts"), 1, 1);
+  git("status", "--short");
+  git("commit", "-q", "--allow-empty", "-m", "nothing changed");
+  expect((await readSourceTree(source)).hash).toBe(identity);
+  expect(save()).not.toBe(saved);
+});
