@@ -170,6 +170,18 @@ look only reads: the world it is given cannot be changed. Read how long somethin
 has been going on from a `stopwatch`, which runs at the moment that thing is drawn
 at, and never smooth a position again, because that hides what the network does.
 
+A 3D game draws the same picture for less work, and a cooler machine, with a few
+habits. Hand over only what is there: set an `InstancedMesh`'s `count` to the specks
+in the air instead of drawing the rest at size zero. Let round shapes share their
+corners (`mergeVertices`), above all when a material moves them, since three.js
+gives an icosahedron six copies of each. Draw the ground last with `renderOrder`,
+so no part of it is worked out only to be covered. In Suzu the first two took the
+corners worked out for a picture from 871 thousand to 302 thousand.
+
+A game does not say what stands still. Keeping still shadows in a map of their own
+would spare Suzu some 95 thousand small triangles a picture, and cost a second set
+of shadow reads for every lit point, some 24 million on a Retina screen.
+
 The game owns the scene, the camera and the renderer, and calls `session.frame`,
 then `drawing.frame`, then renders. React draws menus and numbers from the same
 world, never the frame. `webgpuShows` says whether WebGPU really reaches the canvas

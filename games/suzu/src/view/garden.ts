@@ -34,8 +34,10 @@ import {
   type BufferGeometry,
 } from "three/webgpu";
 import { STONES } from "../game/garden";
+import { GROUND_LAST } from "./order";
 import { fieldOutline } from "./outline";
 import { COLORS } from "./palette";
+import { roundShape } from "./round-shape";
 
 const color = ({ r, g, b }: Color) => vec3(r, g, b);
 
@@ -117,6 +119,7 @@ export const createGarden = () => {
   moss.rotation.x = -Math.PI / 2;
   moss.position.y = -0.06;
   moss.receiveShadow = true;
+  moss.renderOrder = GROUND_LAST.moss;
   garden.add(moss);
 
   const timber = new MeshStandardNodeMaterial({ roughness: 0.75 });
@@ -199,7 +202,7 @@ export const createGarden = () => {
     normalLocal.mul(leafy.mul(0.045)),
   );
   const bushMesh = new InstancedMesh(
-    new IcosahedronGeometry(1, 12) as BufferGeometry,
+    roundShape(12),
     bushMaterial,
     bushes.length,
   );

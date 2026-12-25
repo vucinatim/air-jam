@@ -38,6 +38,7 @@ import {
   type WebGPURenderer,
 } from "three/webgpu";
 import { FIELD, STONES } from "../game/garden";
+import { GROUND_LAST } from "./order";
 import { fieldOutline } from "./outline";
 import { COLORS } from "./palette";
 
@@ -112,6 +113,7 @@ export class Sand {
     );
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.receiveShadow = true;
+    this.mesh.renderOrder = GROUND_LAST.sand;
   }
 
   /** The trench of something heavy rolling from one point to the next. */
