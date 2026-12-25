@@ -167,10 +167,9 @@ Air Jam separates subjective product authority from implementation assurance:
    business tradeoffs, material risk acceptance, and public-launch judgment
 2. the maintainer is not the routine line-by-line code reviewer and is not
    expected to translate agent findings into a manual GitHub approval
-3. Bee's staffed candidate review provides the canonicality pass for every
-   candidate part, public included, replacing the pre-push Canonicalizer
-   session; the integrating lead posts the single final GitHub review on the
-   complete green pull request
+3. Bee's staffed review of the registered candidate is the canonicality pass
+   for every part, public included; the steward judges as a Bee verdict on the
+   same candidate, never as a separate GitHub review
 4. the current GitHub policy does not require a routine human approval; this is
    an explicit maintainer decision retained in the private product's production
    rollout incident audit, while CI, review conversations and branch protection
@@ -193,9 +192,8 @@ Incremental production deployment applies to fixes that land on `main`, not to
 1.0 roadmap work.
 
 1. cut each roadmap item's branch from the current `release/1.0` tip and open
-   its pull request into `release/1.0`; merge it only with a successful
-   canonical `checks` job, the single final GitHub review clear or its
-   conversations resolved, and no planned edits remaining. On 2026-10-21 Tim
+   its pull request into `release/1.0`. Bee merges it as described under
+   [Review Stacks And Integration](#review-stacks-and-integration). On 2026-10-21 Tim
    decided that public `release/1.0` carries the same branch protection as
    public `main`: the strict, up-to-date `checks` job and resolved
    conversations, enforced for admins too. Private `release/1.0` cannot be
@@ -212,14 +210,6 @@ Incremental production deployment applies to fixes that land on `main`, not to
 
 ## Review Stacks And Integration
 
-For the `2026-10-03` intermediate-delivery batch, Tim explicitly authorized a
-separate GPT-6.1 Sol reviewer in place of Claude because Claude is out of credits.
-This substitution covers the canonicality-focused pre-push pass and the later
-single green-PR GitHub review. Independence, review coverage, GitHub evidence,
-CI, conversation resolution and production validation requirements below stay
-unchanged. Record the actual reviewer model; do not claim an Opus or Canonicalizer
-tool verdict. This is a batch-specific exception, not a permanent policy change.
-
 Stacked pull requests are review slices, not permission to merge a knowingly
 incomplete intermediate state to `main`.
 
@@ -227,36 +217,27 @@ Use these rules:
 
 1. keep pull requests small and independently production-valid; merge stacks
    bottom-up only when each slice can safely stand on `main`
-2. use the instant and changed gates during implementation; do not run full CI,
-   Canonicalizer, or Claude Opus between ordinary edits
-3. before pushing a substantial batch, run `pnpm check:batch`. Bee's staffed
-   review of the registered candidate replaces the pre-push Canonicalizer
-   session for every part, public included; it covers code organization,
-   canonicality, unnecessary complexity, and architectural fit. Resolve its
-   actionable findings before acceptance
-4. skip Canonicalizer for a small, focused change that does not introduce a new
-   system, cross several implementation files, or carry meaningful structural
-   risk
-5. after push, wait for the open pull request's CI and required provider
-   previews to become green. Do not invoke Claude Opus while the PR is still
-   changing or while mechanical checks are pending
-6. only when the integrating agent believes the green PR is ready to merge,
-   give the GitHub pull-request URL to `claude-opus-5` once. The reviewer reads
-   the GitHub diff and records its summary and any line-specific findings as a
-   GitHub review beside the code; do not substitute a local review fixture,
-   terminal-only verdict, or manually transcribed evidence comment
-7. request at most one GitHub Opus review per pull request. If it identifies a
-   blocker, resolve the visible review conversation and rerun only the affected
-   mechanical checks; do not start an automatic review loop
-8. merge when the canonical `checks` job and required provider statuses are
-   successful, the single GitHub Opus review is clear or its actionable
-   conversations are resolved, and no planned edits remain
-9. never use an admin bypass to evade CI, an unresolved review conversation, or
+2. use the instant and changed gates during implementation, and run
+   `pnpm check:batch` before pushing a substantial batch; keep full
+   qualification out of the ordinary edit loop
+3. the maker opens the pull request and proves its exact revision with the
+   pull request's checks plus a successful full `workflow_dispatch`
+   qualification. With no planned edits left, the maker registers that revision
+   as a Bee candidate. Nothing in Bee or GitHub stops a merge when the full
+   qualification is missing, so whoever registers the candidate must already
+   have it
+4. Bee staffs the reviewers. The steward gives its judgment as a verdict on
+   that candidate before the last of them approves, and that approval accepts it
+5. Bee then merges the pull request, pinned to the accepted revision, once the
+   required `checks` job is green on an up-to-date branch and no review
+   conversation is open. Nobody merges by hand. A conflict, a moved head or a
+   failed check returns the task to its maker, and a fix is a new candidate
+6. never use an admin bypass to evade CI, an unresolved review conversation, or
    branch protection. Change a branch-protection rule only through an explicit
    maintainer decision recorded before merge
-10. after a cumulative integration, return to small independently mergeable
-    pull requests rather than allowing another long-lived stack to become the
-    normal delivery model
+7. after a cumulative integration, return to small independently mergeable
+   pull requests rather than allowing another long-lived stack to become the
+   normal delivery model
 
 ## Production Delivery And Public Launch
 
