@@ -46,6 +46,8 @@ export const gameBuildIdentitySchema = gameBuildManifestSchema.omit({
 });
 export const pinnedGameBuildSchema = z.object({
   rootDir: z.string().min(1),
+  /** Holds the node_modules the build uses: rootDir itself, or packages shared by builds. */
+  dependenciesDir: z.string().min(1),
   distDir: z.string().min(1),
   configPath: z.string().min(1),
   manifestPath: z.string().min(1),

@@ -71,7 +71,9 @@ it("retains bounded original compiler diagnostics even when no build can be seal
   });
   await rejected;
   const bytes = await readFile(path.join(f.directory, "build.log"));
-  expect(bytes).toEqual(output.subarray(0, MAXIMUM_GAME_RUN_BUILD_LOG_BYTES));
+  expect(
+    bytes.equals(output.subarray(0, MAXIMUM_GAME_RUN_BUILD_LOG_BYTES)),
+  ).toBe(true);
   expect(f.receipt).toHaveBeenCalledExactlyOnceWith({
     bytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),

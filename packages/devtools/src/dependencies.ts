@@ -14,6 +14,7 @@ const eventSchema = z.object({
   method: z.string().optional(),
   added: z.number().int().optional(),
   level: z.string().optional(),
+  script: z.string().optional(),
 });
 
 export class DependencyInstallObservation {
@@ -23,6 +24,7 @@ export class DependencyInstallObservation {
     [];
   private added = 0;
   private importMethods = new Set<string>();
+  private lifecycleScripts = 0;
   private errors = "";
   accept(line: string) {
     let value: unknown;
@@ -41,6 +43,9 @@ export class DependencyInstallObservation {
         (event.name === "pnpm:progress" && event.status === "imported"))
     )
       this.importMethods.add(event.method);
+    // PNPM reports each script once as it starts, naming it, and again as it exits.
+    if (event.name === "pnpm:lifecycle" && event.script)
+      this.lifecycleScripts++;
     if (event.name === "pnpm:progress" && event.packageId && event.status) {
       const states = this.packages.get(event.packageId) ?? new Set<string>();
       states.add(event.status);
@@ -80,6 +85,7 @@ export class DependencyInstallObservation {
       added: this.added,
       stages: this.stages,
       importMethods: [...this.importMethods].sort(),
+      lifecycleScripts: this.lifecycleScripts,
     });
   }
   assertIndependentImports() {

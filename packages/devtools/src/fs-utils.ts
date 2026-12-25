@@ -1,4 +1,11 @@
-import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import {
+  access,
+  lstat,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+} from "node:fs/promises";
 import path from "node:path";
 import type { PackageJson } from "./types.js";
 
@@ -10,6 +17,18 @@ export const pathExists = async (targetPath: string): Promise<boolean> => {
     return false;
   }
 };
+
+/** Logical bytes, without following links. */
+export async function directoryBytes(directory: string): Promise<number> {
+  let bytes = 0;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const target = path.join(directory, entry.name);
+    bytes += entry.isDirectory()
+      ? await directoryBytes(target)
+      : (await lstat(target)).size;
+  }
+  return bytes;
+}
 
 export const resolveCanonicalPath = async (
   targetPath: string,

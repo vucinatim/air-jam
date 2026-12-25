@@ -3,18 +3,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync, writeSync } from "node:fs";
 import {
   copyFile,
-  lstat,
   mkdir,
   readdir,
   readFile,
+  readlink,
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import { finished } from "node:stream/promises";
 import type { installDependencies } from "./dependencies.js";
+import { directoryBytes } from "./fs-utils.js";
 import {
   gameBuildManifestSchema,
   gameBuildMarkerSchema,
@@ -29,14 +31,26 @@ import {
   resolveDevtoolsHelperArgs,
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
-import { inspectInstalledDependencies } from "./installed-dependencies.js";
+import {
+  inspectInstalledDependencies,
+  installedIndexSchema,
+  type InstalledIndex,
+} from "./installed-dependencies.js";
 import {
   closeAfterProcessFailure,
   closeScopedProcess,
   spawnScopedProcess,
   type ProcessScopeObserver,
 } from "./managed-process-scope.js";
+import {
+  provideSharedDependencies,
+  readSharedDependencies,
+  SHARED_INDEX,
+  sharedDependenciesKey,
+  unsharedReason,
+} from "./shared-dependencies.js";
 import { archiveSource } from "./source-archive.js";
+import { pinSourceRepository } from "./source-repository.js";
 import {
   SOURCE_ARCHIVE_LEFT_OUT,
   SOURCE_ARCHIVE_MANIFEST,
@@ -49,24 +63,79 @@ const digest = (value: string | Buffer) =>
 export const GAME_BUILD_CACHE_MAXIMUM_BYTES = 2 * 1024 * 1024 * 1024;
 const GAME_BUILD_CACHE_MAXIMUM_ENTRIES = 3;
 
-async function directoryBytes(directory: string): Promise<number> {
-  let bytes = 0;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const target = path.join(directory, entry.name);
-    bytes += entry.isDirectory()
-      ? await directoryBytes(target)
-      : (await lstat(target)).size;
-  }
-  return bytes;
+/** Where packages shared by builds with the same install inputs are kept, beside the builds. */
+const sharedStore = (cache: string) =>
+  path.join(path.dirname(cache), "game-dependencies");
+
+/** Where a link points, as an absolute path, or null when it is not a link. */
+const linkTarget = (link: string) =>
+  readlink(link).then(
+    (target) => path.resolve(path.dirname(link), target),
+    () => null,
+  );
+
+/** The shared packages a kept build uses, or null when it has its own. */
+async function sharedDependenciesOf(cache: string, buildDir: string) {
+  const target = await linkTarget(path.join(buildDir, "source/node_modules"));
+  if (!target) return null;
+  const directory = path.dirname(target);
+  // Only a folder of the store is ever counted or removed.
+  return path.basename(target) === "node_modules" &&
+    path.dirname(directory) === sharedStore(cache) &&
+    /^[a-f0-9]{64}$/.test(path.basename(directory))
+    ? directory
+    : null;
 }
 
-/** Logical bytes include dependencies and evidence, without following package symlinks. */
+/** Shared packages leave once no build uses them; `wanted` stays for the build about to use it. */
+async function removeUnusedDependencies(cache: string, wanted?: string) {
+  const store = sharedStore(cache);
+  const used = new Set(
+    await Promise.all(
+      (await readdir(cache)).map((name) =>
+        sharedDependenciesOf(cache, path.join(cache, name)),
+      ),
+    ),
+  );
+  for (const name of await readdir(store).catch(() => [] as string[]))
+    if (
+      /^[a-f0-9]{64}$/.test(name) &&
+      name !== wanted &&
+      !used.has(path.join(store, name))
+    )
+      await rm(path.join(store, name), { recursive: true, force: true });
+}
+
+/** Shared packages count once and leave with the last build that uses them, never before. */
 export async function enforceGameBuildCacheLimits(
   cache: string,
   currentKey: string,
 ) {
-  const currentBytes = await directoryBytes(path.join(cache, currentKey));
-  if (currentBytes > GAME_BUILD_CACHE_MAXIMUM_BYTES)
+  const sizes = new Map<string, number>();
+  const sharedBytes = async (directory: string) => {
+    if (!sizes.has(directory))
+      sizes.set(
+        directory,
+        (await readSharedDependencies(directory))?.bytes ??
+          (await directoryBytes(directory).catch(() => 0)),
+      );
+    return sizes.get(directory)!;
+  };
+  const describe = async (name: string) => {
+    const directory = path.join(cache, name);
+    const shared = await sharedDependenciesOf(cache, directory);
+    return {
+      name,
+      shared,
+      time: (await stat(directory)).mtimeMs,
+      bytes: await directoryBytes(directory),
+    };
+  };
+  const current = await describe(currentKey);
+  if (
+    current.bytes + (current.shared ? await sharedBytes(current.shared) : 0) >
+    GAME_BUILD_CACHE_MAXIMUM_BYTES
+  )
     throw new Error(
       "build_cache_too_large: A sealed game exceeds the 2 GiB cache allowance.",
     );
@@ -74,18 +143,20 @@ export async function enforceGameBuildCacheLimits(
     await Promise.all(
       (await readdir(cache))
         .filter((name) => /^[a-f0-9]{64}$/.test(name) && name !== currentKey)
-        .map(async (name) => ({
-          name,
-          time: (await stat(path.join(cache, name))).mtimeMs,
-          bytes: await directoryBytes(path.join(cache, name)),
-        })),
+        .map(describe),
     )
   ).sort(
     (left, right) =>
       left.time - right.time || left.name.localeCompare(right.name),
   );
-  let bytes =
-    currentBytes + older.reduce((total, entry) => total + entry.bytes, 0);
+  const users = new Map<string, number>();
+  let bytes = 0;
+  for (const entry of [current, ...older]) {
+    bytes += entry.bytes;
+    if (!entry.shared) continue;
+    users.set(entry.shared, (users.get(entry.shared) ?? 0) + 1);
+    if (users.get(entry.shared) === 1) bytes += await sharedBytes(entry.shared);
+  }
   let entries = older.length + 1;
   for (const entry of older) {
     if (
@@ -96,7 +167,11 @@ export async function enforceGameBuildCacheLimits(
     await rm(path.join(cache, entry.name), { recursive: true });
     bytes -= entry.bytes;
     entries--;
+    if (!entry.shared) continue;
+    users.set(entry.shared, users.get(entry.shared)! - 1);
+    if (users.get(entry.shared) === 0) bytes -= await sharedBytes(entry.shared);
   }
+  await removeUnusedDependencies(cache);
 }
 
 export async function distributionFiles(
@@ -122,10 +197,46 @@ export async function distributionFiles(
   }
   return files;
 }
+/** What the file system said about each installed file when it was read, beside the packages' owner. */
+const installedIndexPath = (
+  build: Pick<PinnedGameBuild, "manifestPath" | "rootDir" | "dependenciesDir">,
+) =>
+  build.dependenciesDir === build.rootDir
+    ? path.join(path.dirname(build.manifestPath), "installed-index.json")
+    : path.join(build.dependenciesDir, SHARED_INDEX);
+
+async function readInstalledIndex(
+  build: PinnedGameBuild,
+): Promise<InstalledIndex | null> {
+  try {
+    const index = installedIndexSchema.parse(
+      JSON.parse(await readFile(installedIndexPath(build), "utf8")),
+    );
+    // An index from another reading of these packages cannot vouch for them.
+    return index.installedTreeHash ===
+      build.manifest.dependencies.installedTreeHash
+      ? index
+      : null;
+  } catch {
+    // Without a usable index every installed file is read.
+    return null;
+  }
+}
+
 export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
+  // The source tree leaves node_modules out, so its link is checked here.
+  if (
+    build.dependenciesDir !== build.rootDir &&
+    (await linkTarget(path.join(build.rootDir, "node_modules"))) !==
+      path.join(build.dependenciesDir, "node_modules")
+  )
+    throw new Error(
+      "build_integrity_changed: Installed dependencies were modified.",
+    );
   const installed = await inspectInstalledDependencies(
-    build.rootDir,
+    build.dependenciesDir,
     build.manifest.toolchain.projectRoot,
+    { index: await readInstalledIndex(build) },
   );
   if (
     installed.installedTreeHash !==
@@ -146,11 +257,18 @@ export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
     );
 }
 
+/** Whether the creator's game has moved on from the version this build holds. */
+export const gameChangedSince = async (build: PinnedGameBuild) =>
+  (await readSourceTree(build.manifest.toolchain.projectRoot)).hash !==
+  build.manifest.sourceHash;
+
 /** Called inside the admitted build scope; IO and arbitrary build scripts stay contained. */
 export async function materializeGameBuild(options: {
   projectDir: string;
   configRelative: string;
   toolchain: PinnedGameBuild["manifest"]["toolchain"];
+  /** From installSettingsHash; the toolchain's environmentHash counts it too. */
+  installSettings: string;
   install: (rootDir: string) => ReturnType<typeof installDependencies>;
   build: (rootDir: string) => Promise<void>;
 }): Promise<PinnedGameBuild> {
@@ -186,68 +304,58 @@ export async function materializeGameBuild(options: {
       }
     }
   }
+  // The first reading of the game decides everything: its key, and what is copied.
+  const source = await readSourceTree(options.projectDir);
+  for (const reserved of [SOURCE_ARCHIVE_MANIFEST, SOURCE_ARCHIVE_LEFT_OUT])
+    if (source.entries.some((entry) => entry.path === reserved))
+      throw new Error(
+        `build_source_invalid: ${reserved} is reserved for source evidence.`,
+      );
+  const lockfile = source.entries.find(
+    (entry) => entry.path === "pnpm-lock.yaml",
+  );
+  if (lockfile?.kind !== "file")
+    throw new Error(
+      "build_lockfile_missing: Built tests require pnpm-lock.yaml.",
+    );
+  const lockfileHash = lockfile.sha256;
+  const key = digest(
+    JSON.stringify({
+      sourceHash: source.hash,
+      lockfileHash,
+      configRelative: options.configRelative,
+      toolchain: options.toolchain,
+    }),
+  );
+  const directory = path.join(cache, key);
+  const paths = (base: string) => ({
+    rootDir: path.join(base, "source"),
+    distDir: path.join(base, "source/dist"),
+    configPath: path.join(base, "source", options.configRelative),
+    manifestPath: path.join(base, "build.json"),
+    sourceArchivePath: path.join(base, "source.zip"),
+  });
+  const reused = await reuseGameBuild({
+    directory,
+    paths: paths(directory),
+    key,
+    sourceHash: source.hash,
+    cache,
+  });
+  if (reused) {
+    await enforceGameBuildCacheLimits(cache, key);
+    return reused;
+  }
   const temporary = path.join(cache, `.building-${randomUUID()}`);
   await mkdir(temporary);
-  let completed = false;
+  let kept = false;
   let ownedDirectory: string | undefined;
   try {
-    let rootDir = path.join(temporary, "source");
-    const source = await copySourceTree(options.projectDir, rootDir);
-    for (const reserved of [SOURCE_ARCHIVE_MANIFEST, SOURCE_ARCHIVE_LEFT_OUT])
-      if (source.entries.some((entry) => entry.path === reserved))
-        throw new Error(
-          `build_source_invalid: ${reserved} is reserved for source evidence.`,
-        );
-    const lockfileHash = digest(
-      await readFile(path.join(rootDir, "pnpm-lock.yaml")),
+    await copySourceTree(
+      options.projectDir,
+      path.join(temporary, "source"),
+      source,
     );
-    const key = digest(
-      JSON.stringify({
-        sourceHash: source.hash,
-        lockfileHash,
-        configRelative: options.configRelative,
-        toolchain: options.toolchain,
-      }),
-    );
-    const directory = path.join(cache, key);
-    const paths = (base: string) => ({
-      rootDir: path.join(base, "source"),
-      distDir: path.join(base, "source/dist"),
-      configPath: path.join(base, "source", options.configRelative),
-      manifestPath: path.join(base, "build.json"),
-      sourceArchivePath: path.join(base, "source.zip"),
-    });
-    let cached: string;
-    try {
-      cached = await readFile(path.join(directory, "build.json"), "utf8");
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !("code" in error) ||
-        error.code !== "ENOENT"
-      )
-        throw error;
-      cached = "";
-    }
-    if (cached) {
-      const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
-      if (manifest.buildKey !== key || manifest.sourceHash !== source.hash)
-        throw new Error(
-          "build_cache_invalid: Cache identity does not match its key.",
-        );
-      const result = { ...paths(directory), manifest, reused: true };
-      await verifyPinnedGameBuild(result);
-      const archive = await readFile(result.sourceArchivePath);
-      if (
-        digest(archive) !== manifest.sourceArchive.sha256 ||
-        archive.length !== manifest.sourceArchive.bytes
-      )
-        throw new Error(
-          "build_cache_invalid: The original source archive was modified.",
-        );
-      await enforceGameBuildCacheLimits(cache, key);
-      return result;
-    }
     // Install at the final stable path: pnpm command shims contain absolute paths.
     await writeFile(
       path.join(temporary, "building.json"),
@@ -256,21 +364,68 @@ export async function materializeGameBuild(options: {
     );
     await rename(temporary, directory);
     ownedDirectory = directory;
-    rootDir = paths(directory).rootDir;
-    const installation = await options.install(rootDir);
-    const dependencies = {
-      ...(await inspectInstalledDependencies(rootDir, options.projectDir)),
-      installation,
-    };
+    const { rootDir } = paths(directory);
+    await pinSourceRepository(options.projectDir, rootDir);
+    const unshared = await unsharedReason(rootDir, source);
+    if (unshared)
+      console.error(`Installing packages for this build alone: ${unshared}.`);
+    let shared: Awaited<ReturnType<typeof provideSharedDependencies>> = null;
+    if (!unshared) {
+      const wanted = sharedDependenciesKey(
+        source,
+        options.toolchain,
+        options.installSettings,
+      );
+      // A failed or killed build leaves its packages for the next try, and that try removes any others.
+      await removeUnusedDependencies(cache, wanted);
+      shared = await provideSharedDependencies({
+        store: sharedStore(cache),
+        key: wanted,
+        rootDir,
+        source,
+        liveRoot: options.projectDir,
+        lockfileHash,
+        install: options.install,
+      });
+    }
+    let dependencies: PinnedGameBuild["manifest"]["dependencies"];
+    let dependenciesDir = rootDir;
+    if (shared) {
+      dependenciesDir = shared.directory;
+      await symlink(
+        path.join(shared.directory, "node_modules"),
+        path.join(rootDir, "node_modules"),
+        "junction",
+      );
+      dependencies = {
+        installedTreeHash: shared.record.installedTreeHash,
+        installedLockfileHash: shared.record.installedLockfileHash,
+        installation: shared.record.installation,
+      };
+    } else {
+      const installation = await options.install(rootDir);
+      // The one full reading of the installed packages; later ones compare file facts.
+      const installed = await inspectInstalledDependencies(
+        rootDir,
+        options.projectDir,
+        { record: true },
+      );
+      await writeFile(
+        installedIndexPath({ ...paths(directory), dependenciesDir }),
+        JSON.stringify(installed.index),
+        { flag: "wx", mode: 0o600 },
+      );
+      dependencies = {
+        installedTreeHash: installed.installedTreeHash,
+        installedLockfileHash: installed.installedLockfileHash,
+        installation,
+      };
+    }
     if (dependencies.installedLockfileHash !== lockfileHash)
       throw new Error(
         "build_dependencies_invalid: The installed lockfile differs from the pinned graph.",
       );
     await options.build(rootDir);
-    if ((await readSourceTree(rootDir)).hash !== source.hash)
-      throw new Error(
-        "build_source_changed: Installation or build changed the pinned source.",
-      );
     const files = await distributionFiles(path.join(rootDir, "dist"));
     const manifest = gameBuildManifestSchema.parse({
       version: 1,
@@ -288,28 +443,98 @@ export async function materializeGameBuild(options: {
         path.join(directory, "source.zip"),
       ),
     });
+    // Pending until completeGameBuild has read it once nothing from the build can still write.
     await writeFile(
-      path.join(directory, "build.pending.json"),
+      path.join(directory, PENDING_MANIFEST),
       JSON.stringify(manifest, null, 2),
       { flag: "wx", mode: 0o600 },
     );
-    await verifyPinnedGameBuild({
-      ...paths(directory),
-      manifest,
-      reused: false,
-    });
     await enforceGameBuildCacheLimits(cache, key);
-    await rename(
-      path.join(directory, "build.pending.json"),
-      path.join(directory, "build.json"),
-    );
-    completed = true;
-    return { ...paths(directory), manifest, reused: false };
+    kept = true;
+    return { ...paths(directory), dependenciesDir, manifest, reused: false };
   } finally {
     await rm(temporary, { recursive: true, force: true });
-    if (!completed && ownedDirectory)
+    if (!kept && ownedDirectory)
       await rm(ownedDirectory, { recursive: true, force: true });
   }
+}
+
+const PENDING_MANIFEST = "build.pending.json";
+
+/** A kept build that still matches its record. A changed one is built afresh, never a reason to fail the test. */
+async function reuseGameBuild(options: {
+  directory: string;
+  paths: Omit<PinnedGameBuild, "manifest" | "reused" | "dependenciesDir">;
+  key: string;
+  sourceHash: string;
+  cache: string;
+}): Promise<PinnedGameBuild | null> {
+  let cached: string;
+  try {
+    cached = await readFile(path.join(options.directory, "build.json"), "utf8");
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    )
+      throw error;
+    return null;
+  }
+  try {
+    const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
+    if (
+      manifest.buildKey !== options.key ||
+      manifest.sourceHash !== options.sourceHash
+    )
+      throw new Error(
+        "build_cache_invalid: Cache identity does not match its key.",
+      );
+    const result = {
+      ...options.paths,
+      dependenciesDir:
+        (await sharedDependenciesOf(options.cache, options.directory)) ??
+        options.paths.rootDir,
+      manifest,
+      reused: true,
+    };
+    // No game code runs between here and play, so this reading also stands for the sealed moment.
+    await verifyPinnedGameBuild(result);
+    const archive = await readFile(result.sourceArchivePath);
+    if (
+      digest(archive) !== manifest.sourceArchive.sha256 ||
+      archive.length !== manifest.sourceArchive.bytes
+    )
+      throw new Error(
+        "build_cache_invalid: The original source archive was modified.",
+      );
+    return result;
+  } catch (error) {
+    console.error(
+      `Rebuilding a kept build that no longer matches its record: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    await rm(options.directory, { recursive: true, force: true });
+    return null;
+  }
+}
+
+/** Call only once the build scope has closed: nothing it left running may write after this reading. */
+export async function completeGameBuild(build: PinnedGameBuild) {
+  if (build.reused) return;
+  try {
+    await verifyPinnedGameBuild(build);
+  } catch (error) {
+    // Never trusted, so never kept for reuse.
+    await rm(path.dirname(build.manifestPath), {
+      recursive: true,
+      force: true,
+    });
+    throw error;
+  }
+  await rename(
+    path.join(path.dirname(build.manifestPath), PENDING_MANIFEST),
+    build.manifestPath,
+  );
 }
 
 export async function sealGameBuild(options: {
@@ -397,7 +622,7 @@ export async function sealGameBuild(options: {
       if (options.signal.aborted) cancel();
     });
     await closeBuildProcess(ownedChild);
-    await verifyPinnedGameBuild(build);
+    await completeGameBuild(build);
     await Promise.all([
       copyFile(
         build.manifestPath,
