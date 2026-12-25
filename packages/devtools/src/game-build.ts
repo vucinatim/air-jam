@@ -187,68 +187,79 @@ export async function materializeGameBuild(options: {
       }
     }
   }
+  // The first reading of the game decides everything: its key, and what is copied.
+  const source = await readSourceTree(options.projectDir);
+  for (const reserved of [SOURCE_ARCHIVE_MANIFEST, SOURCE_ARCHIVE_LEFT_OUT])
+    if (source.entries.some((entry) => entry.path === reserved))
+      throw new Error(
+        `build_source_invalid: ${reserved} is reserved for source evidence.`,
+      );
+  const lockfile = source.entries.find(
+    (entry) => entry.path === "pnpm-lock.yaml",
+  );
+  if (lockfile?.kind !== "file")
+    throw new Error(
+      "build_lockfile_missing: Built tests require pnpm-lock.yaml.",
+    );
+  const lockfileHash = lockfile.sha256;
+  const key = digest(
+    JSON.stringify({
+      sourceHash: source.hash,
+      lockfileHash,
+      configRelative: options.configRelative,
+      toolchain: options.toolchain,
+    }),
+  );
+  const directory = path.join(cache, key);
+  const paths = (base: string) => ({
+    rootDir: path.join(base, "source"),
+    distDir: path.join(base, "source/dist"),
+    configPath: path.join(base, "source", options.configRelative),
+    manifestPath: path.join(base, "build.json"),
+    sourceArchivePath: path.join(base, "source.zip"),
+  });
+  let cached: string;
+  try {
+    cached = await readFile(path.join(directory, "build.json"), "utf8");
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    )
+      throw error;
+    cached = "";
+  }
+  if (cached) {
+    const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
+    if (manifest.buildKey !== key || manifest.sourceHash !== source.hash)
+      throw new Error(
+        "build_cache_invalid: Cache identity does not match its key.",
+      );
+    const result = { ...paths(directory), manifest, reused: true };
+    // No game code runs between here and play, so this reading also stands for the sealed moment.
+    await verifyPinnedGameBuild(result);
+    const archive = await readFile(result.sourceArchivePath);
+    if (
+      digest(archive) !== manifest.sourceArchive.sha256 ||
+      archive.length !== manifest.sourceArchive.bytes
+    )
+      throw new Error(
+        "build_cache_invalid: The original source archive was modified.",
+      );
+    await enforceGameBuildCacheLimits(cache, key);
+    return result;
+  }
   const temporary = path.join(cache, `.building-${randomUUID()}`);
   await mkdir(temporary);
-  let completed = false;
+  let kept = false;
   let ownedDirectory: string | undefined;
   try {
-    let rootDir = path.join(temporary, "source");
-    const source = await copySourceTree(options.projectDir, rootDir);
-    for (const reserved of [SOURCE_ARCHIVE_MANIFEST, SOURCE_ARCHIVE_LEFT_OUT])
-      if (source.entries.some((entry) => entry.path === reserved))
-        throw new Error(
-          `build_source_invalid: ${reserved} is reserved for source evidence.`,
-        );
-    const lockfileHash = digest(
-      await readFile(path.join(rootDir, "pnpm-lock.yaml")),
+    await copySourceTree(
+      options.projectDir,
+      path.join(temporary, "source"),
+      source,
     );
-    const key = digest(
-      JSON.stringify({
-        sourceHash: source.hash,
-        lockfileHash,
-        configRelative: options.configRelative,
-        toolchain: options.toolchain,
-      }),
-    );
-    const directory = path.join(cache, key);
-    const paths = (base: string) => ({
-      rootDir: path.join(base, "source"),
-      distDir: path.join(base, "source/dist"),
-      configPath: path.join(base, "source", options.configRelative),
-      manifestPath: path.join(base, "build.json"),
-      sourceArchivePath: path.join(base, "source.zip"),
-    });
-    let cached: string;
-    try {
-      cached = await readFile(path.join(directory, "build.json"), "utf8");
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !("code" in error) ||
-        error.code !== "ENOENT"
-      )
-        throw error;
-      cached = "";
-    }
-    if (cached) {
-      const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
-      if (manifest.buildKey !== key || manifest.sourceHash !== source.hash)
-        throw new Error(
-          "build_cache_invalid: Cache identity does not match its key.",
-        );
-      const result = { ...paths(directory), manifest, reused: true };
-      await verifyPinnedGameBuild(result);
-      const archive = await readFile(result.sourceArchivePath);
-      if (
-        digest(archive) !== manifest.sourceArchive.sha256 ||
-        archive.length !== manifest.sourceArchive.bytes
-      )
-        throw new Error(
-          "build_cache_invalid: The original source archive was modified.",
-        );
-      await enforceGameBuildCacheLimits(cache, key);
-      return result;
-    }
     // Install at the final stable path: pnpm command shims contain absolute paths.
     await writeFile(
       path.join(temporary, "building.json"),
@@ -257,7 +268,7 @@ export async function materializeGameBuild(options: {
     );
     await rename(temporary, directory);
     ownedDirectory = directory;
-    rootDir = paths(directory).rootDir;
+    const { rootDir } = paths(directory);
     await pinSourceRepository(options.projectDir, rootDir);
     const installation = await options.install(rootDir);
     const dependencies = {
@@ -269,10 +280,6 @@ export async function materializeGameBuild(options: {
         "build_dependencies_invalid: The installed lockfile differs from the pinned graph.",
       );
     await options.build(rootDir);
-    if ((await readSourceTree(rootDir)).hash !== source.hash)
-      throw new Error(
-        "build_source_changed: Installation or build changed the pinned source.",
-      );
     const files = await distributionFiles(path.join(rootDir, "dist"));
     const manifest = gameBuildManifestSchema.parse({
       version: 1,
@@ -290,28 +297,46 @@ export async function materializeGameBuild(options: {
         path.join(directory, "source.zip"),
       ),
     });
+    // Pending until completeGameBuild has read it once nothing from the build can still write.
     await writeFile(
-      path.join(directory, "build.pending.json"),
+      path.join(directory, PENDING_MANIFEST),
       JSON.stringify(manifest, null, 2),
       { flag: "wx", mode: 0o600 },
     );
-    await verifyPinnedGameBuild({
-      ...paths(directory),
-      manifest,
-      reused: false,
-    });
     await enforceGameBuildCacheLimits(cache, key);
-    await rename(
-      path.join(directory, "build.pending.json"),
-      path.join(directory, "build.json"),
-    );
-    completed = true;
+    kept = true;
     return { ...paths(directory), manifest, reused: false };
   } finally {
     await rm(temporary, { recursive: true, force: true });
-    if (!completed && ownedDirectory)
+    if (!kept && ownedDirectory)
       await rm(ownedDirectory, { recursive: true, force: true });
   }
+}
+
+const PENDING_MANIFEST = "build.pending.json";
+
+/**
+ * Seals a new build once its build scope has closed, so no install script,
+ * compiler or process they left behind can still write. This one reading
+ * covers installation, compilation and everything after; only then does the
+ * build become reusable.
+ */
+export async function completeGameBuild(build: PinnedGameBuild) {
+  if (build.reused) return;
+  try {
+    await verifyPinnedGameBuild(build);
+  } catch (error) {
+    // Never trusted, so never kept for reuse.
+    await rm(path.dirname(build.manifestPath), {
+      recursive: true,
+      force: true,
+    });
+    throw error;
+  }
+  await rename(
+    path.join(path.dirname(build.manifestPath), PENDING_MANIFEST),
+    build.manifestPath,
+  );
 }
 
 export async function sealGameBuild(options: {
@@ -399,7 +424,7 @@ export async function sealGameBuild(options: {
       if (options.signal.aborted) cancel();
     });
     await closeBuildProcess(ownedChild);
-    await verifyPinnedGameBuild(build);
+    await completeGameBuild(build);
     await Promise.all([
       copyFile(
         build.manifestPath,

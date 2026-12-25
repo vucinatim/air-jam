@@ -14,11 +14,21 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  completeGameBuild,
   enforceGameBuildCacheLimits,
   GAME_BUILD_CACHE_MAXIMUM_BYTES,
-  materializeGameBuild,
+  materializeGameBuild as materialize,
   verifyPinnedGameBuild,
 } from "../src/game-build.js";
+
+/** What a seal does: build inside the scope, then complete once the scope has closed. */
+async function materializeGameBuild(
+  options: Parameters<typeof materialize>[0],
+) {
+  const build = await materialize(options);
+  await completeGameBuild(build);
+  return build;
+}
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -127,14 +137,16 @@ test("failed builds and builders that modify source never publish a cache manife
       path.join(options.projectDir, ".airjam/devtools/game-builds"),
     ),
   ).toEqual([]);
+  const build = options.build.getMockImplementation()!;
   options.build.mockImplementationOnce(async (rootDir) => {
+    await build(rootDir);
     await writeFile(
       path.join(rootDir, "airjam.config.ts"),
       "edited during build",
     );
   });
   await expect(materializeGameBuild(options)).rejects.toThrow(
-    "build_source_changed",
+    "build_integrity_changed: The pinned source was modified.",
   );
   expect(
     await readdir(

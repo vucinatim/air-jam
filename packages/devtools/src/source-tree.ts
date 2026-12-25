@@ -36,9 +36,16 @@ export async function readSourceTree(directory: string) {
   return sourceTreeSchema.parse(JSON.parse(result.stdout));
 }
 
-/** A copy is accepted only when it matches both reads of the original tree. */
-export async function copySourceTree(source: string, destination: string) {
-  const before = await readSourceTree(source);
+/**
+ * Copies the tree a reading of `source` found, and accepts the copy only when it
+ * reads back the same. That proves the copy is the state the reading saw: an
+ * edit during the copy makes the copy differ from the reading.
+ */
+export async function copySourceTree(
+  source: string,
+  destination: string,
+  before: Awaited<ReturnType<typeof readSourceTree>>,
+) {
   const bytes = before.entries.reduce(
     (total, entry) => total + (entry.kind === "file" ? entry.size : 0),
     0,
@@ -73,11 +80,8 @@ export async function copySourceTree(source: string, destination: string) {
   for (const entry of [...before.entries].reverse())
     if (entry.kind === "directory")
       await chmod(path.join(destination, entry.path), entry.mode);
-  const [original, copied] = await Promise.all([
-    readSourceTree(source),
-    readSourceTree(destination),
-  ]);
-  if (before.hash !== original.hash || before.hash !== copied.hash)
+  const copied = await readSourceTree(destination);
+  if (before.hash !== copied.hash)
     throw new Error(
       "build_source_changed: Source changed while materializing the build.",
     );

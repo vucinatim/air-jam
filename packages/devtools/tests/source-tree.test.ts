@@ -97,7 +97,10 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
     }),
   ).toBe(expected);
   const destination = path.join(await fixture(), "copy");
-  expect((await copySourceTree(source, destination)).hash).toBe(expected);
+  expect(
+    (await copySourceTree(source, destination, await readSourceTree(source)))
+      .hash,
+  ).toBe(expected);
   await writeFile(path.join(source, "src/game.ts"), "changed");
   expect((await readSourceTree(destination)).hash).toBe(expected);
   expect((await readSourceTree(source)).hash).not.toBe(expected);
@@ -110,12 +113,16 @@ test.skipIf(process.platform === "win32")(
     await writeFile(path.join(source, "game.ts"), "hello");
     await symlink("game.ts", path.join(source, "linked.ts"));
     const copy = path.join(await fixture(), "copy");
-    expect((await copySourceTree(source, copy)).hash).toBe(
-      (await readSourceTree(source)).hash,
-    );
+    expect(
+      (await copySourceTree(source, copy, await readSourceTree(source))).hash,
+    ).toBe((await readSourceTree(source)).hash);
     await symlink("../outside", path.join(source, "outside"));
     await expect(
-      copySourceTree(source, path.join(await fixture(), "copy")),
+      copySourceTree(
+        source,
+        path.join(await fixture(), "copy"),
+        await readSourceTree(source),
+      ),
     ).rejects.toThrow("build_external_link");
   },
 );

@@ -317,8 +317,14 @@ retried twice; other failures are cleanup errors. `cleanup.handBack` records `re
 needs nothing. Owned and headless rooms close with the run and skip it, as does
 a run whose players never attached.
 
-Owned tests pin source, policy and evaluator into one sealed build. Source is
-hashed before and after copying; installation and compilation must preserve it.
+Owned tests pin source, policy and evaluator into one sealed build. One reading
+of the game's source decides its build key and what is copied; the copy must read
+back the same. A new build is read again only once its build scope has closed, so
+that one reading covers installation, compilation and anything they left running;
+only then does it become reusable. A reused build is read once before play, since
+no game code runs between that reading and play. Every run is read again after play.
+A source edit made while a test seals no longer fails it: the test plays and
+records the state the first reading saw.
 The frozen dependency installer uses independent copies and records PNPM's actual
 import method. Source, installed graph, distribution and toolchain identities
 are verified on cache reuse. The local cache retains at most three builds and
