@@ -1,4 +1,4 @@
-import { replay, type Vec2 } from "@air-jam/engine";
+import { Match, replay, type Vec2 } from "@air-jam/engine";
 import type { HeldControls } from "@air-jam/engine/input";
 import { playLocally, type Session } from "@air-jam/engine/play";
 import { describe, expect, it } from "vitest";
@@ -174,5 +174,30 @@ describe("Suzu", () => {
       session.frame(now);
     }
     replay(suzu, session.recording());
+  });
+
+  it("gives whoever comes after somebody left the free side", () => {
+    const match = new Match(suzu, { seed: 1, secret: "0".repeat(64) });
+    const seated = (...ids: number[]) => {
+      match.step({
+        players: ids.map((id) => ({
+          id,
+          name: `${id}`,
+          connected: true,
+          leader: false,
+        })),
+      });
+      return match.world
+        .each(Ringer)
+        .map(({ owner, ringer }) => [owner, ringer.place]);
+    };
+    expect(seated(1, 2)).toEqual([
+      [1, 0],
+      [2, 1],
+    ]);
+    expect(seated(2, 3)).toEqual([
+      [2, 1],
+      [3, 0],
+    ]);
   });
 });

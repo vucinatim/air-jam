@@ -10,7 +10,7 @@ import {
   Vector2,
 } from "three/webgpu";
 import { SeedBody } from "../game/world";
-import { SEAT_COLORS } from "./palette";
+import { colorsOf, PLACE_COLORS } from "./palette";
 import { Ribbon } from "./ribbon";
 import type { Scenery } from "./scenery";
 
@@ -32,7 +32,7 @@ export const seedLook = ({ sand, stage }: Scenery) => {
     24,
   );
   const core = new SphereGeometry(0.13, 16, 12);
-  const materials = SEAT_COLORS.map(({ main, light }) => {
+  const materials = PLACE_COLORS.map(({ main, light }) => {
     const trail = new MeshBasicNodeMaterial({
       color: light,
       transparent: true,
@@ -62,8 +62,9 @@ export const seedLook = ({ sand, stage }: Scenery) => {
   buried.position.y = -2;
   stage.scene.add(buried);
 
-  return look(SeedBody, (self) => {
-    const material = materials[((self.owner ?? 1) - 1) % materials.length];
+  return look(SeedBody, (self, { world }) => {
+    const material =
+      materials[PLACE_COLORS.indexOf(colorsOf(world, self.owner))];
     const top = new Mesh(shape, material.top);
     top.castShadow = true;
     const spin = new Group();

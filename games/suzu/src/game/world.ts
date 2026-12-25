@@ -35,6 +35,8 @@ export const Body = component("body", {
 });
 
 export const Ringer = component("ringer", {
+  /** Which side of the garden is theirs, and with it their colour. */
+  place: int(),
   facing: angle(),
   act: oneOf("free", "dash", "strike", "stagger", "out"),
   /** Runs from the start of the act. */

@@ -11,7 +11,7 @@ const live = (
   let changes = 0;
   for (let now = from; now < from + seconds * 1000; now += 1000 / 60) {
     const before = watch.slow;
-    watch.look(now, ahead(now));
+    watch.look(now, { aheadSteps: ahead(now), poor: false });
     if (watch.slow !== before) changes += 1;
   }
   return changes;

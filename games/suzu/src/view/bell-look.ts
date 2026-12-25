@@ -31,7 +31,7 @@ import { isFrozen } from "../game/ringer";
 import { BELL } from "../game/tuning";
 import { BellBody, Rang, Smashed } from "../game/world";
 import { approach, clamp01, Spring } from "./motion";
-import { seatColors } from "./palette";
+import { colorsOf } from "./palette";
 import { Ribbon } from "./ribbon";
 import type { Scenery } from "./scenery";
 
@@ -114,7 +114,7 @@ export const bellLook = ({ sand, dust, stage }: Scenery) => {
 
     return {
       object,
-      frame({ body: { position, velocity }, bell }, { dt, time }) {
+      frame({ body: { position, velocity }, bell }, { dt, time, world }) {
         const x = position.x - last.x;
         const y = position.y - last.y;
         const distance = settled ? Math.hypot(x, y) : 0;
@@ -150,7 +150,8 @@ export const bellLook = ({ sand, dust, stage }: Scenery) => {
         last.y = position.y;
 
         const lit = bell.litBy !== null;
-        if (lit) (glowColor.value as Color).set(seatColors(bell.litBy).main);
+        if (lit)
+          (glowColor.value as Color).set(colorsOf(world, bell.litBy).main);
         glow.value = approach(
           glow.value,
           lit ? 0.75 + bell.rally * 0.16 : 0,

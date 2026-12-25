@@ -14,7 +14,7 @@ import {
   type BufferGeometry,
   type Material,
 } from "three/webgpu";
-import { COLORS, type seatColors } from "./palette";
+import { COLORS, type PlaceColors } from "./palette";
 
 export const HAT_HEIGHT = 1.27;
 
@@ -36,7 +36,7 @@ const matte = (color: Color | string, roughness = 0.85) =>
   new MeshStandardNodeMaterial({ color, roughness });
 
 /** The ringer's figure, looking along +x, in pieces the look can move. */
-export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
+export const createRingerBody = (colors: PlaceColors) => {
   const cloth = matte(colors.main);
   const deep = matte(colors.deep);
   const skin = matte(COLORS.skin, 0.7);

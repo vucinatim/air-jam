@@ -6,7 +6,7 @@ import { RINGER, ROUND } from "../game/tuning";
 import { Ringer, Round } from "../game/world";
 import type { LineWatch } from "../line-watch";
 import type { Way } from "../seat";
-import { seatColors } from "../view/palette";
+import { colorsOf, PLACE_COLORS } from "../view/palette";
 import { LineStrip } from "./line-strip";
 import { useWatched, type Beat } from "./watch";
 
@@ -23,15 +23,20 @@ interface HudProps {
 
 const count = (amount: number) => Array.from({ length: amount }, (_, i) => i);
 
+const slowWords = (own: boolean, full: boolean) => {
+  if (!own) return "Slow connection on their side";
+  return full
+    ? "Connection full. Your ringer waits until it clears"
+    : "Slow connection. It’s the line, not you";
+};
+
 const Side = ({
   session,
   beat,
   watch,
   player,
-  right,
 }: Pick<HudProps, "session" | "beat" | "watch"> & {
   player: PlayerId;
-  right: boolean;
 }) => {
   const mine = () =>
     session.world.each(Ringer).find(({ owner }) => owner === player);
@@ -42,11 +47,14 @@ const Side = ({
     beat,
     () => (own ? watch.slow : mine()?.ringer.slowLine) ?? false,
   );
-  const colors = seatColors(player);
+  const full = useWatched(beat, () => own && watch.full);
+  const place = useWatched(beat, () => mine()?.ringer.place ?? 0);
+  const right = place % 2 === 1;
+  const colors = PLACE_COLORS[place];
   const name = own ? "You" : colors.name;
   return (
     <section
-      className={`flex flex-col gap-2 ${right ? "items-end" : "items-start"}`}
+      className={`flex flex-col gap-2 ${right ? "ml-auto items-end" : "items-start"}`}
       aria-label={`${name}: ${health} health, ${wins} rounds won`}
     >
       <div
@@ -100,9 +108,7 @@ const Side = ({
                 />
               ))}
             </span>
-            {own
-              ? "Slow connection. It’s the line, not you"
-              : "Slow connection on their side"}
+            {slowWords(own, full)}
           </>
         )}
       </p>
@@ -119,7 +125,7 @@ const Call = ({
     const { world } = session;
     const { phase, entered, number, winner } = world.facts(Round);
     const mine = winner === session.me;
-    const { name } = seatColors(winner);
+    const { name } = colorsOf(world, winner);
     if (phase === "practice" && way === "friend") return "Waiting for a friend";
     if (phase === "ready") return `Round ${number}`;
     if (phase === "over" && entered > 0.65) {
@@ -214,7 +220,11 @@ export const Hud = ({
   const [spoiling, setSpoiling] = useState(false);
   const trouble = useWatched(beat, () => troubleOf(session.status));
   const seated = useWatched(beat, () =>
-    session.world.players.map(({ id }) => id).join(" "),
+    session.world
+      .each(Ringer)
+      .sort((one, other) => one.ringer.place - other.ringer.place)
+      .map(({ owner }) => owner)
+      .join(" "),
   );
   const known = useWatched(beat, () => performance.now() > HINTS_FOR_MS);
   return (
@@ -223,14 +233,13 @@ export const Hud = ({
         {seated
           .split(" ")
           .filter(Boolean)
-          .map((id, index) => (
+          .map((id) => (
             <Side
               key={id}
               session={session}
               beat={beat}
               watch={watch}
               player={Number(id)}
-              right={index % 2 === 1}
             />
           ))}
       </div>

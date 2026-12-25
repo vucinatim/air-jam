@@ -21,7 +21,7 @@ import { actAge, isFrozen } from "../game/ringer";
 import { DASH, STRIKE } from "../game/tuning";
 import { Hurt, RingerBody } from "../game/world";
 import { approach, approachAngle, clamp01, easeOut, Spring } from "./motion";
-import { seatColors } from "./palette";
+import { PLACE_COLORS } from "./palette";
 import { Ribbon } from "./ribbon";
 import { createRingerBody, HAT_HEIGHT } from "./ringer-body";
 import type { Scenery } from "./scenery";
@@ -78,7 +78,7 @@ const createStroke = (color: string) => {
 
 export const ringerLook = ({ sand, dust, sound }: Scenery) =>
   look(RingerBody, (self, session) => {
-    const colors = seatColors(self.owner);
+    const colors = PLACE_COLORS[self.ringer.place];
     const body = createRingerBody(colors);
     const stroke = createStroke("#fffaf0");
     const scarf = new Ribbon(

@@ -15,7 +15,7 @@ import {
 import { bellLook } from "./bell-look";
 import { Dust } from "./dust";
 import { createGarden } from "./garden";
-import { seatColors } from "./palette";
+import { colorsOf } from "./palette";
 import { ringerLook } from "./ringer-look";
 import { Sand } from "./sand";
 import { seedLook } from "./seed-look";
@@ -38,7 +38,7 @@ export const showSuzu = (session: Session, stage: Stage, sound: Sound) => {
   ]);
 
   const sparkOf = (player: number | null) =>
-    new Color(seatColors(player).light).multiplyScalar(2.2);
+    new Color(colorsOf(session.world, player).light).multiplyScalar(2.2);
   const white = new Color("#fff3d6").multiplyScalar(2);
   session.on(Smashed, ({ at, toward, speed, by }) => {
     const strength = Math.min(1, speed / 32);

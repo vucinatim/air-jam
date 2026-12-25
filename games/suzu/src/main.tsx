@@ -111,8 +111,7 @@ const frame = (now: number) => {
   else hands.drive();
   show(now);
   if (!warm.done) warmUp(took);
-  if (report && session.status.phase === "playing")
-    watch.look(now, report.aheadSteps);
+  if (report && session.status.phase === "playing") watch.look(now, report);
   if (warm.shown) keepTold(now);
 };
 requestAnimationFrame(frame);

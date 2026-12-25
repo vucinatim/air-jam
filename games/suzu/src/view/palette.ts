@@ -1,14 +1,25 @@
+import type { PlayerId, ReadWorld } from "@air-jam/engine";
 import { Color } from "three/webgpu";
+import { Ringer } from "../game/world";
 
-export const SEAT_COLORS = [
+/** One for each place in the garden. */
+export const PLACE_COLORS = [
   { name: "Vermilion", main: "#d8402b", deep: "#8f2219", light: "#ff8a5c" },
   { name: "Indigo", main: "#1f62ad", deep: "#143a70", light: "#66b7ff" },
   { name: "Moss", main: "#5d8a35", deep: "#365420", light: "#b6e071" },
   { name: "Plum", main: "#8a3f86", deep: "#542252", light: "#e592dc" },
 ] as const;
 
-export const seatColors = (player: number | null) =>
-  SEAT_COLORS[((player ?? 1) - 1) % SEAT_COLORS.length];
+export type PlaceColors = (typeof PLACE_COLORS)[number];
+
+/** A player's colours, from the place of their ringer. */
+export const colorsOf = (
+  world: ReadWorld,
+  player: PlayerId | null,
+): PlaceColors =>
+  PLACE_COLORS[
+    world.each(Ringer).find(({ owner }) => owner === player)?.ringer.place ?? 0
+  ];
 
 export const COLORS = {
   sand: new Color("#e6d6ba"),

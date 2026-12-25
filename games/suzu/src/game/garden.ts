@@ -9,6 +9,7 @@ export const STONES = [
   { x: 4.3, y: 2.2, radius: 0.85 },
 ] as const;
 
+/** Where a round finds each ringer, by their place. */
 export const SEATS: readonly Vec2[] = [
   { x: -6.2, y: 0.8 },
   { x: 6.2, y: -0.8 },
