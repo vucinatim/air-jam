@@ -79,7 +79,9 @@ its owner record with file mode 0600 and authenticates every request against its
 instance and secret. Exclusive creation admits only one owner. Shutdown rejects
 new work, drains in-progress opens and disconnects their late controllers.
 Fifteen minutes without a session operation expires that session; one hour is
-the maximum session lifetime. An empty owner exits after five minutes.
+the maximum session lifetime. An empty owner exits after five minutes. A run still
+being admitted, sealed, played or torn down is work, however long it takes;
+the five minutes count from when it ends.
 
 `airjam session status`, `airjam status`, `airjam session stop` and `airjam reset
 local` expose owner inspection and cleanup. Discovery never automatically deletes
@@ -315,18 +317,77 @@ retried twice; other failures are cleanup errors. `cleanup.handBack` records `re
 needs nothing. Owned and headless rooms close with the run and skip it, as does
 a run whose players never attached.
 
-Owned tests pin source, policy and evaluator into one sealed build. Source is
-hashed before and after copying; installation and compilation must preserve it.
+Owned tests pin source, policy and evaluator into one sealed build. One reading
+of the game's source decides its build key and what is copied; once the copy is
+done, the game must still read the same. A new build is read again only once its build scope has closed, so
+that one reading covers installation, compilation and anything they left running;
+only then does it become reusable. A reused build is read once before play, since
+no game code runs between that reading and play. Every run is read again after play.
+A file changed or added while the game is being read and copied still fails the
+test as `build_source_changed`, so the copy is always a state the game really had.
+An edit after that does no harm: the test plays and records the copy, and
+`build.gameChangedSince` in the ended run's record says whether the game's files
+have moved on from the ones it tested.
 The frozen dependency installer uses independent copies and records PNPM's actual
-import method. Source, installed graph, distribution and toolchain identities
-are verified on cache reuse. The local cache retains at most three builds and
-2 GiB of logical file bytes, evicting oldest entries. Each run retains its
+import method. Installed packages are read in full once, after installation.
+Every later reading compares what the file system says about each file (device,
+inode, size, modified and change time) with what it said then, and reads the file
+again whenever a fact differs or cannot vouch for it: a file written in the same
+clock tick as the full reading, a file system whose change time is not real, and
+Windows, where every file is read. Any write sets a file's change time to now and
+nothing can set it back, so a same-size write with its modified time restored is
+still noticed. A copied or restored build folder has new inodes and change times
+and is read again. A doubt is settled by reading, never by passing or failing.
+
+Builds whose install inputs are the same share one set of installed packages,
+kept under `.airjam/devtools/game-dependencies/` and linked into each build as
+`node_modules`. The inputs are `package.json`, `pnpm-lock.yaml`,
+`pnpm-workspace.yaml` and `.npmrc`, together with the toolchain identity (Node,
+PNPM, platform, project root), `NODE_ENV`, `NODE_OPTIONS` and the settings PNPM
+resolves, a creator's own and global ones included. They are asked of the PNPM
+version that installs, because a newer one answers for itself; when that version
+cannot be asked, nothing kept is reused. Credentials are left out: they decide
+only whether PNPM may download. So a changed line or a new session reuses the
+packages, and a changed lockfile installs new ones. A build may read any variable
+into its bundle, so its own key still counts them all, and these settings too: a new session builds an
+unchanged game once more, on the same packages. The shared install runs in its own copy
+of the game with a pinned repository of its own, exactly as in a build's copy.
+Packages are shared only when the install read nothing else of the game: not when
+the project has its own install scripts, workspace members, a pnpmfile, patched
+packages, local `file:`/`link:` packages or its own setting for PNPM's side-effects
+cache, and not when any install script ran (a script may
+depend on the game). Then, or if the shared install fails, the build installs its
+own packages in its copy as before. With PNPM's side-effects cache, package
+scripts usually run only the first time a store sees them. Tool caches in
+`node_modules` (`.cache`, `.vite`, `.vite-temp`) are emptied before each new
+build, so no build inherits another's. Kept packages are read before a new build
+uses them. Packages that changed are installed afresh, and a kept build that
+changed, or whose packages changed, is built afresh: never trusted, and never a
+reason to fail the test. The build log says so, and why a build installed alone. A change made during a test is
+still reported by that test. Source, installed graph, distribution and toolchain
+identities are verified on cache reuse. The local cache retains at most three
+builds and 2 GiB of logical file bytes, evicting oldest entries. Shared packages
+count once and leave with the last kept build that uses them. A failed or stopped
+build leaves its packages for the next try, which removes every other unused set
+before installing, so at most one ever waits outside that limit. Each run retains its
 original source archive (at most 16 MiB compressed) and build receipt. The
 archive carries `.airjam-source.json`, the full source tree manifest whose
 per-file digests reproduce the source hash; large static assets (models, audio,
 video, images and fonts of 256 KiB or more) are recorded there by size and
 digest instead of being copied, so asset-heavy games fit while staying pinned.
-Files that can hold secrets or private history (`.git`, `.env` and its variants
+A game's identity is its source without Git's bookkeeping: `.git` is left out
+wherever it appears (`SOURCE_IDENTITY_PROGRAM` in `@air-jam/devtools/source-tree`
+answers "is this still the same game?"; `SOURCE_TREE_PROGRAM` still answers "is
+there something new to save?" and still counts history). So `git status` or a
+commit during a test does no harm, and a commit alone reuses the build. The sealed
+copy gets a Git repository of its own, never a copy of the creator's: it borrows
+the creator's objects read-only and is pinned to the commit and tags checked out
+when the copy was made, so a build asking Git for a version gets the game's answer,
+while anything that writes (an install script setting a hook path) writes only to
+the copy. The creator's Git configuration, remotes included, is not in it. The commit is not part of the identity, so a build reused after a commit
+keeps the version it was built with. A game whose repository has no commit gets an empty one, and a game without Git gets none. Variables that point Git elsewhere (`GIT_DIR`,
+`GIT_WORK_TREE` and the like) are removed for the install and build.
+Files that can hold secrets (`.env` and its variants
 except `.env.example`, `.npmrc`, key files) and whatever the game's own
 `.gitignore` ignores are left out the same way: named and pinned by digest, their
 contents never copied. `AIRJAM-LEFT-OUT.txt` in the archive lists what is missing

@@ -40,6 +40,7 @@ const buildProject = (projectDir: string) =>
   materializeGameBuild({
     projectDir,
     configRelative: "airjam.config.ts",
+    installSettings: "c".repeat(64),
     toolchain: {
       node: process.version,
       pnpm: "9.9.0",
@@ -126,7 +127,7 @@ test("source evidence leaves out private, ignored and large files, says so, and 
     ]);
     expect(entries.get("src/game.ts")?.toString()).toBe(files["src/game.ts"]);
     expect(entries.get(SOURCE_ARCHIVE_LEFT_OUT)!.toString()).toMatch(
-      /names often hold keys[^:]*:\n {2}\.env\.local\n {2}\.git\n {2}server\/service\.PEM\n\n.*\.gitignore[^:]*:\n {2}keys\n\n.*large:\n {2}public\/models\/ship\.glb\n/,
+      /names often hold keys[^:]*:\n {2}\.env\.local\n {2}server\/service\.PEM\n\n.*\.gitignore[^:]*:\n {2}keys\n\n.*large:\n {2}public\/models\/ship\.glb\n/,
     );
     const manifest = sourceTreeSchema.parse(
       JSON.parse(entries.get(SOURCE_ARCHIVE_MANIFEST)!.toString()),
@@ -134,11 +135,12 @@ test("source evidence leaves out private, ignored and large files, says so, and 
     expect(manifest.entries.map((entry) => entry.path)).toEqual(
       expect.arrayContaining([
         ".env.local",
-        ".git/config",
         "keys/gcp.json",
         "public/models/ship.glb",
       ]),
     );
+    // Git's bookkeeping is not part of the game, so it is not part of the proof either.
+    expect(manifest.entries.some((entry) => entry.path === ".git")).toBe(false);
     expect(manifest.hash).toBe(build.manifest.sourceHash);
     expect(
       execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, "-", "fold"], {

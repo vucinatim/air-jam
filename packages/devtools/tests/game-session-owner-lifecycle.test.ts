@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GameRunOwner } from "../src/game-run-owner.js";
 import {
   readGameSessionBrokerState,
   requestGameSessionBroker,
@@ -189,5 +190,36 @@ it("contains an expiry cleanup failure to that session and keeps a newer manual 
     await broker.running;
     await broker.cleanup();
     diagnostic.mockRestore();
+  }
+});
+
+it("keeps an owner whose test is still sealing past five idle minutes, then stops once the work ends", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"] });
+  const busy = vi.spyOn(GameRunOwner.prototype, "busy").mockReturnValue(true);
+  const broker = await owner();
+  try {
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(
+      requestGameSessionBroker({
+        state: broker.state,
+        request: { operation: "health" },
+      }),
+    ).resolves.toMatchObject({ draining: false });
+    busy.mockReturnValue(false);
+    vi.setSystemTime(Date.now() + 4 * 60_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(
+      requestGameSessionBroker({
+        state: broker.state,
+        request: { operation: "health" },
+      }),
+    ).resolves.toMatchObject({ draining: false });
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await broker.running;
+  } finally {
+    busy.mockRestore();
+    await broker.cleanup();
   }
 });
