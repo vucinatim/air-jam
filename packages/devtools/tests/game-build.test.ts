@@ -107,6 +107,12 @@ test("cache reuse re-verifies source, distribution and original archive without 
   expect(second.manifest).toEqual(first.manifest);
   expect(options.install).toHaveBeenCalledTimes(1);
   expect(options.build).toHaveBeenCalledTimes(1);
+  const installed = path.join(first.rootDir, "node_modules/package.js");
+  await writeFile(installed, "INSTALLED CODE");
+  await expect(verifyPinnedGameBuild(first)).rejects.toThrow(
+    "Installed dependencies were modified",
+  );
+  await writeFile(installed, "installed code");
   await writeFile(path.join(first.distDir, "index.html"), "tampered");
   await expect(materializeGameBuild(options)).rejects.toThrow(
     "build_integrity_changed",

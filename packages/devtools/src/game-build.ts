@@ -29,7 +29,11 @@ import {
   resolveDevtoolsHelperArgs,
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
-import { inspectInstalledDependencies } from "./installed-dependencies.js";
+import {
+  inspectInstalledDependencies,
+  installedIndexSchema,
+  type InstalledIndex,
+} from "./installed-dependencies.js";
 import {
   closeAfterProcessFailure,
   closeScopedProcess,
@@ -123,10 +127,33 @@ export async function distributionFiles(
   }
   return files;
 }
+/** Beside build.json: what the file system said about each installed file when it was read. */
+const installedIndexPath = (build: Pick<PinnedGameBuild, "manifestPath">) =>
+  path.join(path.dirname(build.manifestPath), "installed-index.json");
+
+async function readInstalledIndex(
+  build: PinnedGameBuild,
+): Promise<InstalledIndex | null> {
+  try {
+    const index = installedIndexSchema.parse(
+      JSON.parse(await readFile(installedIndexPath(build), "utf8")),
+    );
+    // An index from another reading of these packages cannot vouch for them.
+    return index.installedTreeHash ===
+      build.manifest.dependencies.installedTreeHash
+      ? index
+      : null;
+  } catch {
+    // Without a usable index every installed file is read.
+    return null;
+  }
+}
+
 export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
   const installed = await inspectInstalledDependencies(
     build.rootDir,
     build.manifest.toolchain.projectRoot,
+    { index: await readInstalledIndex(build) },
   );
   if (
     installed.installedTreeHash !==
@@ -271,8 +298,20 @@ export async function materializeGameBuild(options: {
     const { rootDir } = paths(directory);
     await pinSourceRepository(options.projectDir, rootDir);
     const installation = await options.install(rootDir);
+    // The one full reading of the installed packages; later ones compare file facts.
+    const installed = await inspectInstalledDependencies(
+      rootDir,
+      options.projectDir,
+      { record: true },
+    );
+    await writeFile(
+      installedIndexPath(paths(directory)),
+      JSON.stringify(installed.index),
+      { flag: "wx", mode: 0o600 },
+    );
     const dependencies = {
-      ...(await inspectInstalledDependencies(rootDir, options.projectDir)),
+      installedTreeHash: installed.installedTreeHash,
+      installedLockfileHash: installed.installedLockfileHash,
       installation,
     };
     if (dependencies.installedLockfileHash !== lockfileHash)

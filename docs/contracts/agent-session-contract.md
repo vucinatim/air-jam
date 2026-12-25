@@ -326,7 +326,15 @@ no game code runs between that reading and play. Every run is read again after p
 A source edit made while a test seals no longer fails it: the test plays and
 records the state the first reading saw.
 The frozen dependency installer uses independent copies and records PNPM's actual
-import method. Source, installed graph, distribution and toolchain identities
+import method. Installed packages are read in full once, after installation.
+Every later reading compares what the file system says about each file (device,
+inode, size, modified and change time) with what it said then, and reads the file
+again whenever a fact differs or cannot vouch for it: a file written in the same
+clock tick as the full reading, a file system whose change time is not real, and
+Windows, where every file is read. Any write sets a file's change time to now and
+nothing can set it back, so a same-size write with its modified time restored is
+still noticed. A copied or restored build folder has new inodes and change times
+and is read again. A doubt is settled by reading, never by passing or failing. Source, installed graph, distribution and toolchain identities
 are verified on cache reuse. The local cache retains at most three builds and
 2 GiB of logical file bytes, evicting oldest entries. Each run retains its
 original source archive (at most 16 MiB compressed) and build receipt. The
