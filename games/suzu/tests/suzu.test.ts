@@ -1,0 +1,178 @@
+import { replay, type Vec2 } from "@air-jam/engine";
+import type { HeldControls } from "@air-jam/engine/input";
+import { playLocally, type Session } from "@air-jam/engine/play";
+import { describe, expect, it } from "vitest";
+import { createBot } from "../src/game/bot";
+import { suzu } from "../src/game/game";
+import { BELL, DASH, RINGER, ROUND } from "../src/game/tuning";
+import {
+  Bell,
+  Body,
+  Hurt,
+  ready,
+  Ringer,
+  Round,
+  Slipped,
+  Smashed,
+} from "../src/game/world";
+
+type Button = "strike" | "dash" | "seed";
+
+type Held = { move?: Vec2; aim?: Vec2 };
+
+/** Steps a match by hand, holding the controls of every seat. */
+const play = (seats: 1 | 2) => {
+  const said = new Set<number>();
+  const sayReady = (seat: Session) => {
+    if (said.has(seat.me) || seat.world.each(Ringer).length < seats) return;
+    said.add(seat.me);
+    void seat.send(ready, {});
+  };
+  const hands: Record<number, HeldControls> = { 1: {}, 2: {} };
+  const session = playLocally(suzu, {
+    seed: 7,
+    bots:
+      seats === 2
+        ? [
+            (seat) => {
+              sayReady(seat.session);
+              return hands[2];
+            },
+          ]
+        : [],
+  });
+  let now = 0;
+  const step = (count = 1) => {
+    for (let index = 0; index < count; index += 1) {
+      sayReady(session);
+      session.control(hands[1]);
+      session.frame(now);
+      now += 1000 / 60 + 1e-6;
+      for (const player of [1, 2])
+        hands[player] = {
+          ...hands[player],
+          strike: false,
+          dash: false,
+          seed: false,
+        };
+    }
+  };
+  const hold = (
+    player: number,
+    { move = { x: 0, y: 0 }, aim = { x: 1, y: 0 } }: Held,
+    press?: Button,
+  ) => {
+    hands[player] = { move, aim, ...(press && { [press]: true }) };
+  };
+  const ringer = (player: number) =>
+    session.world.each(Body, Ringer).find(({ owner }) => owner === player)!;
+  return { session, step, hold, ringer };
+};
+
+const east = { x: 1, y: 0 };
+const west = { x: -1, y: 0 };
+
+/** Brings both ringers face to face in the middle of a fight. */
+const faceOff = () => {
+  const game = play(2);
+  game.step(ROUND.ready + 8);
+  const line = (y: number): Vec2 => ({ x: 0, y });
+  game.hold(1, { move: line(1) });
+  game.hold(2, { move: line(1), aim: west });
+  game.step(60);
+  while (
+    game.ringer(2).body.position.x - game.ringer(1).body.position.x >
+    1.9
+  ) {
+    game.hold(1, { move: east });
+    game.hold(2, { move: west, aim: west });
+    game.step();
+  }
+  game.hold(1, {});
+  game.hold(2, { aim: west });
+  game.step(8);
+  return game;
+};
+
+describe("Suzu", () => {
+  it("answers a key at once and stops crisply", () => {
+    const { step, hold, ringer } = play(1);
+    step(2);
+    hold(1, { move: east });
+    step(6);
+    expect(ringer(1).body.velocity.x).toBeCloseTo(RINGER.speed, 1);
+    hold(1, {});
+    step(6);
+    expect(ringer(1).body.velocity.x).toBe(0);
+  });
+
+  it("lands a blow with weight, and a dash slips it", () => {
+    const { session, step, hold, ringer } = faceOff();
+    const hurt: number[] = [];
+    let slipped = 0;
+    session.on(Hurt, ({ left }) => hurt.push(left));
+    session.on(Slipped, () => (slipped += 1));
+    hold(1, {}, "strike");
+    step(12);
+    expect(hurt).toEqual([RINGER.health - 1]);
+    expect(ringer(2).body.velocity.x).toBeGreaterThan(5);
+
+    const again = faceOff();
+    again.session.on(Hurt, () => hurt.push(-1));
+    again.session.on(Slipped, () => (slipped += 1));
+    again.hold(1, {}, "strike");
+    again.step(2);
+    again.hold(2, { move: { x: 0, y: -1 }, aim: west }, "dash");
+    again.step(DASH.steps);
+    expect(hurt).toHaveLength(1);
+    expect(slipped).toBe(1);
+  });
+
+  it("smashes the bell where the mallet points and lights it", () => {
+    const { session, step, hold, ringer } = play(1);
+    step(70);
+    const smashes: number[] = [];
+    session.on(Smashed, ({ speed }) => smashes.push(speed));
+    const bell = () => session.world.each(Body, Bell)[0];
+    while (bell().body.position.x - ringer(1).body.position.x > 1.6) {
+      const y = bell().body.position.y - ringer(1).body.position.y;
+      hold(1, { move: { x: Math.abs(y) > 0.1 ? 0 : 1, y: Math.sign(y) } });
+      step();
+    }
+    hold(1, {}, "strike");
+    step(20);
+    expect(smashes).toHaveLength(1);
+    expect(bell().bell.litBy).toBe(1);
+    expect(bell().body.velocity.x).toBeGreaterThan(BELL.smash * 0.9);
+  });
+
+  it("ends a round with the last one standing, and opens the next", () => {
+    const { session, step, hold, ringer } = faceOff();
+    const round = () => session.world.facts(Round);
+    while (round().phase === "fight") {
+      const way = ringer(2).body.position.x - ringer(1).body.position.x;
+      const across = ringer(2).body.position.y - ringer(1).body.position.y;
+      const far = Math.hypot(way, across);
+      const at = { x: way / far, y: across / far };
+      hold(1, { move: at, aim: at }, far < 1.8 ? "strike" : undefined);
+      step(2);
+    }
+    expect(round()).toMatchObject({ phase: "over", winner: 1, number: 1 });
+    step(ROUND.over + 2);
+    expect(round()).toMatchObject({ phase: "ready", number: 2 });
+    expect(ringer(2).ringer.health).toBe(RINGER.health);
+  });
+
+  it("replays a fight between bots exactly", () => {
+    const session = playLocally(suzu, { bots: [createBot()], seed: 3 });
+    const stand = createBot();
+    let seed = 1;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let step = 0; step < 60 * 6; step += 1) {
+      const now = step * (1000 / 60 + 1e-6);
+      session.control(stand({ session, now, random }));
+      session.frame(now);
+    }
+    replay(suzu, session.recording());
+  });
+});

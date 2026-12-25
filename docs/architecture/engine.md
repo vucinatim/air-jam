@@ -140,6 +140,39 @@ wait, it forgets the match. It has run in Cloudflare's runtime on one machine,
 through a restart, and not yet in their network, where pauses still have to be
 measured.
 
+## Drawing
+
+`@air-jam/engine/three` keeps a three.js scene showing a session's world. A game
+says what a thing looks like with a look, one for each prefab:
+
+```ts
+const seedLook = look(SeedBody, (self, session) => {
+  const object = new Mesh(shape, colorOf(self.owner));
+  return {
+    object,
+    frame({ body }, { dt, time }) {
+      object.position.set(body.position.x, 0.4, body.position.y);
+    },
+    leaving: ({ dt }) => shrink(object, dt),
+    dispose: () => {},
+  };
+});
+
+const drawing = drawWorld(session, scene, [seedLook]);
+```
+
+The function runs once for each thing that appears and keeps what it needs for that
+one. `frame` runs every drawn frame, `leaving` goes on after the thing left the
+world for as long as it returns true, and `session.on` lets a look answer events. A
+look only reads: the world it is given cannot be changed. Read how long something
+has been going on from a `stopwatch`, which runs at the moment that thing is drawn
+at, and never smooth a position again, because that hides what the network does.
+
+The game owns the scene, the camera and the renderer, and calls `session.frame`,
+then `drawing.frame`, then renders. React draws menus and numbers from the same
+world, never the frame. `webgpuShows` says whether WebGPU really reaches the canvas
+in this browser: some offer it, report no error and show nothing.
+
 ## Measuring feel
 
 `pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one
