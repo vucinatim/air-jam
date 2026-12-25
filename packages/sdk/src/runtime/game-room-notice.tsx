@@ -61,11 +61,25 @@ const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
     ? { ...notice, detail: reason }
     : notice;
 
-/** With no code to scan, the screen itself is the only way on. */
-const withoutCode = (notice: RoomNotice): RoomNotice =>
-  notice.situation.kind === "renewed"
-    ? { ...notice, detail: "Press any key to go on." }
-    : notice;
+/** Says what works at this very screen: a frame gets no keys until somebody clicks into it, and there may be no code to scan. */
+const wayOnHere = (notice: RoomNotice, hasCode: boolean): RoomNotice => {
+  const framed = window.parent !== window;
+  switch (notice.situation.kind) {
+    case "waiting":
+      return framed
+        ? { ...notice, detail: "Tap Continue on a phone, or click here." }
+        : notice;
+    case "renewed":
+      return hasCode
+        ? notice
+        : {
+            ...notice,
+            detail: framed ? "Click to go on." : "Press any key to go on.",
+          };
+    default:
+      return notice;
+  }
+};
 
 /** The room's own words over a game's screen. */
 export const ScreenNotice = (): JSX.Element => {
@@ -75,8 +89,7 @@ export const ScreenNotice = (): JSX.Element => {
     useAirJamHost();
   const said =
     situation && lastError ? withReason(situation, lastError) : situation;
-  const notice =
-    said && joinUrlStatus === "unavailable" ? withoutCode(said) : said;
+  const notice = said && wayOnHere(said, joinUrlStatus !== "unavailable");
   const renewed = notice?.situation.kind === "renewed";
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
