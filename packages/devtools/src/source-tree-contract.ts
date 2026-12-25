@@ -88,16 +88,6 @@ export const SOURCE_TREE_PROGRAM = sourceTreeProgram("");
 /** Left out of a game's identity wherever they appear: Git's own bookkeeping, never the game. */
 const SOURCE_IDENTITY_EXCLUDED_NAMES = [".git"];
 
-/** The programs' own rule, for a path whose folder is part of the game. */
-export const isOutsideIdentity = (filename: string) => {
-  const name = filename.slice(filename.lastIndexOf("/") + 1);
-  return (
-    name === "node_modules" ||
-    SOURCE_IDENTITY_EXCLUDED_NAMES.includes(name) ||
-    SOURCE_EXCLUDES.some((value) => value.replace(/^\/|\/$/g, "") === filename)
-  );
-};
-
 /** "Is this still the same game?" The save question without Git's bookkeeping. */
 export const SOURCE_IDENTITY_PROGRAM = sourceTreeProgram(
   ` || ${JSON.stringify(SOURCE_IDENTITY_EXCLUDED_NAMES)}.includes(name)`,

@@ -180,6 +180,26 @@ test("failed builds and builders that modify source never publish a cache manife
   ).toEqual([]);
 });
 
+test("failed builds keep their packages for the next try but never pile them up", async () => {
+  const options = await fixture();
+  const kept = await materializeGameBuild(options);
+  const manifest = path.join(options.projectDir, "package.json");
+  const store = path.dirname(kept.dependenciesDir);
+  for (const name of ["one", "two", "three"]) {
+    await writeFile(manifest, JSON.stringify({ name }));
+    options.build.mockRejectedValueOnce(new Error("compiler failed"));
+    await expect(materializeGameBuild(options)).rejects.toThrow(
+      "compiler failed",
+    );
+    // The kept build's packages and this attempt's, nothing older.
+    expect(await readdir(store)).toHaveLength(2);
+  }
+  expect(options.install).toHaveBeenCalledTimes(4);
+  await materializeGameBuild(options);
+  expect(options.install).toHaveBeenCalledTimes(4);
+  await verifyPinnedGameBuild(kept);
+});
+
 test("cache evicts oldest builds to satisfy both byte and entry limits without following symlinks", async () => {
   const { projectDir } = await fixture();
   const cache = path.join(projectDir, "cache");

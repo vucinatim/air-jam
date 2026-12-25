@@ -87,6 +87,25 @@ async function sharedDependenciesOf(cache: string, buildDir: string) {
     : null;
 }
 
+/** Shared packages leave once no build uses them; `wanted` stays for the build about to use it. */
+async function removeUnusedDependencies(cache: string, wanted?: string) {
+  const store = sharedStore(cache);
+  const used = new Set(
+    await Promise.all(
+      (await readdir(cache)).map((name) =>
+        sharedDependenciesOf(cache, path.join(cache, name)),
+      ),
+    ),
+  );
+  for (const name of await readdir(store).catch(() => [] as string[]))
+    if (
+      /^[a-f0-9]{64}$/.test(name) &&
+      name !== wanted &&
+      !used.has(path.join(store, name))
+    )
+      await rm(path.join(store, name), { recursive: true, force: true });
+}
+
 /** Shared packages count once and leave with the last build that uses them, never before. */
 export async function enforceGameBuildCacheLimits(
   cache: string,
@@ -152,12 +171,7 @@ export async function enforceGameBuildCacheLimits(
     users.set(entry.shared, users.get(entry.shared)! - 1);
     if (users.get(entry.shared) === 0) bytes -= await sharedBytes(entry.shared);
   }
-  // Shared packages no kept build uses are not kept either.
-  const store = sharedStore(cache);
-  const kept = await readdir(store).catch(() => [] as string[]);
-  for (const name of kept)
-    if (/^[a-f0-9]{64}$/.test(name) && !users.get(path.join(store, name)))
-      await rm(path.join(store, name), { recursive: true, force: true });
+  await removeUnusedDependencies(cache);
 }
 
 export async function distributionFiles(
@@ -353,17 +367,25 @@ export async function materializeGameBuild(options: {
     const unshared = await unsharedReason(rootDir, source);
     if (unshared)
       console.error(`Installing packages for this build alone: ${unshared}.`);
-    const shared = unshared
-      ? null
-      : await provideSharedDependencies({
-          store: sharedStore(cache),
-          key: await sharedDependenciesKey(rootDir, source, options.toolchain),
-          rootDir,
-          source,
-          liveRoot: options.projectDir,
-          lockfileHash,
-          install: options.install,
-        });
+    let shared: Awaited<ReturnType<typeof provideSharedDependencies>> = null;
+    if (!unshared) {
+      const wanted = await sharedDependenciesKey(
+        rootDir,
+        source,
+        options.toolchain,
+      );
+      // A failed or killed build leaves its packages for the next try, and that try removes any others.
+      await removeUnusedDependencies(cache, wanted);
+      shared = await provideSharedDependencies({
+        store: sharedStore(cache),
+        key: wanted,
+        rootDir,
+        source,
+        liveRoot: options.projectDir,
+        lockfileHash,
+        install: options.install,
+      });
+    }
     let dependencies: PinnedGameBuild["manifest"]["dependencies"];
     let dependenciesDir = rootDir;
     if (shared) {

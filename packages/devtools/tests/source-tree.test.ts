@@ -15,12 +15,24 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   SOURCE_EXCLUDES,
   SOURCE_TREE_PROGRAM,
 } from "../src/source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "../src/source-tree.js";
+
+const copying = vi.hoisted(() => ({ after: async (): Promise<unknown> => {} }));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    copyFile: async (...args: Parameters<typeof real.copyFile>) => {
+      await real.copyFile(...args);
+      await copying.after();
+    },
+  };
+});
 
 const directories: string[] = [];
 async function fixture() {
@@ -31,6 +43,7 @@ async function fixture() {
   return directory;
 }
 afterEach(async () => {
+  copying.after = async () => {};
   await Promise.all(
     directories
       .splice(0)
@@ -97,10 +110,8 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
     }),
   ).toBe(expected);
   const destination = path.join(await fixture(), "copy");
-  expect(
-    (await copySourceTree(source, destination, await readSourceTree(source)))
-      .hash,
-  ).toBe(expected);
+  await copySourceTree(source, destination, await readSourceTree(source));
+  expect((await readSourceTree(destination)).hash).toBe(expected);
   await writeFile(path.join(source, "src/game.ts"), "changed");
   expect((await readSourceTree(destination)).hash).toBe(expected);
   expect((await readSourceTree(source)).hash).not.toBe(expected);
@@ -113,9 +124,10 @@ test.skipIf(process.platform === "win32")(
     await writeFile(path.join(source, "game.ts"), "hello");
     await symlink("game.ts", path.join(source, "linked.ts"));
     const copy = path.join(await fixture(), "copy");
-    expect(
-      (await copySourceTree(source, copy, await readSourceTree(source))).hash,
-    ).toBe((await readSourceTree(source)).hash);
+    await copySourceTree(source, copy, await readSourceTree(source));
+    expect((await readSourceTree(copy)).hash).toBe(
+      (await readSourceTree(source)).hash,
+    );
     await symlink("../outside", path.join(source, "outside"));
     await expect(
       copySourceTree(
@@ -127,16 +139,17 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test("a copy is refused when a file was added after its folder was read, and Git's own files are not such a file", async () => {
+test("a file added while the game is being copied is noticed, and Git's own files are not such a file", async () => {
   const source = await fixture();
   await mkdir(path.join(source, "src"));
+  await writeFile(path.join(source, "src/game.ts"), "game");
   const before = await readSourceTree(source);
-  await mkdir(path.join(source, ".git"));
+  copying.after = () => mkdir(path.join(source, ".git"));
   await copySourceTree(source, path.join(await fixture(), "copy"), before);
-  await writeFile(path.join(source, "src/new.ts"), "added");
+  copying.after = () => writeFile(path.join(source, "src/new.ts"), "added");
   await expect(
     copySourceTree(source, path.join(await fixture(), "copy"), before),
-  ).rejects.toThrow("src/new.ts was added");
+  ).rejects.toThrow("build_source_changed");
 });
 
 test("a game's identity ignores Git's bookkeeping while the save question still sees it", async () => {

@@ -318,8 +318,8 @@ needs nothing. Owned and headless rooms close with the run and skip it, as does
 a run whose players never attached.
 
 Owned tests pin source, policy and evaluator into one sealed build. One reading
-of the game's source decides its build key and what is copied; the copy must read
-back the same. A new build is read again only once its build scope has closed, so
+of the game's source decides its build key and what is copied; once the copy is
+done, the game must still read the same. A new build is read again only once its build scope has closed, so
 that one reading covers installation, compilation and anything they left running;
 only then does it become reusable. A reused build is read once before play, since
 no game code runs between that reading and play. Every run is read again after play.
@@ -365,7 +365,9 @@ reason to fail the test. The build log says so, and why a build installed alone.
 still reported by that test. Source, installed graph, distribution and toolchain
 identities are verified on cache reuse. The local cache retains at most three
 builds and 2 GiB of logical file bytes, evicting oldest entries. Shared packages
-count once and leave with the last kept build that uses them. Each run retains its
+count once and leave with the last kept build that uses them. A failed or stopped
+build leaves its packages for the next try, which removes every other unused set
+before installing, so at most one ever waits outside that limit. Each run retains its
 original source archive (at most 16 MiB compressed) and build receipt. The
 archive carries `.airjam-source.json`, the full source tree manifest whose
 per-file digests reproduce the source hash; large static assets (models, audio,
