@@ -1408,7 +1408,10 @@ it("owned runs load both policy and evaluator from the same pinned source", asyn
       configPath: "/sealed/src/airjam.config.ts",
     });
   const result = await f.owner.stop(f.request.runId);
-  expect(result.build?.integrity).toBe("verified");
+  expect(result.build).toMatchObject({
+    integrity: "verified",
+    gameChangedSince: true,
+  });
   expect(io.verifyBuild).toHaveBeenCalledOnce();
 });
 

@@ -243,6 +243,11 @@ export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
     );
 }
 
+/** Whether the creator's game has moved on from the version this build holds. */
+export const gameChangedSince = async (build: PinnedGameBuild) =>
+  (await readSourceTree(build.manifest.toolchain.projectRoot)).hash !==
+  build.manifest.sourceHash;
+
 /** Called inside the admitted build scope; IO and arbitrary build scripts stay contained. */
 export async function materializeGameBuild(options: {
   projectDir: string;

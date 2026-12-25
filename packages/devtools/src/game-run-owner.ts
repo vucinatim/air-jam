@@ -30,7 +30,11 @@ import {
   gameBuildIdentitySchema,
   type PinnedGameBuild,
 } from "./game-build-protocol.js";
-import { sealGameBuild, verifyPinnedGameBuild } from "./game-build.js";
+import {
+  gameChangedSince,
+  sealGameBuild,
+  verifyPinnedGameBuild,
+} from "./game-build.js";
 import {
   currentRoomAttachmentSchema,
   gameRunAddressSchema,
@@ -2302,6 +2306,13 @@ export class GameRunOwner {
             message: error instanceof Error ? error.message : String(error),
           };
         }
+        // Left out when the game could not be read; that says nothing about the test.
+        run.record.build.gameChangedSince = await gameChangedSince(
+          run.build,
+        ).catch((error) => {
+          console.error(error);
+          return undefined;
+        });
       }
       run.record.cleanup = cleanup;
       run.record.endedAt = new Date().toISOString();

@@ -53,6 +53,7 @@ vi.mock("../src/test-profile-process.js", () => ({
 vi.mock("../src/game-build.js", () => ({
   sealGameBuild: (...args: unknown[]) => io.build(...args),
   verifyPinnedGameBuild: (...args: unknown[]) => io.verifyBuild(...args),
+  gameChangedSince: async () => true,
 }));
 vi.mock("../src/games.js", () => ({
   inspectGame: (...args: unknown[]) => io.inspectGame(...args),

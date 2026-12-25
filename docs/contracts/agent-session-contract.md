@@ -325,7 +325,9 @@ only then does it become reusable. A reused build is read once before play, sinc
 no game code runs between that reading and play. Every run is read again after play.
 A file changed or added while the game is being read and copied still fails the
 test as `build_source_changed`, so the copy is always a state the game really had.
-An edit after that does no harm: the test plays and records the copy.
+An edit after that does no harm: the test plays and records the copy, and
+`build.gameChangedSince` in the ended run's record says whether the game's files
+have moved on from the ones it tested.
 The frozen dependency installer uses independent copies and records PNPM's actual
 import method. Installed packages are read in full once, after installation.
 Every later reading compares what the file system says about each file (device,
@@ -375,8 +377,7 @@ the creator's objects read-only and is pinned to the commit and tags checked out
 when the copy was made, so a build asking Git for a version gets the game's answer,
 while anything that writes (an install script setting a hook path) writes only to
 the copy. The creator's Git configuration, remotes included, is not in it. The commit is not part of the identity, so a build reused after a commit
-keeps the version it was built with. Without Git or a commit, the copy still gets
-an empty repository of its own. Variables that point Git elsewhere (`GIT_DIR`,
+keeps the version it was built with. A game whose repository has no commit gets an empty one, and a game without Git gets none. Variables that point Git elsewhere (`GIT_DIR`,
 `GIT_WORK_TREE` and the like) are removed for the install and build.
 Files that can hold secrets (`.env` and its variants
 except `.env.example`, `.npmrc`, key files) and whatever the game's own

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { findUp } from "./fs-utils.js";
 
 /** Variables that point Git at a repository other than the one it would discover. */
 export const GIT_REPOSITORY_VARIABLES = [
@@ -77,6 +78,8 @@ async function readCreatorRepository(projectDir: string) {
  * version questions still get the game's answer.
  */
 export async function pinSourceRepository(projectDir: string, copyDir: string) {
+  // Nothing to protect, and a build that looks for Git must go on finding none.
+  if (!(await findUp(projectDir, ".git"))) return;
   const creator = await readCreatorRepository(projectDir).catch(() => null);
   const pinned =
     creator?.commonDir && creator.commit
@@ -91,7 +94,7 @@ export async function pinSourceRepository(projectDir: string, copyDir: string) {
         : pinned.commit
       : undefined,
   });
-  if (!pinned) return { commit: null };
+  if (!pinned) return;
   await writeFile(
     path.join(directory, "objects/info/alternates"),
     `${path.join(pinned.commonDir, "objects")}\n`,
@@ -109,7 +112,6 @@ export async function pinSourceRepository(projectDir: string, copyDir: string) {
   await git(copyDir, [`--git-dir=${directory}`, "read-tree", "HEAD"]).catch(
     () => undefined,
   );
-  return { commit: pinned.commit };
 }
 
 /** A valid repository with nothing in it, written without Git so it exists even where Git does not. */

@@ -17,6 +17,7 @@ import {
   completeGameBuild,
   enforceGameBuildCacheLimits,
   GAME_BUILD_CACHE_MAXIMUM_BYTES,
+  gameChangedSince,
   materializeGameBuild as materialize,
   verifyPinnedGameBuild,
 } from "../src/game-build.js";
@@ -135,6 +136,10 @@ test("source changes produce another exact build while retaining the previous so
   const first = await materializeGameBuild(options);
   await writeFile(path.join(options.projectDir, "airjam.config.ts"), "changed");
   const second = await materializeGameBuild(options);
+  expect(await gameChangedSince(first)).toBe(true);
+  expect(await gameChangedSince(second)).toBe(false);
+  // Without Git in the game, the copy has none to be found either.
+  expect(await readdir(second.rootDir)).not.toContain(".git");
   // The same install inputs: the packages are kept, not installed again.
   expect(options.install).toHaveBeenCalledOnce();
   expect(second.dependenciesDir).toBe(first.dependenciesDir);

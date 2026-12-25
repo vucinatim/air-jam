@@ -43,6 +43,8 @@ test.skipIf(process.platform === "win32")(
     });
     expect(recorded.read.files).toBe(2);
 
+    // PNPM's record of when it last looked is not a package.
+    await writeFile(path.join(modules, ".pnpm-workspace-state-v1.json"), "{}");
     const again = await inspectInstalledDependencies(rootDir, rootDir, {
       index: recorded.index,
     });

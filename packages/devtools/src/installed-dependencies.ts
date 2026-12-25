@@ -66,7 +66,10 @@ export async function inspectInstalledDependencies(
     ".cache",
     ".vite",
     ".vite-temp",
+    // PNPM's own records, which carry the time of the install.
     ".modules.yaml",
+    ".pnpm-workspace-state.json",
+    ".pnpm-workspace-state-v1.json",
     ".pnpm/lock.yaml",
   ]);
   const originalModules = path.join(liveRoot, "node_modules");

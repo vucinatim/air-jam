@@ -75,6 +75,9 @@ write to your repository. A reused build keeps the version it was built with. Bu
 same `package.json`, `pnpm-lock.yaml`, `.npmrc` and `pnpm-workspace.yaml` share their installed
 packages. Anything kept that has changed is rebuilt, never reported as a failure.
 
+You may keep editing while a test runs: it plays the copy. When the run's record says
+`build.gameChangedSince: true`, your newest edits were not in that test, so run it again.
+
 ## Keys In Test Copies
 
 Each sealed test keeps a `source.zip` of the game under `.airjam/artifacts/runs/<runId>/`. It leaves out
