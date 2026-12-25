@@ -1,6 +1,6 @@
 import { rule } from "@air-jam/engine";
 import { SEATS } from "./garden";
-import { BELL, RINGER, ROUND } from "./tuning";
+import { BELL, RINGER, ROUND, STEPS_PER_SECOND } from "./tuning";
 import { Bell, BellBody, Body, Ringer, RingerBody, Round, Seed } from "./world";
 
 /** Everybody seated has a ringer, and nobody else does. */
@@ -19,13 +19,13 @@ export const seat = rule("seat", ({ world }) => {
 });
 
 /** Opens a round, sees who is left standing, and opens the next. */
-export const referee = rule("referee", ({ world, tick }) => {
+export const referee = rule("referee", ({ world }) => {
   const round = world.facts(Round);
   const ringers = world.each(Body, Ringer);
-  const age = tick - round.since;
+  const age = Math.round(round.entered * STEPS_PER_SECOND);
   const enter = (phase: typeof round.phase) => {
     round.phase = phase;
-    round.since = tick;
+    round.entered = 0;
   };
   const dropBell = () =>
     world.spawn(BellBody, { bell: { height: BELL.dropHeight } });
@@ -40,10 +40,10 @@ export const referee = rule("referee", ({ world, tick }) => {
       ringer.health = RINGER.health;
       ringer.facing = Math.atan2(-at.y, -at.x);
       ringer.wants = "nothing";
-      ringer.dashAt = 0;
-      ringer.seedAt = 0;
-      ringer.heldUntil = 0;
-      ringer.safeUntil = 0;
+      ringer.dashed = Infinity;
+      ringer.sown = Infinity;
+      ringer.struck = Infinity;
+      ringer.hurt = Infinity;
       world.teleported(id);
     }
     round.number += 1;

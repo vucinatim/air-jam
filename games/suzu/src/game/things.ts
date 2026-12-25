@@ -1,17 +1,16 @@
 import { system } from "@air-jam/engine";
 import { keepOnField } from "./garden";
-import { mayHurt, strikeRinger } from "./ringer";
-import { BELL, RINGER, SEED } from "./tuning";
+import { isFrozen, mayHurt, strikeRinger } from "./ringer";
+import { BELL, RINGER, SEED, seconds } from "./tuning";
 import { Bell, Body, Burst, Rang, Ringer, Seed } from "./world";
 
 /** The bell falls, rolls, rings and knocks down whoever did not light it. */
 export const roll = system(
   "roll",
   [Body, Bell],
-  ({ self, world, emit, tick, dt }) => {
+  ({ self, world, emit, dt }) => {
     const { body, bell } = self;
     const { position, velocity } = body;
-    body.moment = tick;
     if (bell.height > 0) {
       bell.falling += BELL.gravity * dt;
       bell.height = Math.max(0, bell.height - bell.falling * dt);
@@ -19,7 +18,7 @@ export const roll = system(
       emit(Rang, { at: position, speed: 24, against: "ground" });
       bell.falling = 0;
     }
-    if (tick < bell.heldUntil) return;
+    if (isFrozen(bell)) return;
 
     const speed = Math.hypot(velocity.x, velocity.y);
     const kept =
@@ -55,7 +54,7 @@ export const roll = system(
       const now = Math.hypot(velocity.x, velocity.y);
       const way = { x: velocity.x / now, y: velocity.y / now };
       const hold = 4 + Math.round(now / 6);
-      const landed = strikeRinger({ emit, tick }, target, {
+      const landed = strikeRinger(emit, target, {
         by: bell.litBy,
         with: "bell",
         toward: way,
@@ -69,7 +68,8 @@ export const roll = system(
       const off = velocity.x * (x / distance) + velocity.y * (y / distance);
       velocity.x = (velocity.x - 1.6 * off * (x / distance)) * 0.4;
       velocity.y = (velocity.y - 1.6 * off * (y / distance)) * 0.4;
-      bell.heldUntil = tick + hold;
+      bell.frozenFor = hold;
+      bell.struck = 0;
     }
   },
 );
@@ -78,7 +78,7 @@ export const roll = system(
 export const drift = system(
   "drift",
   [Body, Seed],
-  ({ self, world, seen, emit, tick, dt }) => {
+  ({ self, world, seen, emit, dt }) => {
     const { position, velocity } = self.body;
     position.x += velocity.x * dt;
     position.y += velocity.y * dt;
@@ -88,7 +88,7 @@ export const drift = system(
     };
     const before = { x: velocity.x, y: velocity.y };
     if (
-      tick >= self.seed.until ||
+      self.seed.flying >= seconds(SEED.life) ||
       keepOnField(position, velocity, SEED.radius, 0).speed > 0
     )
       return end();
@@ -105,7 +105,7 @@ export const drift = system(
       const target = world.get(id, Body, Ringer);
       if (
         target &&
-        strikeRinger({ emit, tick }, target, {
+        strikeRinger(emit, target, {
           by: self.owner,
           with: "seed",
           toward: way,

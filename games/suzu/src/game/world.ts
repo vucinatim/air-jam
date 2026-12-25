@@ -13,6 +13,7 @@ import {
   position2,
   prefab,
   stick,
+  stopwatch,
   vec2,
 } from "@air-jam/engine";
 import { RINGER } from "./tuning";
@@ -28,27 +29,29 @@ export const controls = defineAirJamInput({
 export const Body = component("body", {
   position: position2(),
   velocity: vec2(),
-  /** The step this was last moved in: a picture holds bodies from several moments. */
-  moment: float(),
 });
 
 export const Ringer = component("ringer", {
   facing: angle(),
   act: oneOf("free", "dash", "strike", "stagger", "out"),
-  /** The step the act began at; a freeze moves it on. */
-  since: int(),
+  /** Runs from the start of the act. */
+  acting: stopwatch(),
   /** Which way the act goes: where a dash or a swing was sent. */
   heading: vec2(1, 0),
   /** Whether this swing has met something. */
   landed: flag(),
-  /** Frozen by a blow until this step. */
-  heldUntil: int(),
+  /** Runs from the last blow given or taken, which freezes both for some steps. */
+  struck: stopwatch(),
+  frozenFor: int(),
+  /** How many steps old the act was when it froze. */
+  frozenAt: int(),
   staggeredFor: int(),
-  safeUntil: int(),
+  /** Runs from the end of the last freeze that hurt. */
+  hurt: stopwatch(),
   wants: oneOf("nothing", "strike", "dash", "seed"),
-  wantedAt: int(),
-  dashAt: int(),
-  seedAt: int(),
+  wanted: stopwatch(),
+  dashed: stopwatch(),
+  sown: stopwatch(),
   health: int(RINGER.health),
   wins: int(),
 });
@@ -60,14 +63,15 @@ export const Bell = component("bell", {
   litBy: player(),
   /** Smashes in a row without going dark. */
   rally: int(),
-  heldUntil: int(),
+  struck: stopwatch(),
+  frozenFor: int(),
 });
 
-export const Seed = component("seed", { until: int() });
+export const Seed = component("seed", { flying: stopwatch() });
 
 export const Round = facts("round", {
   phase: oneOf("practice", "ready", "fight", "over", "won"),
-  since: int(),
+  entered: stopwatch(),
   number: int(),
   winner: player(),
 });

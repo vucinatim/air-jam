@@ -23,16 +23,34 @@ const KEYS: Record<string, Button> = {
 const MOUSE: Record<number, Button> = { 0: "strike", 2: "seed" };
 
 /** Keyboard and mouse, turned into the game's controls before each frame. */
-export const createHands = (canvas: HTMLElement, stage: Stage) => {
+export const createHands = (
+  canvas: HTMLElement,
+  stage: Stage,
+  session: Session,
+) => {
   const held = new Set<string>();
-  const buttons: Record<Button, { down: boolean; presses: number }> = {
-    strike: { down: false, presses: 0 },
-    dash: { down: false, presses: 0 },
-    seed: { down: false, presses: 0 },
+  const buttons = { strike: false, dash: false, seed: false };
+  let aim = { x: 1, y: 0 };
+  const report = () => {
+    let x = 0;
+    let y = 0;
+    for (const code of held) {
+      const move = MOVES[code];
+      if (!move) continue;
+      x += move[0];
+      y += move[1];
+    }
+    const length = Math.hypot(x, y) || 1;
+    session.control({
+      move: { x: x / length, y: y / length },
+      aim,
+      ...buttons,
+    });
   };
-  const press = (button: Button) => {
-    buttons[button].down = true;
-    buttons[button].presses += 1;
+  // Reported at once, so a tap shorter than a frame still counts.
+  const set = (button: Button, down: boolean) => {
+    buttons[button] = down;
+    report();
   };
   const pointer = new Vector2(0.3, 0);
   const shoulder = new Plane(new Vector3(0, 1, 0), -0.6);
@@ -43,17 +61,17 @@ export const createHands = (canvas: HTMLElement, stage: Stage) => {
     if (event.repeat || event.metaKey || event.ctrlKey) return;
     held.add(event.code);
     const button = KEYS[event.code];
-    if (button) press(button);
+    if (button) set(button, true);
     if (event.code in MOVES || button) event.preventDefault();
   });
   window.addEventListener("keyup", (event) => {
     held.delete(event.code);
     const button = KEYS[event.code];
-    if (button) buttons[button].down = false;
+    if (button) set(button, false);
   });
   window.addEventListener("blur", () => {
     held.clear();
-    for (const button of Object.values(buttons)) button.down = false;
+    for (const button of Object.keys(buttons)) set(button as Button, false);
   });
   window.addEventListener("pointermove", (event) => {
     pointer.set(
@@ -63,45 +81,29 @@ export const createHands = (canvas: HTMLElement, stage: Stage) => {
   });
   canvas.addEventListener("pointerdown", (event) => {
     const button = MOUSE[event.button];
-    if (button) press(button);
+    if (button) set(button, true);
   });
   window.addEventListener("pointerup", (event) => {
     const button = MOUSE[event.button];
-    if (button) buttons[button].down = false;
+    if (button) set(button, false);
   });
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
   return {
-    drive(session: Session) {
-      let x = 0;
-      let y = 0;
-      for (const code of held) {
-        const move = MOVES[code];
-        if (!move) continue;
-        x += move[0];
-        y += move[1];
-      }
-      const length = Math.hypot(x, y) || 1;
+    /** Turns what is held into controls; call it once a frame, before the session's. */
+    drive() {
       const mine = session.world
         .each(Body, Ringer)
         .find(({ owner }) => owner === session.me);
       ray.setFromCamera(pointer, stage.camera);
-      const aim = { x: 0, y: 0 };
       if (mine && ray.ray.intersectPlane(shoulder, spot)) {
         const { position } = mine.body;
-        const away = Math.hypot(spot.x - position.x, spot.z - position.y);
-        if (away > 0.05) {
-          aim.x = (spot.x - position.x) / away;
-          aim.y = (spot.z - position.y) / away;
-        }
+        const x = spot.x - position.x;
+        const y = spot.z - position.y;
+        const away = Math.hypot(x, y);
+        if (away > 0.05) aim = { x: x / away, y: y / away };
       }
-      session.control({
-        move: { x: x / length, y: y / length },
-        aim,
-        strike: { ...buttons.strike },
-        dash: { ...buttons.dash },
-        seed: { ...buttons.seed },
-      });
+      report();
     },
   };
 };

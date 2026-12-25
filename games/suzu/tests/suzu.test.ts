@@ -1,5 +1,6 @@
 import { replay, type Vec2 } from "@air-jam/engine";
-import { playLocally, type Session } from "@air-jam/engine/play";
+import type { HeldControls } from "@air-jam/engine/input";
+import { playLocally } from "@air-jam/engine/play";
 import { describe, expect, it } from "vitest";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
@@ -16,38 +17,36 @@ import {
 
 type Button = "strike" | "dash" | "seed";
 
-/** Steps a session by hand, one press at a time. */
-const play = (players: readonly string[]) => {
-  const session = playLocally(suzu, { players, seed: 7 });
-  const presses = new Map<string, number>();
+type Held = { move?: Vec2; aim?: Vec2 };
+
+/** Steps a match by hand, holding the controls of every seat. */
+const play = (seats: 1 | 2) => {
+  const hands: Record<number, HeldControls> = { 1: {}, 2: {} };
+  const session = playLocally(suzu, {
+    seed: 7,
+    bots: seats === 2 ? [() => hands[2]] : [],
+  });
   let now = 0;
-  const step = (count = 1, before?: () => void) => {
+  const step = (count = 1) => {
     for (let index = 0; index < count; index += 1) {
-      before?.();
-      now += 1000 / 60 + 1e-6;
+      session.control(hands[1]);
       session.frame(now);
+      now += 1000 / 60 + 1e-6;
+      for (const player of [1, 2])
+        hands[player] = {
+          ...hands[player],
+          strike: false,
+          dash: false,
+          seed: false,
+        };
     }
   };
   const hold = (
     player: number,
-    {
-      move = { x: 0, y: 0 },
-      aim = { x: 1, y: 0 },
-    }: Partial<Record<"move" | "aim", Vec2>>,
+    { move = { x: 0, y: 0 }, aim = { x: 1, y: 0 } }: Held,
     press?: Button,
   ) => {
-    const count = (button: Button) => {
-      const key = `${player} ${button}`;
-      if (press === button) presses.set(key, (presses.get(key) ?? 0) + 1);
-      return { down: false, presses: presses.get(key) ?? 0 };
-    };
-    session.controlFor(player, {
-      move,
-      aim,
-      strike: count("strike"),
-      dash: count("dash"),
-      seed: count("seed"),
-    });
+    hands[player] = { move, aim, ...(press && { [press]: true }) };
   };
   const ringer = (player: number) =>
     session.world.each(Body, Ringer).find(({ owner }) => owner === player)!;
@@ -59,7 +58,7 @@ const west = { x: -1, y: 0 };
 
 /** Brings both ringers face to face in the middle of a fight. */
 const faceOff = () => {
-  const game = play(["One", "Two"]);
+  const game = play(2);
   game.step(ROUND.ready + 2);
   const line = (y: number): Vec2 => ({ x: 0, y });
   game.hold(1, { move: line(1) });
@@ -81,7 +80,7 @@ const faceOff = () => {
 
 describe("Suzu", () => {
   it("answers a key at once and stops crisply", () => {
-    const { step, hold, ringer } = play(["One"]);
+    const { step, hold, ringer } = play(1);
     step(2);
     hold(1, { move: east });
     step(6);
@@ -114,7 +113,7 @@ describe("Suzu", () => {
   });
 
   it("smashes the bell where the mallet points and lights it", () => {
-    const { session, step, hold, ringer } = play(["One"]);
+    const { session, step, hold, ringer } = play(1);
     step(70);
     const smashes: number[] = [];
     session.on(Smashed, ({ speed }) => smashes.push(speed));
@@ -132,20 +131,17 @@ describe("Suzu", () => {
   });
 
   it("plays whole matches between two bots, exactly the same again", () => {
-    const { session, step } = play(["One", "Two"]);
+    const session = playLocally(suzu, { bots: [createBot()], seed: 3 });
+    const stand = createBot();
     let seed = 1;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const seats = [1, 2].map((me) => ({
-      me,
-      bot: createBot(),
-      session: Object.create(session, { me: { value: me } }) as Session,
-    }));
     const phases = new Set<string>();
-    step(60 * 70, () => {
-      for (const { me, bot, session: seat } of seats)
-        session.controlFor(me, bot({ session: seat, now: 0, random }));
+    for (let step = 0; step < 60 * 70; step += 1) {
+      const now = step * (1000 / 60 + 1e-6);
+      session.control(stand({ session, now, random }));
+      session.frame(now);
       phases.add(session.world.facts(Round).phase);
-    });
+    }
     expect([...phases]).toEqual(
       expect.arrayContaining(["ready", "fight", "over", "won"]),
     );

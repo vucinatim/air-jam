@@ -27,6 +27,7 @@ import {
   TorusGeometry,
   Vector3,
 } from "three/webgpu";
+import { isFrozen } from "../game/ringer";
 import { BELL } from "../game/tuning";
 import { BellBody, Rang, Smashed } from "../game/world";
 import { approach, clamp01, Spring } from "./motion";
@@ -108,12 +109,12 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
 
     return {
       object,
-      frame({ body: { position, velocity, moment }, bell }, { dt }) {
+      frame({ body: { position, velocity }, bell }, { dt, time }) {
         const x = position.x - last.x;
         const y = position.y - last.y;
         const distance = settled ? Math.hypot(x, y) : 0;
         const speed = Math.hypot(velocity.x, velocity.y);
-        const held = moment < bell.heldUntil;
+        const held = isFrozen(bell);
         if (distance > 1e-5) {
           axis.set(y / distance, 0, -x / distance);
           turn.setFromAxisAngle(axis, distance / BELL.radius);
@@ -160,9 +161,9 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
         squash.scale.set(wide, tall, wide);
         const shiver = held ? 0.055 : 0;
         squash.position.set(
-          position.x + Math.sin(moment * 2.7) * shiver,
+          position.x + Math.sin(time * 162) * shiver,
           BELL.radius * tall - 0.06 + bell.height,
-          position.y + Math.cos(moment * 3.3) * shiver,
+          position.y + Math.cos(time * 198) * shiver,
         );
 
         const from = [position.x, 0.42, position.y];

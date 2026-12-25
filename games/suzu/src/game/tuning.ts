@@ -2,6 +2,7 @@
 export const STEPS_PER_SECOND = 60;
 export const steps = (seconds: number) =>
   Math.round(seconds * STEPS_PER_SECOND);
+export const seconds = (count: number) => count / STEPS_PER_SECOND;
 
 export const RINGER = {
   radius: 0.5,
@@ -21,7 +22,8 @@ export const DASH = {
   speed: 27,
   /** Speed left at its end, which running then takes over. */
   after: 10,
-  rest: steps(0.62),
+  /** From one dash to the next. */
+  rest: steps(0.77),
   shove: 7.5,
 };
 

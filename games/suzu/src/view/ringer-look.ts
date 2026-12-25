@@ -17,7 +17,7 @@ import {
   RingGeometry,
   Vector3,
 } from "three/webgpu";
-import { actAge } from "../game/ringer";
+import { actAge, isFrozen } from "../game/ringer";
 import { DASH, STRIKE } from "../game/tuning";
 import { Hurt, RingerBody } from "../game/world";
 import { approach, approachAngle, clamp01, easeOut, Spring } from "./motion";
@@ -112,7 +112,7 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
     let strokeAge = 1;
     let blink = 2;
     let act = self.ringer.act;
-    let since = self.ringer.since;
+    let lastAge = 0;
     let settled = false;
     const last = { x: 0, y: 0 };
     const lastStep = { x: 0, y: 0 };
@@ -124,10 +124,10 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
 
     return {
       object,
-      frame({ body: { position, velocity, moment }, ringer }, { dt, time }) {
-        const age = actAge(ringer, moment);
-        const held = moment < ringer.heldUntil;
-        const began = ringer.act !== act || ringer.since !== since;
+      frame({ body: { position, velocity }, ringer }, { dt, time }) {
+        const age = actAge(ringer);
+        const held = isFrozen(ringer);
+        const began = ringer.act !== act || age < lastAge - 1;
         if (began && ringer.act === "strike" && act !== "strike")
           swingSide = -swingSide;
         if (began && ringer.act === "dash") {
@@ -141,7 +141,7 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         }
         if (act === "dash" && ringer.act === "free") tall.kick(3.4);
         act = ringer.act;
-        since = ringer.since;
+        lastAge = age;
 
         const speed = Math.hypot(velocity.x, velocity.y);
         const out = act === "out";
@@ -161,8 +161,8 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
           wide * (1 - pull * 0.3),
         );
         if (held) {
-          stretch.position.x += Math.sin(moment * 2.4) * 0.05;
-          stretch.position.z += Math.cos(moment * 3.1) * 0.05;
+          stretch.position.x += Math.sin(time * 144) * 0.05;
+          stretch.position.z += Math.cos(time * 186) * 0.05;
         }
 
         const pushX = dt > 0 ? (velocity.x - speedBefore.x) / dt : 0;

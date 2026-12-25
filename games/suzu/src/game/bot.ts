@@ -15,14 +15,7 @@ const unit = (v: Vec2): Vec2 => {
 
 /** Plays a seat through its controls alone, seeing what a player would. */
 export const createBot = (): Bot => {
-  const buttons = {
-    strike: { down: false, presses: 0 },
-    dash: { down: false, presses: 0 },
-    seed: { down: false, presses: 0 },
-  };
-  const press = (button: keyof typeof buttons) => {
-    buttons[button].presses += 1;
-  };
+  const pressed = new Set<"strike" | "dash" | "seed">();
   let thinkAt = 0;
   let restUntil = 0;
   let circling = 1;
@@ -41,6 +34,7 @@ export const createBot = (): Bot => {
     if (tick >= thinkAt) {
       // Decides ten times a second, about as often as a person changes their mind.
       thinkAt = tick + 6;
+      pressed.clear();
       move = { x: 0, y: 0 };
       const { phase } = world.facts(Round);
       if (foe && phase !== "ready") {
@@ -78,13 +72,14 @@ export const createBot = (): Bot => {
             answered !== bell.bell.rally
           ) {
             answered = bell.bell.rally;
-            if (chance() < 0.55) press(chance() < 0.55 ? "strike" : "dash");
+            if (chance() < 0.55)
+              pressed.add(chance() < 0.55 ? "strike" : "dash");
             move = { x: -velocity.y / speed, y: velocity.x / speed };
           } else if (!danger) {
             answered = -1;
             if (near < STRIKE.reach + BELL.radius * 0.7) {
               if (tick > restUntil) {
-                press("strike");
+                pressed.add("strike");
                 restUntil = tick + 40 + chance() * 50;
               }
             } else if (near < 7) {
@@ -98,26 +93,26 @@ export const createBot = (): Bot => {
           }
         }
         if (away < STRIKE.reach + 0.4 && tick > restUntil && chance() < 0.4) {
-          press("strike");
+          pressed.add("strike");
           restUntil = tick + 34 + chance() * 45;
-        } else if (away > 4 && chance() < 0.05) press("seed");
-        else if (chance() < 0.025) press("dash");
+        } else if (away > 4 && chance() < 0.05) pressed.add("seed");
+        else if (chance() < 0.025) pressed.add("dash");
         for (const seed of world.each(Body, Seed))
           if (
             seed.owner !== player &&
             size(sub(seed.body.position, here)) < 1.9 &&
             chance() < 0.35
           )
-            press("dash");
+            pressed.add("dash");
       }
     }
     const length = Math.max(1, size(move));
     return {
       move: { x: move.x / length, y: move.y / length },
       aim: unit(aim),
-      strike: { ...buttons.strike },
-      dash: { ...buttons.dash },
-      seed: { ...buttons.seed },
+      strike: pressed.has("strike"),
+      dash: pressed.has("dash"),
+      seed: pressed.has("seed"),
     };
   };
 };

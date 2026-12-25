@@ -7,7 +7,16 @@ import {
   type With,
 } from "@air-jam/engine";
 import { keepOnField } from "./garden";
-import { BELL, DASH, RINGER, ROUND, SEED, STRIKE } from "./tuning";
+import {
+  BELL,
+  DASH,
+  RINGER,
+  ROUND,
+  seconds,
+  SEED,
+  STEPS_PER_SECOND,
+  STRIKE,
+} from "./tuning";
 import {
   Bell,
   Body,
@@ -29,17 +38,35 @@ import {
 type RingerEntity = With<typeof Body | typeof Ringer>;
 type Act = RingerEntity["ringer"]["act"];
 
-/** Steps the act has run at a moment, standing still while a blow freezes it. */
-export const actAge = (
-  { since, heldUntil }: { readonly since: number; readonly heldUntil: number },
-  moment: number,
-) => Math.max(0, Math.max(moment, heldUntil) - since);
+/** Whether a blow still holds something still. */
+export const isFrozen = ({
+  struck,
+  frozenFor,
+}: {
+  readonly struck: number;
+  readonly frozenFor: number;
+}) => struck < seconds(frozenFor) - 1e-6;
 
-const begin = (ringer: RingerEntity["ringer"], act: Act, tick: number) => {
+/** Steps the act has run, standing still while a blow freezes it. */
+export const actAge = (
+  ringer: Readonly<
+    Pick<RingerEntity["ringer"], "acting" | "struck" | "frozenFor" | "frozenAt">
+  >,
+) => (isFrozen(ringer) ? ringer.frozenAt : ringer.acting * STEPS_PER_SECOND);
+
+/** Starts an act, now or once the freeze of a blow is over. */
+const begin = (ringer: RingerEntity["ringer"], act: Act, after = 0) => {
   ringer.act = act;
-  ringer.since = tick;
+  ringer.acting = -seconds(after);
   ringer.landed = false;
   ringer.wants = "nothing";
+};
+
+/** Stops a body for some steps, wherever it is in its act. */
+const freeze = (ringer: RingerEntity["ringer"], age: number, hold: number) => {
+  ringer.frozenAt = age;
+  ringer.frozenFor = hold;
+  ringer.struck = 0;
 };
 
 const slowed = (velocity: Vec2, by: number) => {
@@ -60,7 +87,7 @@ const toward = (velocity: Vec2, x: number, y: number, most: number) => {
 
 /** Lands a blow, unless the dash of the one it meets was there first. */
 export const strikeRinger = (
-  { emit, tick }: Pick<SystemContext, "emit" | "tick">,
+  emit: SystemContext["emit"],
   target: RingerEntity,
   blow: {
     by: PlayerId | null;
@@ -79,15 +106,15 @@ export const strikeRinger = (
     ringer.landed = true;
     return false;
   }
-  if (tick < ringer.safeUntil) return false;
+  if (ringer.hurt < seconds(ROUND.mercy)) return false;
   ringer.health = Math.max(0, ringer.health - blow.damage);
-  begin(ringer, ringer.health === 0 ? "out" : "stagger", tick + blow.hold);
+  begin(ringer, ringer.health === 0 ? "out" : "stagger", blow.hold);
+  freeze(ringer, 0, blow.hold);
+  ringer.hurt = -seconds(blow.hold);
   const push = ringer.health === 0 ? blow.push * 1.35 : blow.push;
   body.velocity.x = blow.toward.x * push;
   body.velocity.y = blow.toward.y * push;
-  ringer.heldUntil = tick + blow.hold;
   ringer.staggeredFor = blow.stagger;
-  ringer.safeUntil = tick + blow.hold + ROUND.mercy;
   emit(Hurt, {
     at: body.position,
     toward: blow.toward,
@@ -103,24 +130,23 @@ export const strikeRinger = (
 export const act = system(
   "act",
   [Body, Ringer],
-  ({ self, world, input, emit, tick, dt }) => {
+  ({ self, world, input, emit, dt }) => {
     const { body, ringer, owner } = self;
     const { move, aim, strike, dash, seed } = input(controls);
     const { phase } = world.facts(Round);
-    body.moment = tick;
     const wanted = dash ? "dash" : strike ? "strike" : seed ? "seed" : null;
     if (wanted) {
       ringer.wants = wanted;
-      ringer.wantedAt = tick;
-    } else if (tick - ringer.wantedAt > RINGER.patience)
+      ringer.wanted = 0;
+    } else if (ringer.wanted > seconds(RINGER.patience))
       ringer.wants = "nothing";
 
     const awake = phase !== "ready" && ringer.act !== "out";
     if (awake && ringer.act !== "strike" && Math.hypot(aim.x, aim.y) > 0.1)
       ringer.facing = Math.atan2(aim.y, aim.x);
-    if (tick < ringer.heldUntil) return;
+    if (isFrozen(ringer)) return;
 
-    const age = actAge(ringer, tick);
+    const age = Math.round(actAge(ringer));
     if (ringer.act === "dash" && age >= DASH.steps) {
       body.velocity.x = ringer.heading.x * DASH.after;
       body.velocity.y = ringer.heading.y * DASH.after;
@@ -139,27 +165,35 @@ export const act = system(
     };
     const free = awake && ringer.act === "free";
     const loose = awake && ringer.act === "strike" && age >= STRIKE.loose;
-    if (ringer.wants === "dash" && (free || loose) && tick >= ringer.dashAt) {
-      begin(ringer, "dash", tick);
+    if (
+      ringer.wants === "dash" &&
+      (free || loose) &&
+      ringer.dashed >= seconds(DASH.rest)
+    ) {
+      begin(ringer, "dash");
       ringer.heading =
         pushing > 0.1
           ? { x: move.x / pushing, y: move.y / pushing }
           : { x: ahead.x, y: ahead.y };
-      ringer.dashAt = tick + DASH.steps + DASH.rest;
+      ringer.dashed = 0;
       emit(Dashed, {
         at: body.position,
         toward: ringer.heading,
         by: owner,
       });
     } else if (ringer.wants === "strike" && free) {
-      begin(ringer, "strike", tick);
+      begin(ringer, "strike");
       ringer.heading = ahead;
       body.velocity.x = body.velocity.x * 0.5 + ahead.x * STRIKE.lunge;
       body.velocity.y = body.velocity.y * 0.5 + ahead.y * STRIKE.lunge;
       emit(Swung, { at: body.position, toward: ahead, by: owner });
-    } else if (ringer.wants === "seed" && free && tick >= ringer.seedAt) {
+    } else if (
+      ringer.wants === "seed" &&
+      free &&
+      ringer.sown >= seconds(SEED.rest)
+    ) {
       ringer.wants = "nothing";
-      ringer.seedAt = tick + SEED.rest;
+      ringer.sown = 0;
       const reach = RINGER.radius + SEED.radius;
       const at = {
         x: body.position.x + ahead.x * reach,
@@ -171,7 +205,7 @@ export const act = system(
           position: at,
           velocity: { x: ahead.x * SEED.speed, y: ahead.y * SEED.speed },
         },
-        seed: { until: tick + SEED.life },
+        seed: { flying: 0 },
       });
       body.velocity.x -= ahead.x * SEED.recoil;
       body.velocity.y -= ahead.y * SEED.recoil;
@@ -215,9 +249,9 @@ export const act = system(
 export const lean = system(
   "lean",
   [Body, Ringer],
-  ({ self, world, emit, dt, tick }) => {
+  ({ self, world, emit, dt }) => {
     const { body, ringer } = self;
-    if (ringer.act === "out" || tick < ringer.heldUntil) return;
+    if (ringer.act === "out" || isFrozen(ringer)) return;
     for (const other of world.each(Body, Ringer)) {
       if (other.id === self.id || other.ringer.act === "out") continue;
       if (ringer.act === "dash" || other.ringer.act === "dash") continue;
@@ -291,11 +325,10 @@ const inSwing = (
 export const strike = system(
   "strike",
   [Body, Ringer],
-  ({ self, world, seen, emit, tick }) => {
+  ({ self, world, seen, emit }) => {
     const { ringer, owner } = self;
-    if (ringer.act !== "strike" || ringer.landed || tick < ringer.heldUntil)
-      return;
-    const age = actAge(ringer, tick);
+    if (ringer.act !== "strike" || ringer.landed || isFrozen(ringer)) return;
+    const age = Math.round(actAge(ringer));
     if (age < STRIKE.from || age > STRIKE.to) return;
     const { heading } = ringer;
     let hold = 0;
@@ -306,7 +339,7 @@ export const strike = system(
       const target = world.get(id, Body, Ringer);
       if (
         target &&
-        strikeRinger({ emit, tick }, target, {
+        strikeRinger(emit, target, {
           by: owner,
           with: "mallet",
           toward: heading,
@@ -326,11 +359,12 @@ export const strike = system(
       emit(Burst, { at: body.position, by: sower });
     }
 
-    // Near a ringer the bell is drawn as it is now, so it is met as it is now.
-    for (const target of world.each(Body, Bell)) {
+    for (const { id, body } of seen.each(Body, Bell)) {
+      const target = world.get(id, Body, Bell);
+      if (!target) continue;
       if (
         target.bell.height > 1.5 ||
-        !inSwing(self, target.body.position, BELL.radius)
+        !inSwing(self, body.position, BELL.radius)
       )
         continue;
       const { velocity } = target.body;
@@ -346,7 +380,8 @@ export const strike = system(
       velocity.y = heading.y * speed;
       target.bell.litBy = owner;
       const held = 3 + Math.round(speed / 5);
-      target.bell.heldUntil = tick + held;
+      target.bell.frozenFor = held;
+      target.bell.struck = 0;
       hold = Math.max(hold, held);
       emit(Smashed, {
         at: target.body.position,
@@ -359,8 +394,8 @@ export const strike = system(
 
     if (hold === 0) return;
     ringer.landed = true;
-    ringer.heldUntil = tick + hold;
-    ringer.since += hold;
+    freeze(ringer, age, hold);
+    ringer.acting = seconds(age - hold);
   },
 );
 

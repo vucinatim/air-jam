@@ -97,3 +97,44 @@ export const drawWorld = (
     },
   };
 };
+
+/**
+ * Whether WebGPU really puts a picture on a canvas here. Some browsers offer
+ * it, report no error and show nothing; a game then draws with WebGL instead.
+ */
+export const webgpuShows = async (): Promise<boolean> => {
+  try {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) return false;
+    const device = await adapter.requestDevice();
+    const canvas = new OffscreenCanvas(4, 4);
+    const context = canvas.getContext("webgpu");
+    const paper = new OffscreenCanvas(4, 4).getContext("2d");
+    if (!context || !paper) return false;
+    context.configure({
+      device,
+      format: navigator.gpu.getPreferredCanvasFormat(),
+      alphaMode: "opaque",
+    });
+    const encoder = device.createCommandEncoder();
+    encoder
+      .beginRenderPass({
+        colorAttachments: [
+          {
+            view: context.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+            clearValue: { r: 1, g: 0, b: 0, a: 1 },
+          },
+        ],
+      })
+      .end();
+    device.queue.submit([encoder.finish()]);
+    paper.drawImage(canvas, 0, 0);
+    const [red] = paper.getImageData(1, 1, 1, 1).data;
+    device.destroy();
+    return red > 200;
+  } catch {
+    return false;
+  }
+};
