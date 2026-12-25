@@ -22,6 +22,8 @@ export interface PretendMatch {
   readonly now: number;
   /** The network from now on; may be changed while the match is played. */
   network: NetworkProfile;
+  /** The way from the players, when it differs. */
+  upload: NetworkProfile | null;
   /** Bytes each second to and from one player. */
   traffic(player: PlayerId): { down: number; up: number };
   /** A player's page stands still, as while it loads, and its messages wait for it. */
@@ -99,10 +101,13 @@ export const pretendMatch = (
       { id, name: bot ? `Bot ${id}` : "You" },
       down,
     );
-    const up = network.link(profileNow, (message, at) => {
-      seat.up += message.byteLength;
-      connection.receive(message, at);
-    });
+    const up = network.link(
+      () => match.upload ?? match.network,
+      (message, at) => {
+        seat.up += message.byteLength;
+        connection.receive(message, at);
+      },
+    );
     seat.connection = connection;
     client.connect(up);
   };
@@ -122,6 +127,7 @@ export const pretendMatch = (
     },
     clients: new Map(seats.map(({ id, client }) => [id, client])),
     network: profile,
+    upload: null,
     get now() {
       return now;
     },
@@ -137,10 +143,12 @@ export const pretendMatch = (
     },
     disconnect: (player) => disconnect(seatOf(player)),
     reconnect: (player) => connect(seatOf(player)),
-    restart(saved = authority.match.save()) {
+    restart(saved = authority.save()) {
       seats.forEach(disconnect);
       runs += 1;
-      authority = decide(Match.resume(game, saved), runs);
+      authority = Authority.resume(game, saved, runs, (fault) => {
+        throw fault;
+      });
       seats.forEach(connect);
     },
     play(seconds, watch) {

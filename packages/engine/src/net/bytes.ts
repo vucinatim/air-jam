@@ -55,6 +55,12 @@ export class ByteWriter {
     this.u8(rest);
   }
 
+  /** Bytes as they are; what reads them knows they go to the end. */
+  all(bytes: Uint8Array): void {
+    const at = this.reserve(bytes.byteLength);
+    this.bytes.set(bytes, at);
+  }
+
   json(value: unknown): void {
     const text = encoder.encode(JSON.stringify(value));
     this.count(text.byteLength);
@@ -128,6 +134,11 @@ export class ByteReader {
     return JSON.parse(
       decoder.decode(this.bytes.subarray(start, start + length)),
     ) as unknown;
+  }
+
+  /** Everything not read yet. */
+  rest(): Uint8Array {
+    return this.bytes.subarray(this.offset);
   }
 
   private advance(size: number): number {

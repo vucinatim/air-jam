@@ -20,6 +20,7 @@ import {
   RowStore,
   Touches,
   type Column,
+  type Gate,
 } from "./rows";
 
 /** Someone with a seat in the match. */
@@ -120,7 +121,9 @@ class Handle implements Entity {
     this.id = world.ids.array[slot];
   }
   get owner(): PlayerId | null {
-    return this[WORLD].owners.array[this[SLOT]] || null;
+    const { ids, owners } = this[WORLD];
+    const slot = this[SLOT];
+    return (ids.array[slot] === this.id && owners.array[slot]) || null;
   }
   get prefab(): string {
     const world = this[WORLD];
@@ -141,7 +144,8 @@ export class World implements RuleWorld {
   /** Whether this world is worked out on a player's machine, where secrets are not even empty. */
   guessed = false;
 
-  readonly touches = new Touches();
+  private readonly gate: Gate = { open: false };
+  readonly touches = new Touches(this.gate);
   readonly moments: Moments;
   readonly ids = createColumn("u32");
   readonly owners = createColumn("u8");
@@ -216,6 +220,23 @@ export class World implements RuleWorld {
     return this.moments.world / this.game.stepsPerSecond;
   }
 
+  /** Lets a step's own code change the world, for as long as `run` runs. */
+  change<Result>(run: () => Result): Result {
+    this.gate.open = true;
+    try {
+      return run();
+    } finally {
+      this.gate.open = false;
+    }
+  }
+
+  private requireOpen(): void {
+    if (!this.gate.open)
+      throw new Error(
+        "A world is changed only by the code of its own step, while that runs.",
+      );
+  }
+
   /** Slots of the living entities in the order of their ids. */
   *living(): Generator<number> {
     for (let index = 0; index < this.count; index += 1)
@@ -278,6 +299,7 @@ export class World implements RuleWorld {
       readonly owner?: PlayerId | null;
     } & Initial<C> = {} as Initial<C>,
   ): With<C> {
+    this.requireOpen();
     const prefabIndex = this.game.prefabs.indexOf(prefab);
     if (prefabIndex < 0)
       throw new Error(`The game does not list the prefab ${prefab.name}.`);
@@ -299,6 +321,7 @@ export class World implements RuleWorld {
   }
 
   remove(entity: Entity | EntityId): void {
+    this.requireOpen();
     const slot = this.slotOf(idOf(entity));
     if (slot !== undefined) this.leaving.add(slot);
   }
@@ -308,6 +331,7 @@ export class World implements RuleWorld {
     component: C,
     values?: Partial<ReadonlyRow<C["fields"]>>,
   ): With<C> {
+    this.requireOpen();
     const slot = this.requireSlot(entity);
     this.presenceOf(component).array[slot] = 1;
     this.store(component).start(slot, values);
@@ -315,11 +339,19 @@ export class World implements RuleWorld {
   }
 
   drop(entity: Entity | EntityId, component: Component): void {
+    this.requireOpen();
     this.presenceOf(component).array[this.requireSlot(entity)] = 0;
   }
 
   teleported(entity: Entity | EntityId): void {
+    this.requireOpen();
     this.jumps.array[this.requireSlot(entity)] += 1;
+  }
+
+  /** Like `remove`, for what a snapshot says is gone. */
+  removeId(id: EntityId): void {
+    const slot = this.slotOf(id);
+    if (slot !== undefined) this.leaving.add(slot);
   }
 
   removeAt(slot: number): void {
@@ -363,6 +395,7 @@ export class World implements RuleWorld {
       for (const store of this.stores) {
         if (!store.has) continue;
         store.has.array[slot] = 0;
+        store.release(slot);
         for (const field of store.fields) field.plain[slot] = undefined;
       }
     }
@@ -373,6 +406,11 @@ export class World implements RuleWorld {
   /** Becomes an exact copy of another world of the same game. */
   copy(from: World): void {
     if (this.capacity !== from.capacity) this.resize(from.capacity);
+    for (let slot = 0; slot < this.capacity; slot += 1) {
+      const { array } = this.ids;
+      if (array[slot] !== 0 && array[slot] !== from.ids.array[slot])
+        for (const store of this.stores) if (store.has) store.release(slot);
+    }
     this.bytes.set(from.bytes);
     this.counters.set(from.counters);
     this.tick = from.tick;

@@ -1,4 +1,5 @@
 import type { Fields, FieldSpec } from "../fields";
+import { ownJson } from "../owned";
 import type { Column, StoredField } from "../rows";
 import type { ByteReader, ByteWriter } from "./bytes";
 
@@ -35,7 +36,8 @@ export const readField = (
   field: StoredField,
   slot: number,
 ): void => {
-  if (field.spec.kind === "plain") field.plain[slot] = reader.json();
+  if (field.spec.kind === "plain")
+    field.plain[slot] = ownJson(reader.json(), field.name);
   else for (const column of field.columns) readCell(reader, column, slot);
 };
 
@@ -81,7 +83,7 @@ const readValue = (reader: ByteReader, spec: FieldSpec): unknown => {
     case "vector":
       return Object.fromEntries(spec.axes.map((axis) => [axis, reader.f32()]));
     case "plain":
-      return reader.json();
+      return ownJson(reader.json(), "An event's value");
   }
 };
 

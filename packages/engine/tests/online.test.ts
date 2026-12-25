@@ -89,6 +89,7 @@ describe("an online match", () => {
   it.each([
     ["far", networkProfiles.far],
     ["bad", networkProfiles.bad],
+    ["awful", networkProfiles.awful],
     ["bad, dropping packets", networkProfiles.badPackets],
   ])(
     "draws nothing rougher than the game itself moves on a %s line",
@@ -96,8 +97,9 @@ describe("an online match", () => {
       const worst = roughest(network, 5);
       expect(worst.own).toBeLessThan(0.67);
       expect(worst.rival).toBeLessThan(0.67);
-      // The ball also slides between two moments as rivals take turns nearest it.
-      expect(worst.ball).toBeLessThan(1.2);
+      // The ball's time also runs up to a third faster or slower on its way
+      // between a rival's moment and the player's.
+      expect(worst.ball).toBeLessThan(0.9);
     },
   );
 
@@ -261,7 +263,7 @@ describe("an online match", () => {
     expect(mine(ana).id).toBe(id);
 
     // A crash loses what came after the last save, so steps are counted again.
-    const saved = match.authority.match.save();
+    const saved = match.authority.save();
     const { tick } = match.authority.match.world;
     match.play(1);
     match.restart(saved);
@@ -297,4 +299,51 @@ describe("an online match", () => {
     expect(report.behindMs).toBeLessThan(60);
     expect(report.aheadSteps).toBeLessThan(14);
   });
+
+  it.each([
+    ["the way up", false],
+    ["both ways", true],
+  ])(
+    "does not make a full line worse, nor walk on for a player it does not hear: %s",
+    (_name, bothWays) => {
+      const walker: Bot = ({ now }) =>
+        now < 8000
+          ? { move: { x: Math.floor(now / 800) % 2 ? 1 : -1, y: 0 } }
+          : {};
+      const match = pretendMatch(ballArena, {
+        bots: [walker, still],
+        network: networkProfiles.good,
+        seed: 4,
+      });
+      const { report } = match.clients.get(1)!;
+      const sent = () => (match.traffic(1).up * match.now) / 1000;
+      const speed = () => {
+        const mine = match.authority.match.world
+          .each(Body, Fighter)
+          .find(({ owner }) => owner === 1)!;
+        return Math.hypot(mine.body.velocity.x, mine.body.velocity.y);
+      };
+      match.play(5);
+      const usual = sent() / 5;
+
+      match.upload = networkProfiles.crowded;
+      if (bothWays) match.network = networkProfiles.crowded;
+      const before = sent();
+      match.play(2);
+      expect(report.poor).toBe(true);
+      // Heard no more, so standing still although the keys are held.
+      expect(speed()).toBeLessThan(0.5);
+      match.play(6);
+      expect((sent() - before) / 8).toBeLessThan(usual);
+      expect(report.roundTripMs).toBeLessThan(4500);
+
+      match.upload = null;
+      match.network = networkProfiles.good;
+      let walked = 0;
+      match.play(2, () => (walked = Math.max(walked, speed())));
+      expect(walked).toBeLessThan(0.5);
+      expect(report.poor).toBe(false);
+      expect(report.roundTripMs).toBeLessThan(80);
+    },
+  );
 });

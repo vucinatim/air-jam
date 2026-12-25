@@ -47,7 +47,7 @@ interface Guest {
 }
 
 interface SavedTable {
-  match: string;
+  authority: string;
   seats: [key: string, player: PlayerId][];
 }
 
@@ -78,16 +78,21 @@ export class MatchTable {
     const before = saved ? (JSON.parse(saved) as SavedTable) : null;
     const recordSteps = RECORD_SECONDS * game.stepsPerSecond;
     const [run, seed, ...secret] = random(new Uint32Array(10));
-    const match = before
-      ? Match.resume(game, fromBase64(before.match), { recordSteps })
-      : new Match(game, {
-          seed,
-          secret: secret
-            .map((part) => part.toString(16).padStart(8, "0"))
-            .join(""),
+    this.authority = before
+      ? Authority.resume(game, fromBase64(before.authority), run, onFault, {
           recordSteps,
-        });
-    this.authority = new Authority(match, run, onFault);
+        })
+      : new Authority(
+          new Match(game, {
+            seed,
+            secret: secret
+              .map((part) => part.toString(16).padStart(8, "0"))
+              .join(""),
+            recordSteps,
+          }),
+          run,
+          onFault,
+        );
     this.maxPlayers = maxPlayers;
     this.keepSeatMs = keepSeatMs;
     for (const [key, player] of before?.seats ?? []) {
@@ -155,7 +160,7 @@ export class MatchTable {
   save(): string {
     this.seatsChanged = false;
     return JSON.stringify({
-      match: toBase64(this.authority.match.save()),
+      authority: toBase64(this.authority.save()),
       seats: [...this.seats],
     } satisfies SavedTable);
   }
@@ -163,7 +168,7 @@ export class MatchTable {
   private greet(guest: Guest, text: string): PlayerId | null {
     if (guest.connection) throw new Error("One greeting is enough.");
     const { seat, name } = helloSchema.parse(JSON.parse(text));
-    const player = this.seats.get(seat) ?? this.freeSeat();
+    const player = this.seats.get(seat) ?? this.newSeat();
     if (player === null) {
       guest.socket.close(closeCodes.full, "Every seat is taken.");
       return null;
@@ -173,16 +178,19 @@ export class MatchTable {
     this.lostAt.delete(player);
     guest.connection = this.authority.connect(
       { id: player, name },
-      guest.socket,
+      {
+        ordered: true,
+        send: (message) => guest.socket.send(message),
+        congested: () => guest.socket.congested(),
+      },
     );
     return player;
   }
 
-  private freeSeat(): PlayerId | null {
-    const taken = new Set(this.seats.values());
-    for (let player = 1; player <= this.maxPlayers; player += 1)
-      if (!taken.has(player)) return player;
-    return null;
+  private newSeat(): PlayerId | null {
+    return this.seats.size < this.maxPlayers
+      ? this.authority.newPlayer()
+      : null;
   }
 
   private lookRound(now: number): void {

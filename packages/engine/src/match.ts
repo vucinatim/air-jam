@@ -21,7 +21,10 @@ import { World, type Player, type ReadWorld } from "./world";
 export interface SentCommand {
   readonly from: PlayerId;
   readonly name: string;
-  readonly payload: unknown;
+  /** Plain JSON, or nothing. */
+  readonly payload?: unknown;
+  /** Its payload could not be taken in, so it can only be refused. */
+  readonly unfit?: true;
 }
 
 /** Everything that reaches a match from outside before one step. */
@@ -72,6 +75,19 @@ const MAX_REWIND_STEPS = 45;
 const isRival = (owner: PlayerId, player: PlayerId): boolean =>
   owner !== 0 && owner !== player;
 
+/** A payload as the match and its recording hold it: owned, or known to be unfit. */
+export const takePayload = (
+  name: string,
+  payload: unknown,
+): Pick<SentCommand, "payload" | "unfit"> => {
+  if (payload === undefined) return {};
+  try {
+    return { payload: ownJson(payload, name) };
+  } catch {
+    return { unfit: true };
+  }
+};
+
 /** Keeps what arrived from changing afterwards, in the world as in the recording. */
 const ownArrivals = (given: StepArrivals): StepArrivals => ({
   ...given,
@@ -79,10 +95,10 @@ const ownArrivals = (given: StepArrivals): StepArrivals => ({
     players: ownJson(given.players, "The players") as readonly Player[],
   }),
   ...(given.commands && {
-    commands: given.commands.map(({ from, name, payload }) => ({
+    commands: given.commands.map(({ from, name, payload, unfit }) => ({
       from,
       name,
-      payload: payload === undefined ? null : ownJson(payload, name),
+      ...(unfit ? { unfit } : takePayload(name, payload)),
     })),
   }),
 });
@@ -231,8 +247,9 @@ export class Match {
       if (!this.maySend(command.from, sent.from))
         return refused(`You cannot send ${sent.name} now.`);
       const payload = command.accepts.safeParse(sent.payload);
-      if (!payload.success) return refused(`${sent.name} does not take that.`);
-      const refusal = command.run({
+      if (sent.unfit || !payload.success)
+        return refused(`${sent.name} does not take that.`);
+      const context = {
         ...momentOf(game, world.tick),
         world,
         from: sent.from,
@@ -243,7 +260,8 @@ export class Match {
           COMMAND_CHANCE + index,
         ),
         emit: createEmit(world.tick, caused),
-      });
+      };
+      const refusal = world.change(() => command.run(context));
       requireDone(refusal);
       world.sweep();
       if (!refusal) {

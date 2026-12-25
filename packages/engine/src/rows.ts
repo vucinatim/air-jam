@@ -57,6 +57,8 @@ export interface StoredField {
   /** The field's columns; none for plain data, which has `plain` instead. */
   readonly columns: readonly Column[];
   plain: unknown[];
+  /** The vectors lent out, by slot. */
+  readonly vectors: Row[];
 }
 
 const columnsOf = (spec: FieldSpec, single: boolean): Column[] => {
@@ -89,10 +91,17 @@ const finite = (value: unknown, path: string): number => {
   return value;
 };
 
+/** Whether a world can be changed now: only while its own step's code runs. */
+export interface Gate {
+  open: boolean;
+}
+
 /** Notes which entities change while someone is watching. */
 export class Touches {
   watching = false;
   readonly slots = new Set<number>();
+
+  constructor(readonly gate: Gate) {}
 
   note(slot: number): void {
     if (this.watching) this.slots.add(slot);
@@ -127,13 +136,16 @@ const NEVER = -0x80000000;
 
 const SLOT = Symbol("slot");
 
+/** In place of a slot once the entity a row was lent for is gone. */
+const NOWHERE = -1;
+
 /**
  * What one entity has of one component, read from and written to its columns.
- * It is lent for the step it was handed out in.
+ * It is lent: once the entity is gone it holds nothing and refuses writes.
  */
 class Row {
   /** Not a name, so that no field of a game can meet it. */
-  readonly [SLOT]: number;
+  [SLOT]: number;
 
   constructor(slot: number) {
     this[SLOT] = slot;
@@ -163,19 +175,28 @@ const defineAccessors = (
   });
 };
 
+const requireWritable = (slot: number, { gate }: Touches): void => {
+  if (!gate.open)
+    throw new Error(
+      "A world is changed only by the code of its own step, while that runs.",
+    );
+  if (slot === NOWHERE) throw new Error("The entity this belonged to is gone.");
+};
+
 const writeCell = (
   column: Column,
   slot: number,
   value: number,
   touches: Touches,
 ): void => {
+  requireWritable(slot, touches);
   const before = column.array[slot];
   column.array[slot] = value;
   if (column.array[slot] !== before) touches.note(slot);
 };
 
 const vectorAccessor = (
-  { spec, columns }: StoredField,
+  { spec, columns, vectors }: StoredField,
   path: string,
   touches: Touches,
 ): Accessor => {
@@ -201,10 +222,11 @@ const vectorAccessor = (
       }),
     ),
   );
-  const vectors: Vector[] = [];
   return {
     get() {
-      return (vectors[this[SLOT]] ??= new Vector(this[SLOT]));
+      const slot = this[SLOT];
+      if (slot === NOWHERE) return undefined;
+      return (vectors[slot] ??= new Vector(slot));
     },
     set(value: Vec3) {
       const parts = axes.map((axis) =>
@@ -302,6 +324,7 @@ const accessorOf = (
           return stored.plain[this[SLOT]];
         },
         set(value: unknown) {
+          requireWritable(this[SLOT], touches);
           stored.plain[this[SLOT]] = ownJson(spec.schema.parse(value), path);
           touches.note(this[SLOT]);
         },
@@ -315,6 +338,7 @@ export class RowStore {
   /** Which slots carry the component; facts, being one row, need none. */
   readonly has: Column | null;
   readonly fields: readonly StoredField[];
+  private readonly gate: Gate;
   private readonly rows: Row[] = [];
   private readonly OwnRow: new (slot: number) => Row;
 
@@ -324,7 +348,8 @@ export class RowStore {
     moments: Moments,
   ) {
     // Facts belong to no entity, so nobody watches them.
-    if (declaration.type === "facts") touches = new Touches();
+    if (declaration.type === "facts") touches = new Touches(touches.gate);
+    this.gate = touches.gate;
     const single = declaration.type === "facts";
     this.name = declaration.name;
     this.has = single ? null : createColumn("u8");
@@ -334,6 +359,7 @@ export class RowStore {
         spec,
         columns: columnsOf(spec, single),
         plain: [],
+        vectors: [],
       }),
     );
     this.OwnRow = class extends Row {};
@@ -365,8 +391,29 @@ export class RowStore {
     return (this.rows[slot] ??= new this.OwnRow(slot));
   }
 
+  /** Takes back what was lent of a slot, which goes to another entity. */
+  release(slot: number): void {
+    for (const lent of [
+      this.rows,
+      ...this.fields.map(({ vectors }) => vectors),
+    ]) {
+      if (lent[slot]) lent[slot][SLOT] = NOWHERE;
+      delete lent[slot];
+    }
+  }
+
   /** Puts a slot at its declared values, then at those given over them. */
   start(slot: number, ...given: (object | undefined)[]): void {
+    const { open } = this.gate;
+    this.gate.open = true;
+    try {
+      this.fill(slot, given);
+    } finally {
+      this.gate.open = open;
+    }
+  }
+
+  private fill(slot: number, given: (object | undefined)[]): void {
     const row = this.row(slot) as unknown as Record<string, unknown>;
     for (const stored of this.fields)
       if (stored.spec.kind === "plain")

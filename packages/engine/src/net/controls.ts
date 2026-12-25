@@ -68,17 +68,14 @@ export const heldControls = (
     ]),
   );
 
-/** Adds to a step the presses of a step that arrived after its time. */
-export const withLatePresses = (
+/** Whether something was pressed in just this step. */
+export const pressesAny = (
   input: AirJamInput,
   controls: StepControls,
-  late: StepControls,
-): StepControls =>
-  Object.fromEntries(
-    Object.values(input).map((control) => [
-      control.name,
-      control.kind === "button" && control.mode === "pressed"
-        ? controls[control.name] || late[control.name]
-        : controls[control.name],
-    ]),
+): boolean =>
+  Object.values(input).some(
+    (control) =>
+      control.kind === "button" &&
+      control.mode === "pressed" &&
+      controls[control.name] === true,
   );

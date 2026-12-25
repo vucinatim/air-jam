@@ -86,7 +86,7 @@ describe("what a match holds", () => {
     expect(() => plain(z.date(), new Date(0))).toThrow(/plain JSON/);
   });
 
-  it("is over with its step: code that waits breaks the match", () => {
+  it("is over with its step: code that waits breaks the match", async () => {
     const slow = rule(
       "slow",
       // @ts-expect-error a step cannot wait
@@ -98,6 +98,31 @@ describe("what a match holds", () => {
     const match = new Match(notesWith(slow), options);
     match.step();
     expect(match.broken?.message).toMatch(/asynchronous/);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(match.world.facts(Notes).count).toBe(0);
+  });
+
+  it("takes back what it lent: a row of an entity that is gone reaches no other", () => {
+    let kept: { slot: number } | null = null;
+    let refused: unknown = null;
+    const lend = rule("lend", ({ world, tick }) => {
+      if (tick === 1) kept = world.spawn(BagPrefab).bag;
+      if (tick === 2) world.remove(world.each(Bag)[0]);
+      if (tick !== 3) return;
+      world.spawn(BagPrefab);
+      try {
+        kept!.slot = 99;
+      } catch (error) {
+        refused = error;
+      }
+    });
+    const match = new Match(notesWith(lend), options);
+    for (let tick = 1; tick <= 3; tick += 1) match.step();
+    expect(String(refused)).toMatch(/is gone/);
+    expect(match.world.each(Bag)[0].bag.slot).toBe(3);
+    expect(() => {
+      match.world.facts(Notes).count = 1;
+    }).toThrow(/its own step/);
   });
 
   it("answers for what a command's own schema does, and takes what a page sends", async () => {

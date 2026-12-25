@@ -71,17 +71,29 @@ smooth between steps and holds only what its player may know, as it does online.
 
 `Authority` decides a match and `Client` is one player's `Session` to it. Both
 are plain programs: a host gives them the time, a `Link` to send on and the
-messages that arrive. Everything either side says is said again until the other
-confirms it, so the same messages work on a WebSocket and on a connection that
-drops them.
+messages that arrive.
+
+On a WebSocket nothing is ever lost, only late, so each thing is said once there.
+On a line that drops messages, everything is said again until the other side
+confirms it. Commands are the exception that outlives a connection: a page asks
+again until it has the answer, and the authority remembers, in its saves too,
+which it has already carried out.
 
 **Controls** travel stamped with their step, ahead of the authority by as much as
 the worst recent delay asked for. The authority reports how early they came. When
-they come too late it holds on to what was held, and a press that missed its step
-counts at the next.
+a few are missing it holds on to what was held; after a fifth of a second the
+player stands still, because they may have let go. A press that came late, by up
+to half a second, is still played, with where it aimed and what its player saw.
 
-**Snapshots** go out every second step as the difference from the last one the
-player confirmed, and hold only what that player may know.
+**A full line**, as when somebody sends a video beside the game, shows in answers
+that come later than the quickest did. Up to 400 milliseconds are covered by
+sending controls earlier. When it stays worse than that for a second,
+`report.poor` says so: no controls are taken, since they would be lived through
+seconds late, and nothing piles up. It ends when answers come in time again.
+
+**Snapshots** go out every second step as the difference from the one before on a
+WebSocket, or from the last one the player confirmed where messages can be lost.
+They hold only what that player may know.
 
 **Guessing.** The client steps its player's own entities at once. When a snapshot
 disagrees, it starts over from the snapshot and takes every step since again. The
@@ -92,16 +104,26 @@ a fifth of a second towards what is right.
 arrived. How far is set by nine in ten of the recent deliveries. Waiting for the
 slowest would make a rival on a WebSocket losing one packet in fifty a quarter of
 a second staler and the picture barely smoother; instead they move on by
-themselves until the late one comes, and bend to where they are. `seen` on the authority is that same moment, for up to three quarters of a
-second back.
+themselves until the late one comes, slowing to a rest, and bend to where they
+are.
+
+`seen` on the authority is the world at that same moment, for up to three quarters
+of a second back. It is where the others really were. While they went on by
+themselves on the player's screen, the two can differ.
 
 **What nobody owns**, such as a ball, stands between two moments: the player is
 drawn now and a rival a little in the past. So the ball has a moment of its own.
-It is now while it is nearest the player, which is why it answers a touch at once,
-and the rival's while it is nearest a rival, so nobody is seen kicking a ball that
-already left. In between it slides. This needs to know where entities are, which
-is what `position2` and `position3` say. An entity without one joins the player's
-moment when their systems change it.
+It comes to the player's as they get near enough to touch it, which is why it
+answers at once, and to the rival's when they are much nearer, so nobody is seen
+kicking a ball that already left. On the way its time runs up to a third faster or
+slower, more only when the player reaches it sooner than that. Because the page
+works it out by the game's own systems, it also keeps to its walls when nothing
+new comes. This needs to know where entities are, which is what `position2` and
+`position3` say. An entity without one joins the player's moment when their
+systems change it.
+
+**Mistakes** in the picture bend right rather than jump. A large one takes longer,
+so that nothing races across the screen much faster than it can move.
 
 ## The server
 
@@ -135,7 +157,7 @@ connected.
 `matchObject(game)` from `@air-jam/engine/durable-object` makes the same server a
 Cloudflare Durable Object class. The platform stops an object without warning, so
 it saves every two seconds and whenever a seat changes hands: a crash sets the
-match back by at most that. When everyone has been gone for as long as their seats
+match back to the last save that reached the disk. When everyone has been gone for as long as their seats
 wait, it forgets the match. It has run in Cloudflare's runtime on one machine,
 through a restart, and not yet in their network, where pauses still have to be
 measured.

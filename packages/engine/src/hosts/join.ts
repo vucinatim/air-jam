@@ -1,6 +1,6 @@
 import type { Game } from "../game";
 import { Client, type ClientReport } from "../net/client";
-import type { Session, SessionStatus } from "../play";
+import type { Session } from "../play";
 import { closeCodes, type Hello } from "./hello";
 
 const FIRST_RETRY_MS = 250;
@@ -31,7 +31,6 @@ export const joinMatch = (
   const [page] = crypto.getRandomValues(new Uint32Array(1));
   const client = new Client(game, page);
   let socket: WebSocket | null = null;
-  let refused: SessionStatus | null = null;
   let retryMs = FIRST_RETRY_MS;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let left = false;
@@ -43,6 +42,7 @@ export const joinMatch = (
     opening.onopen = () => {
       opening.send(JSON.stringify({ seat, name } satisfies Hello));
       client.connect({
+        ordered: true,
         send: (message) => {
           if (opening.readyState === WebSocket.OPEN)
             opening.send(message as Uint8Array<ArrayBuffer>);
@@ -61,7 +61,7 @@ export const joinMatch = (
       client.connect(null);
       if (left) return;
       if (code === closeCodes.full || code === closeCodes.misbehaved) {
-        refused = { phase: "refused", reason };
+        client.end({ phase: "refused", reason });
         return;
       }
       retry = setTimeout(open, retryMs);
@@ -78,7 +78,7 @@ export const joinMatch = (
       return client.me;
     },
     get status() {
-      return refused ?? client.status;
+      return client.status;
     },
     world: client.world,
     report: client.report,
@@ -89,6 +89,7 @@ export const joinMatch = (
     on: (event, listener) => client.on(event, listener),
     leave() {
       left = true;
+      client.end({ phase: "left" });
       clearTimeout(retry);
       socket?.close();
     },

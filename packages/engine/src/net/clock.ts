@@ -24,6 +24,44 @@ export class RecentSamples {
   }
 }
 
+/** What is under way on a line, and how long there and back takes at best. */
+export class Flight {
+  private readonly sent: { mark: number; at: number }[] = [];
+  private readonly trips = new RecentSamples(30_000);
+
+  /** Something was sent; `mark` grows with each. */
+  sends(mark: number, now: number): void {
+    this.sent.push({ mark, at: now });
+  }
+
+  /** The other side has everything up to `mark`. */
+  arrived(mark: number, now: number): void {
+    while (this.sent.length > 0 && this.sent[0].mark <= mark) {
+      const { mark: sent, at } = this.sent.shift()!;
+      if (sent === mark) this.trips.add(now - at, now);
+    }
+  }
+
+  get empty(): boolean {
+    return this.sent.length === 0;
+  }
+
+  /** The quickest there and back lately, or null before the first. */
+  get quickestMs(): number | null {
+    return this.trips.within(0);
+  }
+
+  /** How long the oldest thing still under way has been so. */
+  waitedMs(now: number): number {
+    return this.sent.length === 0 ? 0 : now - this.sent[0].at;
+  }
+}
+
+/** Steps away at which a clock would run at twice its speed, had it no limit. */
+const HURRY_STEPS = 40;
+/** The share of its speed it gains or loses at least, while it is not there. */
+const LEAST = 0.02;
+
 /**
  * A clock counting steps that follows a target without ever jumping or
  * running backwards: it runs a little faster or slower until it is there.
@@ -53,9 +91,14 @@ export class GentleClock {
     )
       return (this.at = target);
     const behind = target - (this.at + passed);
+    // The further away, the more it hurries, so small changes stay unseen.
+    const hurry = behind / HURRY_STEPS;
     this.at += Math.max(
-      passed * (1 - this.most.slower),
-      Math.min(passed * (1 + this.most.faster), passed + behind),
+      passed * (1 + Math.max(-this.most.slower, Math.min(hurry, -LEAST))),
+      Math.min(
+        passed * (1 + Math.min(this.most.faster, Math.max(hurry, LEAST))),
+        passed + behind,
+      ),
     );
     return this.at;
   }

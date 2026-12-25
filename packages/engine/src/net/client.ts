@@ -9,18 +9,19 @@ import {
   type HeldControls,
   type StepControls,
 } from "../input";
-import { controlsAtRest, type Answer } from "../match";
+import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
 import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
 import { KEPT_SNAPSHOTS, PastWorlds, SNAPSHOT_STEPS } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
-import { GentleClock, RecentSamples } from "./clock";
+import { Flight, GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
 import type { Link } from "./link";
 import {
   MAX_COMMANDS_PER_MESSAGE,
+  MAX_PAYLOAD_LENGTH,
   MAX_STEPS_PER_MESSAGE,
   readAuthorityMessage,
   roundSeen,
@@ -32,16 +33,29 @@ import {
 import { Offsets, type MovingPicture } from "./offsets";
 import { SharedEntities } from "./shared";
 import { readSnapshot } from "./snapshot";
+import { Speeds } from "./speeds";
 
 /** Steps the controls should arrive ahead of their time, beyond the worst seen lately. */
 const SPARE_STEPS = 1;
 /** Furthest the others are shown in the past, and the own controls sent ahead of need. */
 const MAX_COVER_MS = 400;
-/** Steps the others go on moving by themselves when nothing new arrives. */
-const MAX_COAST_STEPS = 8;
 const REMEMBER_MS = 8000;
+const REMEMBER_LEAD_MS = 5000;
+/** A round trip this much longer than the quickest, and controls come too late to count. */
+const OUT_OF_REACH_MS = MAX_COVER_MS;
+/** For as long as this, or it is only a stall. */
+const POOR_AFTER_MS = 1_000;
+/** Below this they count again. */
+const IN_REACH_MS = 300;
+/** Steps after which nobody needs to hear of a step any more. */
+const STALE_STEPS = 30;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
+/** The authority answers with its next snapshot. */
+const ANSWER_MS = 50;
+/** Behind an answer this late nothing more is sent, but for one message as often. */
+const SILENT_MS = 1_000;
+const JOIN_AGAIN_MS = 1_000;
 
 /** How the connection and the guessing are doing, for tools and tests. */
 export interface ClientReport {
@@ -53,6 +67,8 @@ export interface ClientReport {
   /** Times the authority saw it differently than guessed here. */
   corrections: number;
   stepsRunAgain: number;
+  /** The line is too full for controls to count; the player should be told. */
+  poor: boolean;
   /** Frames that drew the others with nothing new to go by. */
   coastedFrames: number;
 }
@@ -80,6 +96,7 @@ export class Client implements NetworkSession {
     behindMs: 0,
     corrections: 0,
     stepsRunAgain: 0,
+    poor: false,
     coastedFrames: 0,
   };
 
@@ -89,9 +106,19 @@ export class Client implements NetworkSession {
    * holding the others further back; less keeps them recent, and moves them on
    * by themselves when something comes later than that.
    */
-  readonly covers = { others: 0.9, own: 1 };
+  readonly covers = {
+    others: 0.9,
+    own: 1,
+    /** Steps the others go on by themselves when nothing new comes, slowing to a rest. */
+    coast: 8,
+    /** Milliseconds a small mistake in the picture takes to bend right, four times over. */
+    bendMs: 55,
+  };
 
   private readonly shown: World;
+  private readonly speeds = new Speeds();
+  /** Snapshots came since the last frame, and `pictureBefore` is how it stood without them. */
+  private hasNews = false;
   private link: Link | null = null;
   private ended: SessionStatus | null = null;
   private past: PastWorlds;
@@ -110,7 +137,18 @@ export class Client implements NetworkSession {
   /** Server steps minus local time in steps, at the quickest delivery seen lately. */
   private quickest = new RecentSamples(REMEMBER_MS);
   private lateness = new RecentSamples(REMEMBER_MS);
-  private leadNeeded = new RecentSamples(REMEMBER_MS);
+  private leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+  /** Messages under way, by when they were sent. */
+  private flight = new Flight();
+  private lateMs = 0;
+  private newsAt = 0;
+  /** When controls last came in time, as far as this page can tell. */
+  private reachedAt = 0;
+  /** The newest step and command said on this connection. */
+  private saidStep = 0;
+  private saidCommand = 0;
+  /** A snapshot came that builds on one this page does not have. */
+  private lostTrack = false;
   private lead = 0;
   private readonly fingerprint: number;
   private seed = 0;
@@ -177,16 +215,21 @@ export class Client implements NetworkSession {
     // How late things came on the old one says nothing about the new.
     this.quickest = new RecentSamples(REMEMBER_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
-    this.leadNeeded = new RecentSamples(REMEMBER_MS);
+    this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+    this.flight = new Flight();
+    this.reachedAt = this.now;
+    this.lateMs = 0;
+    this.saidStep = this.saidCommand = 0;
+    this.lostTrack = false;
     this.lastSentAt = Number.NEGATIVE_INFINITY;
   }
 
   private newOwnClock(): GentleClock {
-    return new GentleClock(this.stepMs, { faster: 0.08, slower: 0.02 }, 30);
+    return new GentleClock(this.stepMs, { faster: 0.3, slower: 0.12 }, 30);
   }
 
   private newViewClock(): GentleClock {
-    return new GentleClock(this.stepMs, { faster: 0.05, slower: 0.05 }, 30);
+    return new GentleClock(this.stepMs, { faster: 0.25, slower: 0.15 }, 30);
   }
 
   /** Forgets a run of the match that is over; what comes next is another. */
@@ -203,11 +246,12 @@ export class Client implements NetworkSession {
     this.played = [];
     this.happeningsThrough = 0;
     this.tick = this.compared = 0;
+    this.hasNews = false;
     this.connect(this.link);
   }
 
   /** Nothing more will come, so nobody goes on waiting for an answer. */
-  private end(status: SessionStatus): void {
+  end(status: SessionStatus): void {
     this.ended = status;
     for (const answer of this.answers.values())
       answer({ accepted: false, reason: "The match has ended." });
@@ -228,9 +272,18 @@ export class Client implements NetworkSession {
         accepted: false,
         reason: "The match has ended.",
       });
+    const taken = takePayload(command.name, payload);
+    if (
+      taken.unfit ||
+      (JSON.stringify(taken.payload) ?? "").length > MAX_PAYLOAD_LENGTH
+    )
+      return Promise.resolve({
+        accepted: false,
+        reason: `${command.name} cannot carry that.`,
+      });
     this.commandNumber += 1;
     const number = this.commandNumber;
-    this.commands.push({ number, name: command.name, payload });
+    this.commands.push({ number, name: command.name, ...taken });
     return new Promise((answer) => this.answers.set(number, answer));
   }
 
@@ -263,21 +316,21 @@ export class Client implements NetworkSession {
     const newest = this.past.newest?.tick ?? 0;
     if (header.tick <= newest) return;
     const baseline = header.baseline ? this.past.at(header.baseline) : null;
-    if (header.baseline && !baseline) return;
+    this.lostTrack = header.baseline !== 0 && !baseline;
+    if (this.lostTrack) return;
 
     const world = this.past.blank();
     world.copy(baseline ?? new World(this.game));
     world.tick = header.tick;
     readSnapshot(reader, world, this.game);
     world.setCounter(header.you, header.made);
-    // The others went on by themselves for want of news, and here it is.
-    const coasted = this.tick > 0 && this.view > newest;
-    if (coasted) this.composeMoving(this.pictureBefore);
-    this.past.add(world);
-    if (coasted) {
-      this.composeMoving(this.pictureAfter);
-      this.offsets.add(this.pictureBefore, this.pictureAfter, this.stepMs);
+    if (this.tick > 0 && !this.hasNews) {
+      // How the picture stood before anything new was known.
+      this.composeMoving(this.pictureBefore);
+      this.hasNews = true;
     }
+    if (this.past.newest) this.speeds.watch(this.past.newest, world);
+    this.past.add(world);
     this.header = header;
     this.me = header.you;
 
@@ -313,6 +366,7 @@ export class Client implements NetworkSession {
         ) + SNAPSHOT_STEPS;
       const view = this.viewClock.follow(serverNow - behind, now);
       this.report.behindMs = (serverNow - view) * this.stepMs;
+      this.watchLine(now);
       const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
       this.lead = own - serverNow;
 
@@ -321,9 +375,21 @@ export class Client implements NetworkSession {
         this.tick = Math.max(newest.tick, Math.floor(own));
         this.guessAgain(newest);
       } else {
-        const gained = this.shared.look(this.shown, this.me, now, elapsedMs);
-        this.takeNews(newest);
-        if (gained) this.guessAgain(newest);
+        if (this.hasNews) {
+          this.takeNews(newest);
+          this.bend();
+          this.hasNews = false;
+        }
+        const gained = this.shared.look({
+          drawn: this.shown,
+          me: this.me,
+          speeds: this.speeds,
+          view,
+          own: own - 1,
+          now,
+          passed: elapsedMs / this.stepMs,
+        });
+        if (gained) this.correct(() => this.guessAgain(newest));
       }
       while (this.tick < Math.floor(own)) this.stepOnce(view);
       if (stoodStill)
@@ -349,6 +415,10 @@ export class Client implements NetworkSession {
         this.quickest.within(1)! - (header.tick - arrived),
         now,
       );
+    this.lateMs =
+      (this.quickest.within(1)! - (header.tick - arrived)) * this.stepMs;
+    this.newsAt = now;
+    this.flight.arrived(header.echo, now);
     const roundTripMs = Math.max(
       0,
       ((Math.floor(now) - header.echo) >>> 0) - header.heldMs,
@@ -359,13 +429,37 @@ export class Client implements NetworkSession {
   }
 
   private leadTarget(): number {
-    const roundTrip = this.report.roundTripMs / this.stepMs;
+    const quickest =
+      (this.flight.quickestMs ?? this.report.roundTripMs) / this.stepMs;
     const needed = this.leadNeeded.within(this.covers.own);
-    if (needed === null) return roundTrip + SPARE_STEPS + 2;
-    return Math.max(
-      0,
-      Math.min(needed, roundTrip + MAX_COVER_MS / this.stepMs),
-    );
+    if (needed === null) return quickest + SPARE_STEPS + 2;
+    return Math.max(0, Math.min(needed, quickest + MAX_COVER_MS / this.stepMs));
+  }
+
+  /** How much longer than the quickest a message now takes there and back. */
+  private delayedMs(now: number): number {
+    const { quickestMs } = this.flight;
+    if (quickestMs === null) return 0;
+    // What has no answer yet has taken at least this long.
+    const waited = this.flight.waitedMs(now) - ANSWER_MS;
+    return Math.max(this.report.roundTripMs, waited) - quickestMs;
+  }
+
+  /**
+   * Notices a line too full for controls to arrive in time. They would be
+   * lived through seconds late, so none are taken, and the player is told.
+   */
+  private watchLine(now: number): void {
+    const delayed = this.delayedMs(now);
+    const { poor } = this.report;
+    if (delayed <= (poor ? IN_REACH_MS : OUT_OF_REACH_MS)) this.reachedAt = now;
+    // A stall after a lost packet passes by itself; a full line stays.
+    this.report.poor = now - this.reachedAt > POOR_AFTER_MS;
+    if (!poor || this.report.poor) return;
+    // It is well again: what the full line taught no longer holds.
+    this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+    this.lateness = new RecentSamples(REMEMBER_MS);
+    this.lateness.add(this.lateMs / this.stepMs, now);
   }
 
   /** Whether an entity is worked out here rather than shown as it was. */
@@ -381,14 +475,42 @@ export class Client implements NetworkSession {
     const tick = this.tick + 1;
     const stamped: StampedControls = {
       tick,
-      controls: roundControls(this.game.input, this.sampler.sample(this.held)),
-      seen: roundSeen(tick, Math.min(view, tick)),
+      controls: this.report.poor
+        ? this.atRest
+        : roundControls(this.game.input, this.sampler.sample(this.held)),
+      seen: roundSeen(tick, Math.min(tick, this.othersAt(view))),
     };
-    this.stepsToSend.push(stamped);
+    if (!this.report.poor) this.stepsToSend.push(stamped);
     this.stepsSinceSent += 1;
     const touched = this.guess(stamped, true);
     this.tick = tick;
-    if (touched) this.guessAgain(this.past.newest!);
+    if (touched) this.correct(() => this.guessAgain(this.past.newest!));
+  }
+
+  /** Changes what is known, and bends the picture from what it showed to what is right. */
+  private correct(change: () => void): void {
+    this.composeMoving(this.pictureBefore);
+    change();
+    this.bend();
+  }
+
+  private bend(): void {
+    this.composeMoving(this.pictureAfter);
+    this.offsets.add(this.pictureBefore, this.pictureAfter, {
+      apartMs: this.stepMs,
+      settleMs: this.covers.bendMs,
+      speedOf: (id) => this.speeds.of(id) / this.stepMs,
+    });
+  }
+
+  /** The step the others are drawn at: slowing to a rest when nothing newer is known. */
+  private othersAt(view: number): number {
+    const { tick } = this.past.newest!;
+    const { coast } = this.covers;
+    if (view <= tick) return view;
+    return coast > 0
+      ? tick + coast * (1 - Math.exp((tick - view) / coast))
+      : tick;
   }
 
   /**
@@ -428,7 +550,7 @@ export class Client implements NetworkSession {
       const id = world.ids.array[slot];
       if (id === 0 || world.owners.array[slot] !== 0) continue;
       if (!this.shared.has(id)) touched = true;
-      this.shared.touch(id, this.now);
+      this.shared.touch(id, this.now, this.view);
     }
     return touched;
   }
@@ -436,7 +558,7 @@ export class Client implements NetworkSession {
   /** Puts together the world a step starts from. */
   private compose(target: World, seen: number, before: World | null): void {
     const newest = this.past.newest!;
-    this.past.show(target, Math.min(seen, newest.tick + MAX_COAST_STEPS));
+    this.past.show(target, seen);
     target.takeFacts(newest);
     const own = before ?? newest;
     for (const slot of target.living())
@@ -466,10 +588,7 @@ export class Client implements NetworkSession {
     const guess = this.guesses.get(newest.tick)?.world;
     if (!guess || !this.sameHere(guess, newest)) {
       this.report.corrections += 1;
-      this.composeMoving(this.pictureBefore);
       this.guessAgain(newest);
-      this.composeMoving(this.pictureAfter);
-      this.offsets.add(this.pictureBefore, this.pictureAfter, this.stepMs);
     }
     this.clearGuesses(newest.tick);
   }
@@ -511,30 +630,25 @@ export class Client implements NetworkSession {
   }
 
   /**
-   * Puts together the picture of the moments last drawn: everyone else a
-   * little in the past, the player's own now, and what nobody owns somewhere
-   * between the two.
+   * Puts together the picture of the moments last drawn, or of some steps
+   * before: everyone else a little in the past, the player's own now, and
+   * what nobody owns at a moment of its own between the two.
    */
-  private composePicture(target: World, view: number, own: number): void {
-    const { past } = this;
-    past.show(target, Math.min(view, past.newest!.tick + MAX_COAST_STEPS));
-    const latest = this.guesses.get(this.tick)?.world;
-    if (!latest) return;
+  private composePicture(target: World, back: number): void {
+    const { past, shared } = this;
+    const newest = past.newest!;
+    past.show(target, this.othersAt(this.view - back));
     for (const slot of target.living())
       if (this.isHere(target, slot)) target.removeAt(slot);
     target.sweep();
+    const latest = this.guesses.get(this.tick)?.world ?? newest;
     // Steps are drawn from one behind the newest, so there is always a next.
-    const now = own - 1;
+    const now = this.own - 1;
     for (const slot of latest.living()) {
       if (!this.isHere(latest, slot)) continue;
       const id = latest.ids.array[slot];
-      const mine = latest.owners.array[slot] === this.me;
-      const moment = mine ? 1 : this.shared.momentOf(id);
-      this.takeAt(
-        target,
-        id,
-        Math.min(this.tick, view + (now - view) * moment),
-      );
+      const at = shared.atOf(id) ?? now;
+      this.takeAt(target, id, Math.min(this.tick, at - back));
     }
   }
 
@@ -557,13 +671,13 @@ export class Client implements NetworkSession {
   private draw(elapsedMs: number): void {
     const coasting = this.view > this.past.newest!.tick;
     if (coasting) this.report.coastedFrames += 1;
-    this.composePicture(this.shown, this.view, this.own);
+    this.composePicture(this.shown, 0);
     this.offsets.draw(this.shown, elapsedMs);
   }
 
   private composeMoving({ now, earlier }: MovingPicture): void {
-    this.composePicture(now, this.view, this.own);
-    this.composePicture(earlier, this.view - 1, this.own - 1);
+    this.composePicture(now, 0);
+    this.composePicture(earlier, 1);
   }
 
   private playGuessed(happenings: readonly Happening[], first: boolean): void {
@@ -610,29 +724,57 @@ export class Client implements NetworkSession {
   }
 
   private sendDue(now: number): void {
-    if (!this.link || this.ended) return;
+    const { link } = this;
+    if (!link || this.ended) return;
+    const sinceSent = now - this.lastSentAt;
+    const everyMs = SNAPSHOT_STEPS * this.stepMs;
     // Before the first word on a connection there are no steps to go by.
-    if (
-      this.quickest.within(1) === null
-        ? now - this.lastSentAt < SNAPSHOT_STEPS * this.stepMs
-        : this.stepsSinceSent < SNAPSHOT_STEPS
-    )
-      return;
-    if (this.link.congested()) return;
+    if (this.quickest.within(1) === null) {
+      if (sinceSent < (link.ordered ? JOIN_AGAIN_MS : everyMs)) return;
+    } else if (this.report.poor) {
+      if (sinceSent < everyMs) return;
+    } else if (this.stepsSinceSent < SNAPSHOT_STEPS) return;
+    if (link.congested() || this.lineIsFull(now)) return;
     this.stepsSinceSent = 0;
     this.lastSentAt = now;
-    if (this.stepsToSend.length > MAX_STEPS_PER_MESSAGE)
-      this.stepsToSend = this.stepsToSend.slice(-MAX_STEPS_PER_MESSAGE);
+    const { ordered } = link;
+    this.stepsToSend = this.stepsToSend
+      .filter(({ tick }) => tick > this.tick - this.lead - STALE_STEPS)
+      .slice(-MAX_STEPS_PER_MESSAGE);
+    const steps = ordered
+      ? this.stepsToSend.filter(({ tick }) => tick > this.saidStep)
+      : this.stepsToSend;
+    const commands = fitting(
+      ordered
+        ? this.commands.filter(({ number }) => number > this.saidCommand)
+        : this.commands,
+    );
+    this.saidStep = steps.at(-1)?.tick ?? this.saidStep;
+    this.saidCommand = commands.at(-1)?.number ?? this.saidCommand;
     const writer = this.writer.start();
     writeClientMessage(writer, this.game, {
       page: this.page,
       run: this.header?.run ?? 0,
       sentAt: Math.floor(now),
-      confirmed: this.past.newest?.tick ?? 0,
-      steps: this.stepsToSend,
-      commands: this.commands.slice(0, MAX_COMMANDS_PER_MESSAGE),
+      lateMs: Math.max(0, this.lateMs),
+      confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
+      steps,
+      commands,
+      // They are answered in their order.
+      answered: (this.commands[0]?.number ?? this.commandNumber + 1) - 1,
     });
-    this.link.send(writer.finish());
+    this.flight.sends(Math.floor(now), now);
+    link.send(writer.finish());
+  }
+
+  /**
+   * Whether another message would only join a queue on its way. News may
+   * always be answered, or both sides could wait for each other for good.
+   */
+  private lineIsFull(now: number): boolean {
+    if (this.flight.empty || this.newsAt > this.lastSentAt) return false;
+    if (now - this.lastSentAt > SILENT_MS) return false;
+    return this.report.poor || this.delayedMs(now) > SILENT_MS;
   }
 
   private blankWorld(): World {
@@ -652,6 +794,17 @@ export class Client implements NetworkSession {
       if (tick < before) this.releaseGuess(tick);
   }
 }
+
+/** As many commands as one message carries, oldest first. */
+const fitting = (
+  commands: readonly NumberedCommand[],
+): readonly NumberedCommand[] => {
+  let length = 0;
+  return commands.slice(0, MAX_COMMANDS_PER_MESSAGE).filter(({ payload }) => {
+    length += (JSON.stringify(payload) ?? "").length;
+    return length <= MAX_PAYLOAD_LENGTH * 2;
+  });
+};
 
 const keyOf = ({ event, source }: Happening): string =>
   `${event.name}/${source.system}/${source.entity}`;
