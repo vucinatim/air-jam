@@ -24,12 +24,12 @@ const renderControls = (children: ReactNode) => {
     send: (state) => sent.push(state),
     requestFrame: (callback) => callback(),
   });
-  render(
+  const view = render(
     <controllerRuntimeContext.Provider value={{ input }}>
       {children}
     </controllerRuntimeContext.Provider>,
   );
-  return { input, sent };
+  return { input, sent, view };
 };
 
 const pointer = { pointerId: 1, button: 0 };
@@ -113,6 +113,25 @@ describe("phone controls", () => {
     fireEvent.pointerMove(area, { ...pointer, clientX: 50, clientY: 100 });
     expect(input.value("move")).toEqual({ x: 1, y: 0 });
     fireEvent.pointerUp(area, pointer);
+    expect(input.value("move")).toEqual({ x: 0, y: 0 });
+  });
+
+  it("centres a stick that leaves the screen while held", () => {
+    const { input, view } = renderControls(
+      <Stick control={padInput.move} data-testid="stick" />,
+    );
+    const area = screen.getByTestId("stick");
+    const [origin, right, bottom] = Array.from(area.querySelectorAll("span"));
+    const place = (element: Element, x: number, y: number) => {
+      element.getBoundingClientRect = () =>
+        ({ x, y, width: 0, height: 0 }) as DOMRect;
+    };
+    place(origin, 0, 0);
+    place(right, 100, 0);
+    place(bottom, 0, 100);
+    fireEvent.pointerDown(area, { ...pointer, clientX: 100, clientY: 50 });
+    expect(input.value("move")).toEqual({ x: 1, y: 0 });
+    view.unmount();
     expect(input.value("move")).toEqual({ x: 0, y: 0 });
   });
 

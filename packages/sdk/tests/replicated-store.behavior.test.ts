@@ -270,6 +270,17 @@ describe("replicated stores", () => {
     expect(table.getPrivateState()).toBe("queen");
   });
 
+  it("clears a phone's field once the host sets it to undefined", () => {
+    const table = createTable();
+    const phone = phoneRoom({ status: "unconfirmed" });
+    detachments.push(attach(table, phone.room));
+    phone.push({ phase: "won", hands: {}, lastActor: "p1" });
+    expect(table.getState().lastActor).toBe("p1");
+    phone.push({ phase: "lobby", hands: {} });
+    expect(table.getState().lastActor).toBeUndefined();
+    expect(table.getState().actions.deal).toBeTypeOf("function");
+  });
+
   it("sends a phone's action as a request on its store's channel and reads its outcome", async () => {
     const table = createTable();
     const answered = phoneRoom({
