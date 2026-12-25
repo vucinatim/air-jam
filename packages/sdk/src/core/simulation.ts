@@ -10,6 +10,8 @@ export interface AirJamStepContext<
 > {
   /** Steps taken since the run began, starting at 1. */
   tick: number;
+  /** Game time in milliseconds at the end of this step, as actions read it. */
+  now: number;
   settings: TSettings;
   stepMs: number;
   dtSeconds: number;
@@ -43,10 +45,14 @@ export interface AirJamSimulation<
   stepMs: number;
   /**
    * A new simulation, as the run begins and again whenever the host's page
-   * reloads; its stores are already in place. What must outlive a reload
-   * belongs in a store.
+   * reloads: then the stores hold the match under way and `now` is its game
+   * time, zero in a new run. What must outlive a reload belongs in a store.
    */
-  create(context: { random: () => number; settings: TSettings }): TSim;
+  create(context: {
+    random: () => number;
+    settings: TSettings;
+    now: number;
+  }): TSim;
   step(sim: TSim, context: AirJamStepContext<TInput, TEvent, TSettings>): void;
   /** A short room-timeline line for an emitted event; omit sounds, hits and haptics. */
   moment?(event: TEvent): string | null | undefined;
@@ -166,6 +172,7 @@ export class SimulationClock<
     this.sim = simulation.create({
       random: this.random,
       settings: this.settings,
+      now: this.timeMs,
     });
   }
 
@@ -272,6 +279,7 @@ export class SimulationClock<
     try {
       this.simulation.step(this.sim, {
         tick: this.tick,
+        now: this.timeMs,
         settings: this.settings,
         stepMs,
         dtSeconds: stepMs / 1000,

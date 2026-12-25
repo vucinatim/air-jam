@@ -24,10 +24,12 @@ export interface MatchStateSnapshot {
   countdownSeconds: number | null;
   /** Game time the current match started. */
   matchStartedAtMs: number | null;
+  /** Flags brought home, as the simulation counts them. */
+  scores: Record<TeamId, number>;
 }
 
 export interface MatchActionContext {
   actorId?: string;
-  connectedPlayerIds?: string[];
+  playerIds?: string[];
   role?: "host" | "controller";
 }

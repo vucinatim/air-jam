@@ -20,7 +20,16 @@ describe("pong store state transitions", () => {
     const player = {
       actorId: "alpha",
       role: "controller" as const,
-      connectedPlayerIds: ["alpha"],
+      players: [
+        {
+          id: "alpha",
+          number: 1,
+          label: "Alpha",
+          color: "#ffffff",
+          kind: "phone" as const,
+          connected: true,
+        },
+      ],
       now: 0,
       settings: {},
     };
@@ -93,14 +102,14 @@ describe("pong store state transitions", () => {
 
   it("allows mixed humans and bots up to two slots per team", () => {
     const withBots = reduceSetBotCount(createState(), {
-      connectedPlayerIds: [],
+      playerIds: [],
       team: "team1",
       count: 1,
     });
 
     const withHuman = reduceJoinTeam(createState(withBots), {
       actorId: "hostA",
-      connectedPlayerIds: ["hostA"],
+      playerIds: ["hostA"],
       team: "team1",
     });
 
@@ -116,7 +125,7 @@ describe("pong store state transitions", () => {
         botCounts: { team1: 1, team2: 0 },
       }),
       {
-        connectedPlayerIds: ["hostA"],
+        playerIds: ["hostA"],
         team: "team1",
         count: 2,
       },

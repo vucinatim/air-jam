@@ -1,6 +1,7 @@
 import type { StoreApi } from "zustand/vanilla";
 import type { AnyAirJamAgentContract } from "../agent/agent-contract";
 import { emitAirJamDiagnostic } from "../diagnostics";
+import { standardMatchPhaseSchema } from "../lifecycle";
 import type { AirJamPlayer, RoomCode } from "../protocol";
 import { AIRJAM_DEV_LOG_EVENTS } from "../protocol";
 import {
@@ -9,7 +10,6 @@ import {
   type ControllerLeasedControlAck,
 } from "../protocol/leased-control";
 import { playerColorSchema } from "../protocol/room/frames";
-import { standardMatchPhaseSchema } from "../lifecycle";
 import {
   AIRJAM_CONTROL_CHANNEL,
   AIRJAM_LEASED_CONTROL_REQUEST,
@@ -54,7 +54,7 @@ import type { AirJamDevRuntimeEventDetail } from "./dev-events";
 import type { AirJamHostEnvironment } from "./environment";
 import { HostInput } from "./host-input";
 import { HostRun } from "./host-run";
-import type { AirJamInput } from "./input";
+import type { AirJamInput, AirJamInputState } from "./input";
 import type {
   AirJamInputLog,
   AirJamInputLogCut,
@@ -223,6 +223,13 @@ export class HostRuntime {
   private renewed = false;
   private releaseRoom: (() => void) | null = null;
   /** Takes a channel back from the room's copy; false when the game no longer reads it. */
+  /**
+   * Each player's controls as first heard since the match began to wait for
+   * its people; null while it does not wait.
+   */
+  private waiting: Map<SeatId, string> | null = null;
+  /** Runs while a match under way has nobody at it. */
+  private deserted: ReturnType<typeof setTimeout> | null = null;
   private readonly restorers = new Map<
     string,
     (copy: ChannelCopy) => boolean
@@ -434,6 +441,7 @@ export class HostRuntime {
       for (const detach of detachStores) detach();
       this.run = null;
       this.knownSeats.clear();
+      if (this.deserted) clearTimeout(this.deserted);
       this.releaseRoomControl?.();
       this.releaseRoomControl = null;
       this.joinUrlKey = null;
@@ -466,6 +474,7 @@ export class HostRuntime {
   readonly setRuntimeState = (runtimeState: RuntimeState): void => {
     const state = this.store.getState();
     const previous = state.runtimeState;
+    this.waiting = null;
     if (previous === runtimeState) return;
     state.setRuntimeState(runtimeState);
     this.recordRoomEvent("runtime", { runtimeState });
@@ -734,13 +743,46 @@ export class HostRuntime {
     this.waitForPeople(this.environment.date() - held.savedAt);
   }
 
-  /** After an absence everybody was told about, a match goes on when somebody says so. */
+  /**
+   * After an absence people noticed, a match under way holds until somebody
+   * is at it: until they resume it, or do anything else.
+   */
   private waitForPeople(awayMs: number): void {
+    const { matchPhase, runtimeState } = this.store.getState();
     if (
-      awayMs >= SCREEN_LINK_QUIET_MS &&
-      MATCH_UNDER_WAY.has(this.store.getState().matchPhase)
+      awayMs < SCREEN_LINK_QUIET_MS ||
+      runtimeState === "paused" ||
+      !MATCH_UNDER_WAY.has(matchPhase)
     )
-      this.pauseRuntime();
+      return;
+    this.pauseRuntime();
+    this.waiting = new Map();
+  }
+
+  /** A player did something; a phone's first controls only say where they rest. */
+  private somebodyActs(seat: SeatId, controls?: AirJamInputState): void {
+    if (!this.waiting) return;
+    if (controls) {
+      const touched = JSON.stringify(controls);
+      const resting = this.waiting.get(seat);
+      if (resting === undefined) this.waiting.set(seat, touched);
+      if (resting === undefined || resting === touched) return;
+    }
+    this.resumeRuntime();
+  }
+
+  /** Follows whether a drawn match still has anybody at it. */
+  private watchForDesertion(seats: readonly AirJamPlayer[]): void {
+    if (this.deserted) clearTimeout(this.deserted);
+    this.deserted =
+      this.environment.frames &&
+      seats.length > 0 &&
+      !seats.some((seat) => seat.connected)
+        ? setTimeout(
+            () => this.waitForPeople(SCREEN_LINK_QUIET_MS),
+            SCREEN_LINK_QUIET_MS,
+          )
+        : null;
   }
 
   /** Since when nobody has seen this screen play, now that its link is gone. */
@@ -793,7 +835,10 @@ export class HostRuntime {
         this.followStatus(room, key, status, first);
       }),
       room.on("seats", (seats) => this.followSeats(seats)),
-      room.on("input", ({ seat, state }) => this.input?.receive(seat, state)),
+      room.on("input", ({ seat, state }) => {
+        this.somebodyActs(seat, state);
+        this.input?.receive(seat, state);
+      }),
       room.on("inputBaseline", (seat) => this.input?.release(seat)),
       room.on("request", (request) => this.answer(room, request)),
     ];
@@ -958,6 +1003,7 @@ export class HostRuntime {
     this.knownSeats = next;
     const state = this.store.getState();
     state.setPlayers(seats);
+    this.watchForDesertion(seats);
     if (changed) this.publishPresentation();
     if (this.renewed && seats.length > 0) {
       this.renewed = false;
@@ -982,6 +1028,7 @@ export class HostRuntime {
     }
     const answer = this.answerers.get(request.channel);
     if (!answer) return;
+    this.somebodyActs(request.seat);
     respond(
       answer({
         seat: request.seat,

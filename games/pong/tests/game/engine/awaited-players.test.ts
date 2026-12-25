@@ -9,7 +9,15 @@ const settings = { paddleSpeed: 720, ballSpeed: 360, countdownSeconds: 3 };
 const controller = {
   actorId: human.id,
   role: "controller" as const,
-  connectedPlayerIds: [human.id],
+  players: [
+    {
+      ...human,
+      number: 1,
+      color: "#ffffff",
+      kind: "phone" as const,
+      connected: true,
+    },
+  ],
   now: 0,
   settings: {},
 };
@@ -24,7 +32,7 @@ const startMatchAgainstBot = () => {
       players: () => [human],
       reconnectingPlayerIds: () => reconnecting,
       settings: () => settings,
-      runtimeState: () => "playing" as const,
+      playing: () => true,
     },
     7,
   );

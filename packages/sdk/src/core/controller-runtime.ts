@@ -62,14 +62,23 @@ const HAPTIC_PATTERNS = {
  * profile, and asks the host to pause or resume. It owns no rendering;
  * bindings subscribe to its store.
  */
-/** Closes after which the phone's binding still names its seat. */
 import {
   awaitRoomConfirmation,
   type PlayerProfileAck,
   type RoomActionAck,
 } from "./room-action-ack";
 
-const KEEPS_BINDING = new Set<string>(["owner", "restarting", "replaced"]);
+/**
+ * Closes after which the room may still know this phone: a full or locked one
+ * gives somebody it remembers their place back once it can.
+ */
+const KEEPS_BINDING = new Set<string>([
+  "owner",
+  "restarting",
+  "replaced",
+  "full",
+  "locked",
+]);
 
 export class ControllerRuntime {
   readonly store: StoreApi<AirJamConnectionState>;

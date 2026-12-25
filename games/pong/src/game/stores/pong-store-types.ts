@@ -3,7 +3,7 @@
  *
  * State fields are replicated to every controller on every store change.
  * Action signatures use `AirJamActionContext` as their first arg — the SDK
- * injects `actorId`, `role`, and `connectedPlayerIds` at dispatch time, so
+ * injects `actorId`, `role`, and `players` at dispatch time, so
  * reducers can tell which controller initiated the action without trusting
  * client-supplied identity.
  */

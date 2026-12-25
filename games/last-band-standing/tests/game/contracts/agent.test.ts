@@ -17,7 +17,7 @@ describe("Last Band Standing agent snapshot", () => {
     const host = {
       actorId: "host",
       role: "host" as const,
-      connectedPlayerIds: playerIds,
+      players: [],
       settings,
       now: 0,
     };
@@ -31,7 +31,7 @@ describe("Last Band Standing agent snapshot", () => {
         {
           actorId: playerId,
           role: "controller",
-          connectedPlayerIds: playerIds,
+          players: [],
           settings,
           now: 0,
         },

@@ -2,7 +2,7 @@ import { getMatchReadiness } from "../domain/match-readiness";
 import {
   assignmentsEqual,
   normalizeAssignments,
-  pruneDisconnectedAssignments,
+  pruneDepartedAssignments,
   type Team,
 } from "../domain/team-assignments";
 import type {
@@ -72,11 +72,11 @@ const createMatchSummary = (
 
 export const reduceStartMatch = (
   state: CodeReviewGameState,
-  connectedPlayerIds: string[],
+  playerIds: string[],
 ) => {
-  const assignments = pruneDisconnectedAssignments(
+  const assignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedPlayerIds,
+    playerIds,
   );
   const botCounts = clampBotCounts(state.botCounts, assignments);
   const readiness = getMatchReadiness(
@@ -127,13 +127,15 @@ export const reduceFinishMatch = (state: CodeReviewGameState) => {
   };
 };
 
-export const reduceSyncConnectedPlayers = (
+export const reduceSyncPlayers = (
   state: CodeReviewGameState,
-  connectedPlayerIds: string[],
+  playerIds: string[],
 ) => {
-  const nextAssignments = pruneDisconnectedAssignments(
+  // Somebody who drops out of a match keeps their corner until it ends.
+  if (state.matchPhase === "playing") return state;
+  const nextAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedPlayerIds,
+    playerIds,
   );
   const nextBotCounts = clampBotCounts(state.botCounts, nextAssignments);
 
@@ -153,16 +155,16 @@ export const reduceSyncConnectedPlayers = (
 export const reduceJoinTeam = (
   state: CodeReviewGameState,
   actorId: string | undefined,
-  connectedPlayerIds: string[],
+  playerIds: string[],
   team: Team,
 ) => {
   if (!actorId) {
     return state;
   }
 
-  const currentAssignments = pruneDisconnectedAssignments(
+  const currentAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedPlayerIds,
+    playerIds,
     actorId,
   );
   const currentBotCounts = clampBotCounts(state.botCounts, currentAssignments);
@@ -212,13 +214,13 @@ export const reduceJoinTeam = (
 
 export const reduceSetBotCount = (
   state: CodeReviewGameState,
-  connectedPlayerIds: string[],
+  playerIds: string[],
   team: Team,
   count: number,
 ) => {
-  const nextAssignments = pruneDisconnectedAssignments(
+  const nextAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedPlayerIds,
+    playerIds,
   );
   const nextBotCounts = clampBotCounts(
     {

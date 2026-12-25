@@ -8,16 +8,19 @@ import {
   reduceScorePoint,
   reduceSetBotCount,
   reduceStartMatch,
-  reduceSyncConnectedPlayers,
+  reduceSyncPlayers,
 } from "./code-review-store-state";
 import type { CodeReviewGameState } from "./code-review-store-types";
+
+const idsOf = (players: readonly { id: string }[]) =>
+  players.map((player) => player.id);
 
 export const gameStore = createAirJamStore<CodeReviewGameState>((set) => ({
   ...createInitialCodeReviewState(),
 
   actions: {
-    startMatch: ({ connectedPlayerIds }) =>
-      set((state) => reduceStartMatch(state, connectedPlayerIds)),
+    startMatch: ({ players }) =>
+      set((state) => reduceStartMatch(state, idsOf(players))),
 
     resetToLobby: () => set((state) => reduceResetToLobby(state)),
 
@@ -30,20 +33,20 @@ export const gameStore = createAirJamStore<CodeReviewGameState>((set) => ({
         return reduceFinishMatch(state);
       }),
 
-    syncConnectedPlayers: ({ role }, { connectedPlayerIds }) =>
+    syncPlayers: ({ role }, { playerIds }) =>
       set((state) => {
         if (role !== "host") {
           return state;
         }
 
-        return reduceSyncConnectedPlayers(state, connectedPlayerIds);
+        return reduceSyncPlayers(state, playerIds);
       }),
 
-    joinTeam: ({ actorId, connectedPlayerIds }, { team }) =>
-      set((state) => reduceJoinTeam(state, actorId, connectedPlayerIds, team)),
+    joinTeam: ({ actorId, players }, { team }) =>
+      set((state) => reduceJoinTeam(state, actorId, idsOf(players), team)),
 
-    setBotCount: ({ connectedPlayerIds }, { team, count }) =>
-      set((state) => reduceSetBotCount(state, connectedPlayerIds, team, count)),
+    setBotCount: ({ players }, { team, count }) =>
+      set((state) => reduceSetBotCount(state, idsOf(players), team, count)),
 
     resetGame: ({ role }) =>
       set((state) => {

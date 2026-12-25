@@ -347,6 +347,44 @@ describe("core host runtime", () => {
     stop();
   });
 
+  it("holds a drawn match once nobody is at it, and goes on when a control is touched", async () => {
+    vi.useFakeTimers();
+    const { environment, memory } = createMemoryEnvironment();
+    const store = createConnectionStore();
+    const runtime = new HostRuntime({
+      config,
+      store,
+      environment: { ...environment, frames: () => () => {} },
+      stores: [],
+      input: walkerInput,
+      simulation: defineAirJamSimulation<object>({
+        stepMs: 10,
+        create: () => ({}),
+        step: () => {},
+      }) as never,
+    });
+    const stop = runtime.start();
+    const state = () => store.getState().runtimeState;
+    store.getState().setMatchPhase("playing");
+    memory.seat({ id: "p1", label: "Ana" });
+    memory.seat({ id: "p1", label: "Ana", connected: false });
+    vi.advanceTimersByTime(1_000);
+    memory.seat({ id: "p1", label: "Ana" });
+    vi.advanceTimersByTime(5_000);
+    expect(state()).toBe("playing");
+    memory.seat({ id: "p1", label: "Ana", connected: false });
+    vi.advanceTimersByTime(2_000);
+    expect(state()).toBe("paused");
+    memory.seat({ id: "p1", label: "Ana" });
+    memory.input("p1", { direction: 0 });
+    memory.input("p1", { direction: 0 });
+    expect(state()).toBe("paused");
+    memory.input("p1", { direction: 1 });
+    expect(state()).toBe("playing");
+    stop();
+    vi.useRealTimers();
+  });
+
   it("publishes the agent contract and the simulation's declared view on the host clock", async () => {
     const { environment, memory } = createMemoryEnvironment();
     let gameMs = 0;

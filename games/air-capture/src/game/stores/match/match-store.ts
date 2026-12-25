@@ -13,7 +13,7 @@ import {
   reduceSetCountdownSeconds,
   reduceSetPointsToWin,
   reduceStartMatch,
-  reduceSyncConnectedPlayers,
+  reduceSyncPlayers,
 } from "./match-store-state";
 import type {
   MatchPhase,
@@ -30,11 +30,12 @@ interface PrototypeMatchState {
   matchSummary: MatchSummary | null;
   countdownSeconds: number | null;
   matchStartedAtMs: number | null;
+  scores: Record<TeamId, number>;
 
   actions: {
-    syncConnectedPlayers: (
+    syncPlayers: (
       ctx: AirJamActionContext,
-      payload: { connectedPlayerIds: string[] },
+      payload: { playerIds: string[] },
     ) => void;
     joinTeam: (ctx: AirJamActionContext, payload: { teamId: TeamId }) => void;
     setTeamBotCount: (
@@ -53,6 +54,10 @@ interface PrototypeMatchState {
       ctx: AirJamActionContext,
       payload: { seconds: number },
     ) => void;
+    setScores: (
+      ctx: AirJamActionContext,
+      payload: { scores: Record<TeamId, number> },
+    ) => void;
     finishCountdown: (ctx: AirJamActionContext, _payload: undefined) => void;
     restartMatch: (
       _ctx: AirJamActionContext<AirCaptureSettings>,
@@ -66,32 +71,35 @@ interface PrototypeMatchState {
   };
 }
 
+const idsOf = (players: readonly { id: string }[]) =>
+  players.map((player) => player.id);
+
 export const prototypeMatchStore = createAirJamStore<PrototypeMatchState>(
   (set) => ({
     ...createInitialMatchState(),
 
     actions: {
-      syncConnectedPlayers: (_ctx, { connectedPlayerIds }) =>
+      syncPlayers: (_ctx, { playerIds }) =>
         set((state) =>
-          reduceSyncConnectedPlayers(state as MatchStateSnapshot, {
-            connectedPlayerIds,
+          reduceSyncPlayers(state as MatchStateSnapshot, {
+            playerIds,
           }),
         ),
 
-      joinTeam: ({ actorId, connectedPlayerIds }, { teamId }) =>
+      joinTeam: ({ actorId, players }, { teamId }) =>
         set((state) =>
           reduceJoinTeam(
             state as MatchStateSnapshot,
-            { actorId, connectedPlayerIds },
+            { actorId, playerIds: idsOf(players) },
             { teamId },
           ),
         ),
 
-      setTeamBotCount: ({ connectedPlayerIds, role }, { teamId, count }) =>
+      setTeamBotCount: ({ players, role }, { teamId, count }) =>
         set((state) =>
           reduceSetBotCount(
             state as MatchStateSnapshot,
-            { connectedPlayerIds, role },
+            { playerIds: idsOf(players), role },
             { teamId, count },
           ),
         ),
@@ -101,11 +109,11 @@ export const prototypeMatchStore = createAirJamStore<PrototypeMatchState>(
           reduceSetPointsToWin(state as MatchStateSnapshot, { pointsToWin }),
         ),
 
-      startMatch: ({ connectedPlayerIds, settings }) =>
+      startMatch: ({ players, settings }) =>
         set((state) =>
           reduceStartMatch(
             state as MatchStateSnapshot,
-            { connectedPlayerIds },
+            { playerIds: idsOf(players) },
             settings.matchCountdownDurationMs,
           ),
         ),
@@ -116,6 +124,9 @@ export const prototypeMatchStore = createAirJamStore<PrototypeMatchState>(
             ? reduceSetCountdownSeconds(state as MatchStateSnapshot, seconds)
             : state,
         ),
+
+      setScores: ({ role }, { scores }) =>
+        set((state) => (role === "host" ? { scores } : state)),
 
       finishCountdown: ({ now }) =>
         set((state) => reduceFinishCountdown(state as MatchStateSnapshot, now)),

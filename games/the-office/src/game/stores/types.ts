@@ -11,6 +11,8 @@ export interface PlayerStats {
 
 export interface SpaceGameState {
   matchPhase: OfficeMatchPhase;
+  /** Game time the shift began. */
+  shiftStartedAtMs: number;
   money: Record<string, number>;
   totalMoneyPenalty: number;
   gameDurationMs: number;
@@ -22,9 +24,9 @@ export interface SpaceGameState {
   gameOver: boolean;
   lifecycleVersion: number;
   actions: {
-    syncConnectedPlayers: (
+    syncPlayers: (
       ctx: AirJamActionContext<OfficeSettings>,
-      payload: { connectedPlayerIds: string[] },
+      payload: { playerIds: string[] },
     ) => void;
     startMatch: (
       ctx: AirJamActionContext<OfficeSettings>,

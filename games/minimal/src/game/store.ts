@@ -8,7 +8,7 @@
  *
  * The `ctx` argument injected into each action carries `actorId` (the
  * controller that initiated the action), `role` ("host" / "controller"), and
- * the current `connectedPlayerIds`. Treat it as the trustworthy identity of
+ * `players`, everyone who has a place in the room. Treat it as the trustworthy identity of
  * the caller — never use fields from the payload for auth-adjacent logic.
  *
  * Important: if host code dispatches through `useStore.useActions()`, then

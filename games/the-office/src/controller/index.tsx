@@ -62,12 +62,13 @@ export function ControllerView() {
     [myPlayerId],
   );
   const lifecycleVersion = useOfficeLifecycleVersion();
-  const connectedPlayerIds = useMemo(
-    () => players.map((player) => player.id),
+  const awakePlayerIds = useMemo(
+    () =>
+      players.filter((player) => player.connected).map((player) => player.id),
     [players],
   );
-  const selectedPlayerCount = useOfficeSelectedPlayerCount(connectedPlayerIds);
-  const connectedPlayerCount = players.length;
+  const selectedPlayerCount = useOfficeSelectedPlayerCount(awakePlayerIds);
+  const connectedPlayerCount = awakePlayerIds.length;
   const hasCharacterSelection = Boolean(myPlayerId);
   const canStartMatch =
     connectionStatus === "connected" &&

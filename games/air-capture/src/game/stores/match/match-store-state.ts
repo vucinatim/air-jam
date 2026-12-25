@@ -17,15 +17,12 @@ import type {
   TeamAssignment,
 } from "./match-store-types";
 
-const toConnectedPlayerIdSet = (
-  connectedPlayerIds: string[],
-  actorId?: string,
-): Set<string> => {
-  const connectedSet = new Set(connectedPlayerIds);
+const toPlayerIdSet = (playerIds: string[], actorId?: string): Set<string> => {
+  const playerIdSet = new Set(playerIds);
   if (actorId) {
-    connectedSet.add(actorId);
+    playerIdSet.add(actorId);
   }
-  return connectedSet;
+  return playerIdSet;
 };
 
 export const createInitialMatchState = (): MatchStateSnapshot => ({
@@ -36,17 +33,18 @@ export const createInitialMatchState = (): MatchStateSnapshot => ({
   matchSummary: null,
   countdownSeconds: null,
   matchStartedAtMs: null,
+  scores: createEmptyTeamCounts(),
 });
 
-export const pruneDisconnectedAssignments = (
+export const pruneDepartedAssignments = (
   assignments: Record<string, TeamAssignment>,
-  connectedSet: Set<string>,
+  playerIdSet: Set<string>,
 ): Record<string, TeamAssignment> => {
   let changed = false;
   const nextAssignments: Record<string, TeamAssignment> = {};
 
   Object.entries(assignments).forEach(([playerId, assignment]) => {
-    if (connectedSet.has(playerId)) {
+    if (playerIdSet.has(playerId)) {
       nextAssignments[playerId] = assignment;
       return;
     }
@@ -114,13 +112,13 @@ export const autoAssignTeam = (
 
 export const ensureAssignments = (
   assignments: Record<string, TeamAssignment>,
-  connectedSet: Set<string>,
+  playerIdSet: Set<string>,
   botCounts: TeamCounts,
 ): Record<string, TeamAssignment> => {
   let changed = false;
   const nextAssignments = { ...assignments };
 
-  Array.from(connectedSet).forEach((playerId) => {
+  Array.from(playerIdSet).forEach((playerId) => {
     if (nextAssignments[playerId]) {
       return;
     }
@@ -141,18 +139,20 @@ export const areTeamCountsEqual = (a: TeamCounts, b: TeamCounts): boolean => {
   return TEAM_IDS.every((teamId) => a[teamId] === b[teamId]);
 };
 
-export const reduceSyncConnectedPlayers = (
+export const reduceSyncPlayers = (
   state: MatchStateSnapshot,
-  { connectedPlayerIds = [] }: MatchActionContext,
+  { playerIds = [] }: MatchActionContext,
 ): MatchStateSnapshot => {
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds);
-  const prunedAssignments = pruneDisconnectedAssignments(
-    state.teamAssignments,
-    connectedSet,
-  );
+  const playerIdSet = toPlayerIdSet(playerIds);
+  // Somebody who drops out of a match keeps their team until it ends.
+  const underWay =
+    state.matchPhase === "countdown" || state.matchPhase === "playing";
+  const prunedAssignments = underWay
+    ? state.teamAssignments
+    : pruneDepartedAssignments(state.teamAssignments, playerIdSet);
   const completedAssignments = ensureAssignments(
     prunedAssignments,
-    connectedSet,
+    playerIdSet,
     state.botCounts,
   );
 
@@ -175,17 +175,17 @@ export const reduceSyncConnectedPlayers = (
 
 export const reduceJoinTeam = (
   state: MatchStateSnapshot,
-  { actorId, connectedPlayerIds = [] }: MatchActionContext,
+  { actorId, playerIds = [] }: MatchActionContext,
   { teamId }: { teamId: TeamId },
 ): MatchStateSnapshot => {
   if (state.matchPhase !== "lobby" || !actorId) {
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds, actorId);
-  const prunedAssignments = pruneDisconnectedAssignments(
+  const playerIdSet = toPlayerIdSet(playerIds, actorId);
+  const prunedAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedSet,
+    playerIdSet,
   );
   const nextAssignments = { ...prunedAssignments };
   const currentAssignment = nextAssignments[actorId];
@@ -225,7 +225,7 @@ export const reduceJoinTeam = (
 
 export const reduceSetBotCount = (
   state: MatchStateSnapshot,
-  { connectedPlayerIds = [], role }: MatchActionContext,
+  { playerIds = [], role }: MatchActionContext,
   { teamId, count }: { teamId: TeamId; count: number },
 ): MatchStateSnapshot => {
   const canAdjustBots =
@@ -235,14 +235,14 @@ export const reduceSetBotCount = (
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds);
-  const prunedAssignments = pruneDisconnectedAssignments(
+  const playerIdSet = toPlayerIdSet(playerIds);
+  const prunedAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedSet,
+    playerIdSet,
   );
   const completedAssignments = ensureAssignments(
     prunedAssignments,
-    connectedSet,
+    playerIdSet,
     state.botCounts,
   );
   const humanCounts = getHumanCounts(completedAssignments);
@@ -292,21 +292,21 @@ export const reduceSetPointsToWin = (
 
 export const reduceStartMatch = (
   state: MatchStateSnapshot,
-  { connectedPlayerIds = [] }: MatchActionContext,
+  { playerIds = [] }: MatchActionContext,
   countdownDurationMs: number,
 ): MatchStateSnapshot => {
   if (state.matchPhase !== "lobby") {
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds);
-  const prunedAssignments = pruneDisconnectedAssignments(
+  const playerIdSet = toPlayerIdSet(playerIds);
+  const prunedAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedSet,
+    playerIdSet,
   );
   const completedAssignments = ensureAssignments(
     prunedAssignments,
-    connectedSet,
+    playerIdSet,
     state.botCounts,
   );
   const humanCounts = getHumanCounts(completedAssignments);

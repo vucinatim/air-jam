@@ -22,7 +22,16 @@ describe("Pong test hand-back", () => {
     const player = {
       actorId: "alpha",
       role: "controller" as const,
-      connectedPlayerIds: ["alpha"],
+      players: [
+        {
+          id: "alpha",
+          number: 1,
+          label: "Alpha",
+          color: "#ffffff",
+          kind: "phone" as const,
+          connected: true,
+        },
+      ],
       now: 0,
       settings: {},
     };

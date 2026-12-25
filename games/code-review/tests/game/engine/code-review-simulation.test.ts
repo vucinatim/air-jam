@@ -28,7 +28,7 @@ const fixture = vi.hoisted(() => ({
     botCounts: { team1: 0, team2: 1 },
   },
   actions: {
-    syncConnectedPlayers: vi.fn(),
+    syncPlayers: vi.fn(),
     scorePoint: vi.fn(),
     finishMatch: vi.fn(),
   },
@@ -81,7 +81,7 @@ describe("Code Review simulation", () => {
       expect.any(String),
     ]);
     expect(sim.participants[1].isBot).toBe(true);
-    expect(fixture.actions.syncConnectedPlayers).toHaveBeenCalledTimes(1);
+    expect(fixture.actions.syncPlayers).toHaveBeenCalledTimes(1);
   });
 
   it("runs the fight clock only while a match plays", () => {

@@ -9,7 +9,7 @@ import {
   reduceSetBotCount,
   reduceSetCountdownSeconds,
   reduceStartMatch,
-  reduceSyncConnectedPlayers,
+  reduceSyncPlayers,
 } from "../../../src/game/stores/match/match-store-state";
 import type { MatchStateSnapshot } from "../../../src/game/stores/match/match-store-types";
 
@@ -54,8 +54,8 @@ describe("air-capture match store state", () => {
   });
 
   it("auto-assigns connected players into balanced teams", () => {
-    const result = reduceSyncConnectedPlayers(createState(), {
-      connectedPlayerIds: ["p1", "p2"],
+    const result = reduceSyncPlayers(createState(), {
+      playerIds: ["p1", "p2"],
     });
 
     expect(result.teamAssignments).toEqual({
@@ -65,7 +65,7 @@ describe("air-capture match store state", () => {
   });
 
   it("prunes disconnected players during sync", () => {
-    const result = reduceSyncConnectedPlayers(
+    const result = reduceSyncPlayers(
       createState({
         teamAssignments: {
           p1: { teamId: "solaris" },
@@ -73,7 +73,7 @@ describe("air-capture match store state", () => {
         },
       }),
       {
-        connectedPlayerIds: ["p1"],
+        playerIds: ["p1"],
       },
     );
 
@@ -90,7 +90,7 @@ describe("air-capture match store state", () => {
         },
       }),
       {
-        connectedPlayerIds: ["p1"],
+        playerIds: ["p1"],
         role: "host",
       },
       {
@@ -119,7 +119,7 @@ describe("air-capture match store state", () => {
       }),
       {
         actorId: "p1",
-        connectedPlayerIds: ["p1", "p2"],
+        playerIds: ["p1", "p2"],
       },
       {
         teamId: "solaris",
@@ -145,7 +145,7 @@ describe("air-capture match store state", () => {
       }),
       {
         actorId: "p1",
-        connectedPlayerIds: ["p1"],
+        playerIds: ["p1"],
       },
       {
         teamId: "solaris",
@@ -169,7 +169,7 @@ describe("air-capture match store state", () => {
         },
       }),
       {
-        connectedPlayerIds: ["p1"],
+        playerIds: ["p1"],
       },
       4500,
     );
@@ -264,6 +264,7 @@ describe("air-capture match store state", () => {
       matchSummary: null,
       countdownSeconds: null,
       matchStartedAtMs: null,
+      scores: { solaris: 0, nebulon: 0 },
     });
   });
 });

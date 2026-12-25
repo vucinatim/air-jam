@@ -47,6 +47,8 @@ export interface OfficeSimulationState {
   pendingTasks: ActiveTask[];
   breaks: Record<string, BreakroomActivity | null>;
   boredomDecayAt: Record<string, number>;
+  /** Coworkers a reloaded screen found busy with work only its last page knew. */
+  interrupted: string[];
   /** Match time played so far. */
   elapsedMs: number;
   lastTaskUpdate: number;
@@ -392,8 +394,15 @@ export const officeSimulation = defineAirJamSimulation<
   OfficeSettings
 >({
   stepMs: OFFICE_STEP_MS,
-  create: ({ settings }) => {
-    const { matchPhase, lifecycleVersion } = spaceStore.getState();
+  create: ({ settings, now }) => {
+    const { matchPhase, lifecycleVersion, shiftStartedAtMs, busyPlayers } =
+      spaceStore.getState();
+    const elapsedMs =
+      matchPhase === "playing"
+        ? now - shiftStartedAtMs
+        : matchPhase === "ended"
+          ? settings.gameDurationMs
+          : 0;
     const sim: OfficeSimulationState = {
       settings,
       positions: {},
@@ -404,9 +413,10 @@ export const officeSimulation = defineAirJamSimulation<
       pendingTasks: [],
       breaks: {},
       boredomDecayAt: {},
-      elapsedMs: 0,
-      lastTaskUpdate: 0,
-      lastStatUpdate: 0,
+      interrupted: Object.keys(busyPlayers),
+      elapsedMs,
+      lastTaskUpdate: elapsedMs,
+      lastStatUpdate: elapsedMs,
       lastTaskCount: 0,
       roster: "",
       matchPhase,
@@ -416,13 +426,16 @@ export const officeSimulation = defineAirJamSimulation<
   },
   step: (sim, context) => {
     sim.settings = context.settings;
-    const { matchPhase, lifecycleVersion } = spaceStore.getState();
+    const { matchPhase, lifecycleVersion, shiftStartedAtMs } =
+      spaceStore.getState();
+    for (const playerId of sim.interrupted)
+      void spaceStore.actions.setBusy({ playerId, taskName: null });
+    sim.interrupted = [];
     const playerIds = context.players.map((player) => player.id);
     const roster = playerIds.join("\u0000");
     const lifecycleChanged =
       matchPhase !== sim.matchPhase ||
       lifecycleVersion !== sim.lifecycleVersion;
-    // A new match restarts the clock; the end of a match keeps its time.
     if (lifecycleVersion !== sim.lifecycleVersion) sim.elapsedMs = 0;
     if (lifecycleChanged) {
       resetMatch(sim, playerIds);
@@ -438,8 +451,8 @@ export const officeSimulation = defineAirJamSimulation<
           context.settings.taskDurationMs) &&
       matchPhase !== "ended"
     ) {
-      void spaceStore.actions.syncConnectedPlayers({
-        connectedPlayerIds: playerIds,
+      void spaceStore.actions.syncPlayers({
+        playerIds,
       });
       placePlayers(sim, playerIds, context.random);
     }
@@ -447,7 +460,7 @@ export const officeSimulation = defineAirJamSimulation<
 
     if (matchPhase !== "playing") return;
     sim.elapsedMs = Math.min(
-      sim.elapsedMs + context.stepMs,
+      context.now - shiftStartedAtMs,
       context.settings.gameDurationMs,
     );
     advanceOfficeMatch(sim, {

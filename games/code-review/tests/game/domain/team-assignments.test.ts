@@ -3,7 +3,7 @@ import {
   assignmentsEqual,
   canJoinTeam,
   normalizeAssignments,
-  pruneDisconnectedAssignments,
+  pruneDepartedAssignments,
 } from "../../../src/game/domain/team-assignments";
 
 describe("team assignments", () => {
@@ -22,7 +22,7 @@ describe("team assignments", () => {
   });
 
   it("prunes disconnected players while retaining the acting player", () => {
-    const pruned = pruneDisconnectedAssignments(
+    const pruned = pruneDepartedAssignments(
       {
         alpha: { team: "team1", position: "front" },
         beta: { team: "team1", position: "back" },

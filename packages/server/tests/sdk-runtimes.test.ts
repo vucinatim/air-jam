@@ -651,8 +651,12 @@ const openEvening = () => {
   const person = (name: string, code: string) => {
     const hand = createAirJamStore<{
       hands: Record<string, string>;
-      actions: Record<string, never>;
-    }>(() => ({ hands: {}, actions: {} }), { privateField: "hands" });
+      actions: {
+        play: (ctx: AirJamActionContext, payload: { card: string }) => void;
+      };
+    }>(() => ({ hands: {}, actions: { play: () => {} } }), {
+      privateField: "hands",
+    });
     const runtime = new ControllerRuntime(
       {
         store: createConnectionStore(),
@@ -788,6 +792,19 @@ describe("a run of a game", () => {
     expect(await away(1_000)).toMatchObject({ played: 1_000 });
     runtime.resumeRuntime();
     expect(await away(60_000)).toEqual({ played: 0, state: "paused" });
+    // Whatever somebody does ends the wait, so no game needs a pause button.
+    const ana = evening.person("ana", runtime.roomId ?? "");
+    await clock.advance(100);
+    expect(runtime.store.getState().runtimeState).toBe("paused");
+    void ana.hand.actions.play({ card: "ace" });
+    await clock.advance(100);
+    expect(runtime.store.getState().runtimeState).toBe("playing");
+    // A pause somebody asked for ends only when they say so.
+    runtime.pauseRuntime();
+    void ana.hand.actions.play({ card: "ace" });
+    await clock.advance(100);
+    expect(runtime.store.getState().runtimeState).toBe("paused");
+    ana.stop();
 
     // The same when it was the page that went away.
     runtime.resumeRuntime();

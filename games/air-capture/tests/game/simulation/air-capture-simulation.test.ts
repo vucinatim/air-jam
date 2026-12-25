@@ -27,10 +27,12 @@ const fixture = vi.hoisted(() => ({
     pointsToWin: 3,
     botCounts: { solaris: 0, nebulon: 1 },
     teamAssignments: {} as Record<string, { teamId: "solaris" | "nebulon" }>,
+    scores: { solaris: 0, nebulon: 0 },
   },
   actions: {
-    syncConnectedPlayers: vi.fn(),
+    syncPlayers: vi.fn(),
     setCountdownSeconds: vi.fn(),
+    setScores: vi.fn(),
     finishCountdown: vi.fn(),
     endMatch: vi.fn(),
   },
@@ -56,6 +58,7 @@ const createMatch = (seed = 7) => {
   const sim = airCaptureSimulation.create({
     random,
     settings: currentSettings,
+    now: 0,
   });
   const events: AirCaptureEvent[] = [];
   let input: GameLoopInput = idle;
@@ -64,6 +67,7 @@ const createMatch = (seed = 7) => {
       airCaptureSimulation.step(sim, {
         settings: currentSettings,
         tick: index,
+        now: index * airCaptureSimulation.stepMs,
         stepMs: airCaptureSimulation.stepMs,
         dtSeconds: airCaptureSimulation.stepMs / 1000,
         random,
@@ -105,12 +109,16 @@ const moveShip = (
 describe("Air Capture simulation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fixture.state.scores = { solaris: 0, nebulon: 0 };
     fixture.state.matchPhase = "lobby";
     fixture.state.pointsToWin = 3;
     fixture.state.botCounts = { solaris: 0, nebulon: 1 };
     fixture.state.teamAssignments = { [HUMAN]: { teamId: "solaris" } };
     fixture.actions.finishCountdown.mockImplementation(() => {
       fixture.state.matchPhase = "playing";
+    });
+    fixture.actions.setScores.mockImplementation(({ scores }) => {
+      fixture.state.scores = scores;
     });
     fixture.actions.endMatch.mockImplementation(() => {
       fixture.state.matchPhase = "ended";
@@ -130,8 +138,8 @@ describe("Air Capture simulation", () => {
         ship(sim, HUMAN).position.z - base[2],
       ),
     ).toBeLessThan(10);
-    expect(fixture.actions.syncConnectedPlayers).toHaveBeenCalledWith({
-      connectedPlayerIds: [HUMAN],
+    expect(fixture.actions.syncPlayers).toHaveBeenCalledWith({
+      playerIds: [HUMAN],
     });
   });
 
@@ -188,6 +196,17 @@ describe("Air Capture simulation", () => {
     step(20);
     expect(bot.health).toBeLessThan(100);
     expect(events.some((event) => event.type === "impact")).toBe(true);
+  });
+
+  it("goes on with its score, or its countdown, when the screen reloads", () => {
+    fixture.state.matchPhase = "playing";
+    fixture.state.scores = { solaris: 2, nebulon: 1 };
+    const { sim, step } = createMatch();
+    step();
+    expect(sim.ctf.scores).toEqual({ solaris: 2, nebulon: 1 });
+    fixture.state.matchPhase = "countdown";
+    createMatch().step(181);
+    expect(fixture.actions.finishCountdown).toHaveBeenCalled();
   });
 
   it("scores when a ship brings the enemy flag home, and ends the match at the target", () => {
