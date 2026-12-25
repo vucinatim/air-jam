@@ -190,6 +190,7 @@ export class ControllerRuntime {
     const releases = [
       session.on("status", (status) => this.followStatus(roomId, key, status)),
       session.on("host", () => this.followScreen(session)),
+      session.on("answering", () => this.followScreen(session)),
       session.on("seats", (seats) => this.store.getState().setPlayers(seats)),
       session.on("state", ({ channel, document }) => {
         if (channel === presentation) applyPresentation(document);
@@ -411,12 +412,16 @@ export class ControllerRuntime {
     }
   }
 
-  /** While seated, the one thing worth telling is whether the screen is here. */
+  /** While seated, what is worth telling is whether the room still hears this phone and the screen is here. */
   private followScreen(session: PhoneRoomSession): void {
-    if (session.status.phase === "open")
-      this.store
-        .getState()
-        .setSituation({ kind: session.host ? "settled" : "screen-away" });
+    if (session.status.phase !== "open") return;
+    this.store.getState().setSituation({
+      kind: !session.answering
+        ? "reconnecting"
+        : session.host
+          ? "settled"
+          : "screen-away",
+    });
   }
 
   private vibrate(payload: HapticSignalPayload): void {

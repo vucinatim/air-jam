@@ -21,6 +21,7 @@ import {
   parseRoomPath,
   parseRoomToHostFrame,
   parseRoomToPhoneFrame,
+  pressesBetween,
   roomCloseCodes,
   roomLimitsSchema,
   roomPath,
@@ -74,6 +75,44 @@ describe("room protocol", () => {
     expect(golden.closeCodes).toEqual(roomCloseCodes);
   });
 
+  it("reads a later release's kinds of device and larger rooms", () => {
+    const seat = {
+      id: "p1",
+      number: 1,
+      label: "Sam",
+      color: "#38bdf8",
+      kind: "tablet",
+      connected: true,
+    };
+    const text = JSON.stringify({
+      type: "welcome",
+      code: "ABCD",
+      instance: "r1",
+      seats: [seat],
+      channels: [],
+      limits: { ...DEFAULT_ROOM_LIMITS, seats: 24, inputBytes: 512 },
+      features: [],
+      seatsWanted: 24,
+      locked: false,
+      activity: null,
+    });
+    expect(parseRoomToHostFrame(text)).toMatchObject({
+      status: "frame",
+      frame: { seats: [{ ...seat, kind: "phone" }], limits: { seats: 24 } },
+    });
+  });
+
+  it("reads a refusal for a reason it does not know as a refusal", () => {
+    expect(
+      parseRoomToPhoneFrame(
+        JSON.stringify({ type: "response", id: 1, refused: "not-now" }),
+      ),
+    ).toEqual({
+      status: "frame",
+      frame: { type: "response", id: 1, refused: "not-now" },
+    });
+  });
+
   it("encodes the golden input frames and decodes them back", () => {
     const { controls, state, phoneFrame, hostFrame } = golden.input;
     const encoded = encodePhoneInputFrame(encodeInputPayload(controls, state));
@@ -85,19 +124,20 @@ describe("room protocol", () => {
 
     const records = decodeHostInputFrame(bytes(hostFrame.hex));
     expect(records.map((record) => record.seat)).toEqual(hostFrame.seats);
-    // Seven bits of presses travel; the host unwraps them against what it held.
-    const previous = { ...state, fire: { down: false, presses: 129 } };
-    for (const record of records)
-      expect(decodeInputPayload(controls, record.payload, previous)).toEqual(
-        state,
-      );
+    // Seven bits of presses travel; the host counts on from the last ones it read.
+    for (const record of records) {
+      const sent = decodeInputPayload(controls, record.payload);
+      expect(sent).toEqual({ ...state, fire: { down: true, presses: 2 } });
+      expect(pressesBetween(1, 2)).toBe(1);
+      expect(pressesBetween(127, 2)).toBe(3);
+    }
   });
 
   it("decodes nothing from bytes that do not fit the declared controls", () => {
     const { controls } = golden.input;
-    expect(decodeInputPayload(controls, new Uint8Array(3), null)).toBeNull();
+    expect(decodeInputPayload(controls, new Uint8Array(3))).toBeNull();
     expect(
-      decodeInputPayload(controls, new Uint8Array([120, 0, 0, 0]), null),
+      decodeInputPayload(controls, new Uint8Array([120, 0, 0, 0])),
     ).toBeNull();
     expect(() => decodeHostInputFrame(new Uint8Array([1, 0, 1, 9]))).toThrow();
   });

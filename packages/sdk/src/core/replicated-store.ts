@@ -447,10 +447,15 @@ export const airJamActionResultOf = (
           );
     }
     case "refused":
-      return createServerRejectedActionResult(
-        "host_away",
-        "The host is away, so the action did not run.",
-      );
+      return outcome.reason === "host-away"
+        ? createServerRejectedActionResult(
+            "host_away",
+            "The host is away, so the action did not run.",
+          )
+        : createServerRejectedActionResult(
+            "room_refused",
+            `The room refused the action (${outcome.reason}), so it did not run.`,
+          );
     case "unconfirmed":
     case "busy":
       return { ok: false, status: "unconfirmed", source: "client" };
@@ -1057,8 +1062,19 @@ export function createAirJamStore<
     room: Extract<AirJamStoreRoom, { role: "controller" }>,
     channel: string,
   ): (() => void) => {
-    const mirror = (document: StateDocument) =>
-      store.setState(stripActionsFromState<T>(document as Partial<T>));
+    // The document is the host's whole state: a field it lacks is undefined there.
+    const mirror = (document: StateDocument) => {
+      const cleared = Object.entries(stripActionsFromState<T>(store.getState()))
+        .filter(
+          ([key, value]) =>
+            typeof value !== "function" && !Object.hasOwn(document, key),
+        )
+        .map(([key]) => [key, undefined]);
+      store.setState({
+        ...(Object.fromEntries(cleared) as Partial<T>),
+        ...stripActionsFromState<T>(document as Partial<T>),
+      });
+    };
     const current = room.document(channel);
     if (current) mirror(current);
     return room.onDocument(channel, mirror);

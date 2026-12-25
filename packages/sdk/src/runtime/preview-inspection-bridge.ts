@@ -122,12 +122,10 @@ export function requestHostPreviewSnapshot(
   );
 }
 
-const snapshotRequestSchema = z
-  .object({
-    type: z.literal(requestType),
-    requestId: z.string().min(1).max(64).optional(),
-  })
-  .strict();
+const snapshotRequestSchema = z.object({
+  type: z.literal(requestType),
+  requestId: z.string().min(1).max(64).optional(),
+});
 
 // Presentation inspection only: no callable host actions or game state cross this bridge.
 export function publishEmbeddedHostPreview(

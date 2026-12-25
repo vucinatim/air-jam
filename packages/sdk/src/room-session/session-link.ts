@@ -82,6 +82,14 @@ export const DEFAULT_HEARTBEAT = {
   answerWithinMs: 10_000,
 } as const;
 export const DEFAULT_HELLO_ANSWER_WITHIN_MS = 5_000;
+/**
+ * A person who presses while the room has said nothing for `quietMs` makes the
+ * link ask; past `answerWithinMs` without a word it counts as unanswered. That
+ * only informs the person: the heartbeat alone gives a link up.
+ */
+const ASK = { quietMs: 1_000, answerWithinMs: 500 } as const;
+/** How long a link may take to open; a browser alone may wait minutes. */
+const DIAL_WITHIN_MS = 10_000;
 export const DEFAULT_RETRY = {
   firstDelayMs: 250,
   maximumDelayMs: 5_000,
@@ -98,6 +106,8 @@ export interface SessionRole {
   /** The link ended; whatever waited on it is now unconfirmed. */
   lost(): void;
   status(status: RoomSessionStatus): void;
+  /** Whether the room still answers on an open link; see `SessionLink.ask`. */
+  answering?(answering: boolean): void;
 }
 
 /**
@@ -108,12 +118,16 @@ export interface SessionRole {
  */
 export class SessionLink {
   private link: RoomLink | null = null;
+  private dialling = false;
   private welcomed = false;
   private attempt = 0;
   private cancelRetry: (() => void) | null = null;
   private cancelPing: (() => void) | null = null;
   private cancelAnswer: (() => void) | null = null;
   private cancelHello: (() => void) | null = null;
+  private cancelAsk: (() => void) | null = null;
+  private heardAt = Number.NEGATIVE_INFINITY;
+  private unanswered = false;
   private stopWakeEvents: (() => void) | null = null;
   private current: RoomSessionStatus = { phase: "connecting" };
   readonly clock: RoomClock;
@@ -140,6 +154,11 @@ export class SessionLink {
     return this.welcomed;
   }
 
+  /** False while the link is open but the room left the last `ask` unanswered. */
+  get answering(): boolean {
+    return !this.unanswered;
+  }
+
   /** True while the link still holds data sent earlier, so fresher data should wait instead of queueing behind it. */
   get buffered(): boolean {
     return this.link?.buffered() ?? false;
@@ -156,6 +175,21 @@ export class SessionLink {
     if (!this.welcomed || !this.link) return false;
     this.link.send(data);
     return true;
+  }
+
+  /**
+   * The person just did something: finds out within moments whether the room
+   * still hears this link, which a silently dead network never says by itself.
+   */
+  ask(): void {
+    const link = this.link;
+    const now = this.clock.now();
+    if (!this.heartbeat || !this.welcomed || !link) return;
+    if (this.cancelAsk || now - this.heardAt < ASK.quietMs) return;
+    link.send(PING_FRAME);
+    this.cancelAsk = this.clock.at(now + ASK.answerWithinMs, () => {
+      if (this.link === link) this.setAnswering(false);
+    });
   }
 
   /** The room welcomed this link. */
@@ -193,6 +227,8 @@ export class SessionLink {
     const link: RoomLink = this.options.connector(this.role.address(), {
       open: () => {
         if (this.link !== link) return;
+        this.dialling = false;
+        this.answered();
         const hello = this.role.hello();
         if (typeof hello === "string") return this.greet(link, hello);
         hello.then(
@@ -219,13 +255,21 @@ export class SessionLink {
       },
     });
     this.link = link;
+    this.dialling = true;
+    this.expect(link, DIAL_WITHIN_MS);
   }
 
   private greet(link: RoomLink, hello: string): void {
     link.send(hello);
     this.schedulePing();
-    const within =
-      this.options.helloAnswerWithinMs ?? DEFAULT_HELLO_ANSWER_WITHIN_MS;
+    this.expect(
+      link,
+      this.options.helloAnswerWithinMs ?? DEFAULT_HELLO_ANSWER_WITHIN_MS,
+    );
+  }
+
+  /** Gives a link up that has not opened, or not been answered, in time. */
+  private expect(link: RoomLink, within: number): void {
     this.cancelHello = this.clock.at(this.clock.now() + within, () => {
       this.cancelHello = null;
       if (this.link !== link) return;
@@ -234,7 +278,7 @@ export class SessionLink {
     });
   }
 
-  /** The room welcomed or queued the link, so its hello arrived. */
+  /** What the link was given time for has happened. */
   private answered(): void {
     this.cancelHello?.();
     this.cancelHello = null;
@@ -262,11 +306,11 @@ export class SessionLink {
   private drop(): void {
     const hadLink = this.link !== null;
     this.link = null;
+    this.dialling = false;
     this.welcomed = false;
     this.cancelPing?.();
     this.cancelPing = null;
-    this.cancelAnswer?.();
-    this.cancelAnswer = null;
+    this.heard();
     this.answered();
     if (hadLink) this.role.lost();
   }
@@ -283,6 +327,11 @@ export class SessionLink {
     if (this.current.phase === "reconnecting" && this.cancelRetry) {
       this.cancelRetry();
       this.cancelRetry = null;
+      this.connect();
+    } else if (this.dialling) {
+      // It was dialled on the network the device had before.
+      this.link?.close();
+      this.drop();
       this.connect();
     } else if (this.welcomed) this.ping();
   }
@@ -313,8 +362,18 @@ export class SessionLink {
   }
 
   private heard(): void {
+    this.heardAt = this.clock.now();
     this.cancelAnswer?.();
     this.cancelAnswer = null;
+    this.cancelAsk?.();
+    this.cancelAsk = null;
+    this.setAnswering(true);
+  }
+
+  private setAnswering(answering: boolean): void {
+    if (this.unanswered === !answering) return;
+    this.unanswered = !answering;
+    this.role.answering?.(answering);
   }
 
   private setStatus(status: RoomSessionStatus): void {

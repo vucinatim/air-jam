@@ -292,24 +292,21 @@ const unitInterval = z.number().min(0).max(1);
  * What one surface (the screen's game or a phone's controller) receives: the
  * platform's settings resolved for it. The SDK applies them itself (sound,
  * vibration, motion, contrast and size), so a game needs no settings code.
+ * A published game keeps its SDK, so it reads past settings added later.
  */
-export const airJamSurfaceSettingsSchema = z
-  .object({
-    audio: z
-      .object({
-        volume: unitInterval,
-        music: unitInterval,
-        effects: unitInterval,
-      })
-      .strict(),
-    vibration: z.boolean(),
-    reduceMotion: z.boolean(),
-    increaseContrast: z.boolean(),
-    interfaceScale: z.number().min(1).max(2),
-    controllerOpacity: unitInterval,
-    buttonHints: z.boolean(),
-  })
-  .strict();
+export const airJamSurfaceSettingsSchema = z.object({
+  audio: z.object({
+    volume: unitInterval,
+    music: unitInterval,
+    effects: unitInterval,
+  }),
+  vibration: z.boolean(),
+  reduceMotion: z.boolean(),
+  increaseContrast: z.boolean(),
+  interfaceScale: z.number().min(1).max(2),
+  controllerOpacity: unitInterval,
+  buttonHints: z.boolean(),
+});
 export type AirJamSurfaceSettings = z.infer<typeof airJamSurfaceSettingsSchema>;
 export type AirJamAudioLevels = AirJamSurfaceSettings["audio"];
 

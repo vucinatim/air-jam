@@ -27,14 +27,12 @@ export const sdkVersionSchema = z
     "sdkVersion must use semantic version format (for example 1.2.3)",
   );
 
-export const v2HandshakeSchema = z
-  .object({
-    protocolVersion: v2ProtocolVersionSchema,
-    sdkVersion: sdkVersionSchema,
-    runtimeKind: runtimeKindSchema,
-    capabilityFlags: capabilityFlagsSchema.default({}),
-  })
-  .strict();
+export const v2HandshakeSchema = z.object({
+  protocolVersion: v2ProtocolVersionSchema,
+  sdkVersion: sdkVersionSchema,
+  runtimeKind: runtimeKindSchema,
+  capabilityFlags: capabilityFlagsSchema.default({}),
+});
 
 export type RuntimeKind = z.infer<typeof runtimeKindSchema>;
 export type V2Handshake = z.infer<typeof v2HandshakeSchema>;

@@ -47,48 +47,40 @@ export interface LocalSeatProvider {
   ) => () => void;
 }
 
-const seatSchema = z
-  .object({
-    key: z.string().min(1).max(32),
-    label: z.string().min(1).max(32),
-  })
-  .strict();
+const seatSchema = z.object({
+  key: z.string().min(1).max(32),
+  label: z.string().min(1).max(32),
+});
 const seatMessage = <TType extends string>(type: TType) =>
-  z.object({ type: z.literal(type), seat: z.string() }).strict();
-const phoneReadySchema = z
-  .object({ type: z.literal("airjam.local-seat.ready") })
-  .strict();
-const phoneInputSchema = z
-  .object({
-    type: z.literal("airjam.local-seat.input"),
-    operation: localInputOperationSchema,
-  })
-  .strict();
+  z.object({ type: z.literal(type), seat: z.string() });
+const phoneReadySchema = z.object({
+  type: z.literal("airjam.local-seat.ready"),
+});
+const phoneInputSchema = z.object({
+  type: z.literal("airjam.local-seat.input"),
+  operation: localInputOperationSchema,
+});
 /** Key transitions sent back through a seat phone's declared parents. */
-export const localSeatKeyboardSchema = z
-  .object({
-    type: z.literal("airjam.local-seat.keyboard"),
-    event: z.discriminatedUnion("kind", [
-      z
-        .object({
-          kind: z.literal("keydown"),
-          code: z.string(),
-          repeat: z.boolean(),
-        })
-        .strict(),
-      z.object({ kind: z.literal("keyup"), code: z.string() }).strict(),
-      z.object({ kind: z.literal("blur") }).strict(),
-    ]),
-  })
-  .strict();
+export const localSeatKeyboardSchema = z.object({
+  type: z.literal("airjam.local-seat.keyboard"),
+  event: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("keydown"),
+      code: z.string(),
+      repeat: z.boolean(),
+    }),
+    z.object({ kind: z.literal("keyup"), code: z.string() }),
+    z.object({ kind: z.literal("blur") }),
+  ]),
+});
 export type LocalSeatKeyboardMessage = z.infer<typeof localSeatKeyboardSchema>;
 
-const availableSchema = z
-  .object({ type: z.literal("airjam.local-seat.available") })
-  .strict();
-const unavailableSchema = z
-  .object({ type: z.literal("airjam.local-seat.unavailable") })
-  .strict();
+const availableSchema = z.object({
+  type: z.literal("airjam.local-seat.available"),
+});
+const unavailableSchema = z.object({
+  type: z.literal("airjam.local-seat.unavailable"),
+});
 const openedSchema = seatMessage("airjam.local-seat.opened");
 const refusedSchema = seatMessage("airjam.local-seat.refused");
 const closedSchema = seatMessage("airjam.local-seat.closed");
@@ -123,65 +115,58 @@ const closedSchema = seatMessage("airjam.local-seat.closed");
  */
 
 /** What a game frame asks of the product that embeds it. */
-export const localSeatRequestSchema = z
-  .object({ type: z.literal("airjam.local-seat.request"), seat: seatSchema })
-  .strict();
-export const localSeatQuerySchema = z
-  .object({ type: z.literal("airjam.local-seat.query") })
-  .strict();
-const relayedSchema = z
-  .object({ type: z.literal("airjam.local-seat.relayed") })
-  .strict();
+export const localSeatRequestSchema = z.object({
+  type: z.literal("airjam.local-seat.request"),
+  seat: seatSchema,
+});
+export const localSeatQuerySchema = z.object({
+  type: z.literal("airjam.local-seat.query"),
+});
+const relayedSchema = z.object({
+  type: z.literal("airjam.local-seat.relayed"),
+});
 const keyList = z.array(z.string().max(32)).max(8);
 const keyboardBindingSchema = z.union([
   z.string().max(32),
   keyList,
-  z
-    .object({
-      kind: z.literal("keys-axis"),
-      negative: keyList,
-      positive: keyList,
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("keys-stick"),
-      up: keyList,
-      left: keyList,
-      down: keyList,
-      right: keyList,
-    })
-    .strict(),
+  z.object({
+    kind: z.literal("keys-axis"),
+    negative: keyList,
+    positive: keyList,
+  }),
+  z.object({
+    kind: z.literal("keys-stick"),
+    up: keyList,
+    left: keyList,
+    down: keyList,
+    right: keyList,
+  }),
 ]);
 /**
  * Which keys and gamepad controls drive each of the game's controls, sent
  * beside its query so a product can draw them (seat `keyboard-n` plays the
  * n-th layout; every gamepad seat plays the one mapping).
  */
-export const localSeatBindingsSchema = z
-  .object({
-    type: z.literal("airjam.local-seat.bindings"),
-    keyboard: z
-      .array(z.record(z.string().max(64), keyboardBindingSchema))
-      .max(16),
-    gamepad: z.record(
-      z.string().max(64),
-      z.union([z.string().max(32), z.array(z.string().max(32)).max(8)]),
-    ),
-  })
-  .strict();
+export const localSeatBindingsSchema = z.object({
+  type: z.literal("airjam.local-seat.bindings"),
+  keyboard: z
+    .array(z.record(z.string().max(64), keyboardBindingSchema))
+    .max(16),
+  gamepad: z.record(
+    z.string().max(64),
+    z.union([z.string().max(32), z.array(z.string().max(32)).max(8)]),
+  ),
+});
 export type LocalSeatBindings = z.infer<typeof localSeatBindingsSchema>;
 
 /** Whether a game frame says its controllers take seats through a phone page that frames them. */
 export const isLocalSeatRelayedMessage = (data: unknown): boolean =>
   relayedSchema.safeParse(data).success;
-export const localSeatRelaySchema = z
-  .object({
-    type: z.literal("airjam.local-seat.input"),
-    seat: z.string(),
-    operation: localInputOperationSchema,
-  })
-  .strict();
+export const localSeatRelaySchema = z.object({
+  type: z.literal("airjam.local-seat.input"),
+  seat: z.string(),
+  operation: localInputOperationSchema,
+});
 
 /** Sends one operation to a local-seat phone's frame. */
 export const sendLocalSeatOperation = (

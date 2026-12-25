@@ -153,8 +153,6 @@ it("accepts only the configured parent and returns busy without starting another
   pageFixture.send("wrong-origin", pageFixture.parent, "https://other.example");
   pageFixture.dispatch(pageFixture.parent, parentOrigin, {
     type: "AIRJAM_STAGE_PICTURE",
-    requestId: "invalid",
-    extra: true,
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(capture).not.toHaveBeenCalled();

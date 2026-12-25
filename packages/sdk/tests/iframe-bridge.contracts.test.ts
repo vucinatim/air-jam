@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { AIR_JAM_PROTOCOL_V2 } from "../src/contracts/v2";
+import { localInputOperationSchema } from "../src/core/local-input";
+import { stagePictureRequestSchema } from "../src/runtime/contracts/stage-picture";
 import {
   AIRJAM_BRIDGE_INIT,
+  AIRJAM_GAME_SETTINGS_UPDATE,
   AIRJAM_SETTINGS_SYNC,
+  airJamGameSettingsUpdateMessageSchema,
   createBridgeHandshake,
   isAirJamSettingsSyncMessage,
   parseAirJamBridgeInitMessage,
 } from "../src/runtime/iframe-bridge";
+import { localSeatKeyboardSchema } from "../src/runtime/local-seats";
 import { requestEmbeddingRoom } from "../src/runtime/room-bridge";
 import { DEFAULT_SURFACE_SETTINGS } from "../src/settings/platform-settings";
 
@@ -90,5 +95,35 @@ describe("iframe bridge contracts", () => {
     });
     expect(transfer[0]).not.toBe(postMessage.mock.calls[1]?.[2][0]);
     first.close();
+  });
+
+  it("reads past fields a later platform adds to anything it tells a published game", () => {
+    const later = { later: true };
+    const messages: [
+      { safeParse(value: unknown): { success: boolean } },
+      object,
+    ][] = [
+      [
+        airJamGameSettingsUpdateMessageSchema,
+        {
+          type: AIRJAM_GAME_SETTINGS_UPDATE,
+          payload: { requestId: "1", patch: {}, expectedRevision: 0, ...later },
+        },
+      ],
+      [
+        localSeatKeyboardSchema,
+        {
+          type: "airjam.local-seat.keyboard",
+          event: { kind: "keyup", code: "KeyA", ...later },
+        },
+      ],
+      [localInputOperationSchema, { op: "press", control: "fire", hold: 1 }],
+      [
+        stagePictureRequestSchema,
+        { type: "AIRJAM_STAGE_PICTURE", requestId: "1" },
+      ],
+    ];
+    for (const [schema, message] of messages)
+      expect(schema.safeParse({ ...message, ...later }).success).toBe(true);
   });
 });
