@@ -154,6 +154,10 @@ const PICTURE_GONE_MS = 5_000;
 /** Nobody answers a waiting match sooner; what comes before was sent while the screen slept. */
 const ANSWERS_AFTER_MS = 1_000;
 
+/** A match among agents alone has nobody to wait for. */
+const isPerson = (seat: AirJamPlayer | null): boolean =>
+  seat !== null && seat.kind !== "agent";
+
 /** The phases in which a match waits for its people after the screen was away. */
 const MATCH_UNDER_WAY = new Set<string | null>(["countdown", "playing"]);
 
@@ -762,7 +766,8 @@ export class HostRuntime {
       !awaitsPeople &&
       (awayMs < SCREEN_LINK_QUIET_MS ||
         runtimeState === "paused" ||
-        !MATCH_UNDER_WAY.has(matchPhase))
+        !MATCH_UNDER_WAY.has(matchPhase) ||
+        ![...this.knownSeats.values()].some(isPerson))
     )
       return;
     this.turnRuntime("paused", true);

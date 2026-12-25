@@ -188,8 +188,10 @@ computer slept or its tab was hidden for five seconds, and once every phone in
 the match has dropped.
 
 The SDK says so on the screen and gives every phone a Continue button, in the
-Arcade too, so you draw nothing for it. A moved control or an action goes on as
-well. Tell the SDK when a match is under way with `useHostMatchPhase`; a lobby
+Arcade too, so you draw nothing for it, and `useAirJamHost()` says
+`awaitsPeople: true` so that a pause screen of your own can stay away. A moved
+control, an action, or a key or touch at the screen goes on as well. A match
+that only agents play never waits. Tell the SDK when a match is under way with `useHostMatchPhase`; a lobby
 never waits.
 
 ### 4. Game Exit

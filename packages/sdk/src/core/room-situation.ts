@@ -107,7 +107,7 @@ const screenWords = (
     case "waiting":
       return {
         title: "The game waited for you",
-        detail: "Tap Continue on a phone to play on.",
+        detail: "Tap Continue on a phone, or press any key here.",
       };
     case "renewed":
       return {

@@ -404,6 +404,13 @@ describe("core host runtime", () => {
     vi.advanceTimersByTime(1_000);
     memory.input("p1", { direction: 0 });
     expect(state()).toBe("playing");
+    // An agent that holds its control would never go on, so nobody waits for one.
+    memory.left("p1");
+    memory.seat({ id: "a1", label: "Agent", kind: "agent" });
+    draw(10_000);
+    vi.advanceTimersByTime(20_000);
+    draw(30_000);
+    expect(state()).toBe("playing");
     stop();
     vi.useRealTimers();
   });

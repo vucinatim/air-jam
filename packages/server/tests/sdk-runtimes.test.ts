@@ -774,16 +774,20 @@ describe("a run of a game", () => {
     const { clock } = evening;
     const { runtime, stop } = evening.screen();
     await clock.advance();
+    let link = evening.links.at(-1);
+    const ana = evening.person("ana", runtime.roomId ?? "");
+    await clock.advance();
     const store = runtime.store.getState();
     const away = async (milliseconds: number) => {
       evening.network.down = true;
-      evening.links.at(-1)?.break();
+      link?.break();
       await clock.advance(milliseconds);
       const before = runtime.now();
       runtime.simulation?.advance(1_000);
       const played = runtime.now() - before;
       evening.network.down = false;
       await clock.advance(6_000);
+      link = evening.links.at(-1);
       return { played, state: runtime.store.getState().runtimeState };
     };
     store.setMatchPhase("lobby");
@@ -793,8 +797,6 @@ describe("a run of a game", () => {
     runtime.resumeRuntime();
     expect(await away(60_000)).toEqual({ played: 0, state: "paused" });
     // Whatever somebody does ends the wait, so no game needs a pause button.
-    const ana = evening.person("ana", runtime.roomId ?? "");
-    await clock.advance(100);
     expect(runtime.store.getState().runtimeState).toBe("paused");
     void ana.hand.actions.play({ card: "ace" });
     await clock.advance(100);

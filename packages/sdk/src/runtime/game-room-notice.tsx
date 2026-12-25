@@ -35,8 +35,23 @@ const OverPage = ({ children }: { children: JSX.Element }) =>
 const spokenHere = (notice: RoomNotice | null, embedded: boolean) =>
   embedded && notice?.situation.kind !== "waiting" ? null : notice;
 
-/** What leaves a match worth looking at behind it. */
-const MATCH_BEHIND = new Set<string>(["reconnecting", "waiting"]);
+/** A match behind the words is worth looking at: its names and scores stay in view. */
+const layoutOf = (notice: RoomNotice | null) =>
+  notice?.situation.kind === "waiting"
+    ? "card"
+    : notice?.situation.kind === "reconnecting"
+      ? "float"
+      : "cover";
+
+/** Whatever somebody does at this screen itself, a key or a touch. */
+const onAnyPress = (act: () => void) => {
+  window.addEventListener("keydown", act);
+  window.addEventListener("pointerdown", act);
+  return () => {
+    window.removeEventListener("keydown", act);
+    window.removeEventListener("pointerdown", act);
+  };
+};
 
 /** On its own page a game's room can be refused for a reason only its developer can mend, so the notice says it. */
 const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
@@ -50,28 +65,25 @@ const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
 export const ScreenNotice = (): JSX.Element => {
   const [embedded] = useState(() => readEmbeddedHostChildSession() !== null);
   const situation = spokenHere(useRoomNotice(), embedded);
-  const { joinUrl, roomId, lastError } = useAirJamHost();
+  const { joinUrl, roomId, lastError, resumeRuntime } = useAirJamHost();
   const notice =
     situation && lastError ? withReason(situation, lastError) : situation;
   const renewed = notice?.situation.kind === "renewed";
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     if (!renewed) return setDismissed(false);
-    const dismiss = () => setDismissed(true);
-    window.addEventListener("keydown", dismiss);
-    window.addEventListener("pointerdown", dismiss);
-    return () => {
-      window.removeEventListener("keydown", dismiss);
-      window.removeEventListener("pointerdown", dismiss);
-    };
+    return onAnyPress(() => setDismissed(true));
   }, [renewed]);
+  const waiting = notice?.situation.kind === "waiting";
+  useEffect(
+    () => (waiting ? onAnyPress(resumeRuntime) : undefined),
+    [waiting, resumeRuntime],
+  );
   return (
     <OverPage>
       <RoomNoticeLayer
         notice={renewed && dismissed ? null : notice}
-        layout={
-          notice && MATCH_BEHIND.has(notice.situation.kind) ? "float" : "cover"
-        }
+        layout={layoutOf(notice)}
         onAction={reload}
       >
         {renewed && joinUrl ? (

@@ -78,9 +78,11 @@ export function useAirCaptureHostRuntime() {
     onStartMatch: () => matchActions.startMatch(),
   });
 
+  // The SDK says it when a match waits for its people to come back.
   const showPausedOverlay =
     (matchPhase === "countdown" || matchPhase === "playing") &&
-    runtimeState !== "playing";
+    runtimeState !== "playing" &&
+    !host.awaitsPeople;
   const sceneMode: "match" | "spectator" =
     matchPhase === "countdown" || matchPhase === "playing"
       ? "match"

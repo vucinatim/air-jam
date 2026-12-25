@@ -16,7 +16,12 @@ export function OfficeHostOverlays({
     return <OfficeHostEndedOverlay onReturnToLobby={session.returnToLobby} />;
   }
 
-  if (session.matchPhase === "playing" && session.runtimeState !== "playing") {
+  // The SDK says it when a match waits for its people to come back.
+  if (
+    session.matchPhase === "playing" &&
+    session.runtimeState !== "playing" &&
+    !session.host.awaitsPeople
+  ) {
     return <OfficeHostPausedOverlay />;
   }
 
