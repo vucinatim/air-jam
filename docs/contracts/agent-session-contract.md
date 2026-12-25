@@ -334,9 +334,30 @@ clock tick as the full reading, a file system whose change time is not real, and
 Windows, where every file is read. Any write sets a file's change time to now and
 nothing can set it back, so a same-size write with its modified time restored is
 still noticed. A copied or restored build folder has new inodes and change times
-and is read again. A doubt is settled by reading, never by passing or failing. Source, installed graph, distribution and toolchain identities
-are verified on cache reuse. The local cache retains at most three builds and
-2 GiB of logical file bytes, evicting oldest entries. Each run retains its
+and is read again. A doubt is settled by reading, never by passing or failing.
+
+Builds whose install inputs are the same share one set of installed packages,
+kept under `.airjam/devtools/game-dependencies/` and linked into each build as
+`node_modules`. The inputs are `package.json`, `pnpm-lock.yaml`,
+`pnpm-workspace.yaml` and `.npmrc`, together with the toolchain identity (Node,
+PNPM, platform, environment, project root), so a changed line reuses the packages
+and a changed lockfile installs new ones. The shared install runs in its own copy
+of the game with a pinned repository of its own, exactly as in a build's copy.
+Packages are shared only when the install read nothing else of the game: not when
+the project has its own install scripts, a pnpmfile, patched packages or local
+`file:`/`link:` packages, and not when any install script ran (a script may
+depend on the game). Then, or if the shared install fails, the build installs its
+own packages in its copy as before. With PNPM's side-effects cache, package
+scripts usually run only the first time a store sees them. Tool caches in
+`node_modules` (`.cache`, `.vite`, `.vite-temp`) are emptied before each new
+build, so no build inherits another's. Kept packages are read before a new build
+uses them. Packages that changed are installed afresh, and a kept build that
+changed, or whose packages changed, is built afresh: never trusted, and never a
+reason to fail the test. Its build log says so. A change made during a test is
+still reported by that test. Source, installed graph, distribution and toolchain
+identities are verified on cache reuse. The local cache retains at most three
+builds and 2 GiB of logical file bytes, evicting oldest entries. Shared packages
+count once and leave with the last kept build that uses them. Each run retains its
 original source archive (at most 16 MiB compressed) and build receipt. The
 archive carries `.airjam-source.json`, the full source tree manifest whose
 per-file digests reproduce the source hash; large static assets (models, audio,

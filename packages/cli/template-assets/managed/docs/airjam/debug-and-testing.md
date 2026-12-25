@@ -65,6 +65,16 @@ Use direct file reads or broader filtering when you need:
 3. add focused tests when changing real behavior
 4. prefer observable behavior over implementation details
 
+## Test Copies And Git
+
+A sealed test builds an exact copy of the game under `.airjam/devtools/`. Git's bookkeeping is
+not part of the game: `git status` or a commit never changes it, and a commit alone reuses the
+last build. The copy has a small repository of its own, pinned to the commit you had checked out,
+so a build that asks Git for a version gets the game's answer, and nothing run in the copy can
+write to your repository. A reused build keeps the version it was built with. Builds with the
+same `package.json`, `pnpm-lock.yaml`, `.npmrc` and `pnpm-workspace.yaml` share their installed
+packages. Anything kept that has changed is rebuilt, never reported as a failure.
+
 ## Keys In Test Copies
 
 Each sealed test keeps a `source.zip` of the game under `.airjam/artifacts/runs/<runId>/`. It leaves out

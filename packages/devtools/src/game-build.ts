@@ -7,9 +7,11 @@ import {
   mkdir,
   readdir,
   readFile,
+  readlink,
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -40,6 +42,13 @@ import {
   spawnScopedProcess,
   type ProcessScopeObserver,
 } from "./managed-process-scope.js";
+import {
+  provideSharedDependencies,
+  readSharedDependencies,
+  SHARED_INDEX,
+  sharedDependenciesKey,
+  unsharedReason,
+} from "./shared-dependencies.js";
 import { archiveSource } from "./source-archive.js";
 import { pinSourceRepository } from "./source-repository.js";
 import {
@@ -65,13 +74,64 @@ async function directoryBytes(directory: string): Promise<number> {
   return bytes;
 }
 
-/** Logical bytes include dependencies and evidence, without following package symlinks. */
+/** Where packages shared by builds with the same install inputs are kept, beside the builds. */
+const sharedStore = (cache: string) =>
+  path.join(path.dirname(cache), "game-dependencies");
+
+/** Where a link points, as an absolute path, or null when it is not a link. */
+const linkTarget = (link: string) =>
+  readlink(link).then(
+    (target) => path.resolve(path.dirname(link), target),
+    () => null,
+  );
+
+/** The shared packages a kept build uses, or null when it has its own. */
+async function sharedDependenciesOf(cache: string, buildDir: string) {
+  const target = await linkTarget(path.join(buildDir, "source/node_modules"));
+  if (!target) return null;
+  const directory = path.dirname(target);
+  // Only a folder of the store is ever counted or removed.
+  return path.basename(target) === "node_modules" &&
+    path.dirname(directory) === sharedStore(cache) &&
+    /^[a-f0-9]{64}$/.test(path.basename(directory))
+    ? directory
+    : null;
+}
+
+/**
+ * Logical bytes include dependencies and evidence, without following package
+ * symlinks. Shared packages count once, however many builds use them, and are
+ * removed with the last build that uses them, never before.
+ */
 export async function enforceGameBuildCacheLimits(
   cache: string,
   currentKey: string,
 ) {
-  const currentBytes = await directoryBytes(path.join(cache, currentKey));
-  if (currentBytes > GAME_BUILD_CACHE_MAXIMUM_BYTES)
+  const sizes = new Map<string, number>();
+  const sharedBytes = async (directory: string) => {
+    if (!sizes.has(directory))
+      sizes.set(
+        directory,
+        (await readSharedDependencies(directory))?.bytes ??
+          (await directoryBytes(directory).catch(() => 0)),
+      );
+    return sizes.get(directory)!;
+  };
+  const describe = async (name: string) => {
+    const directory = path.join(cache, name);
+    const shared = await sharedDependenciesOf(cache, directory);
+    return {
+      name,
+      shared,
+      time: (await stat(directory)).mtimeMs,
+      bytes: await directoryBytes(directory),
+    };
+  };
+  const current = await describe(currentKey);
+  if (
+    current.bytes + (current.shared ? await sharedBytes(current.shared) : 0) >
+    GAME_BUILD_CACHE_MAXIMUM_BYTES
+  )
     throw new Error(
       "build_cache_too_large: A sealed game exceeds the 2 GiB cache allowance.",
     );
@@ -79,18 +139,20 @@ export async function enforceGameBuildCacheLimits(
     await Promise.all(
       (await readdir(cache))
         .filter((name) => /^[a-f0-9]{64}$/.test(name) && name !== currentKey)
-        .map(async (name) => ({
-          name,
-          time: (await stat(path.join(cache, name))).mtimeMs,
-          bytes: await directoryBytes(path.join(cache, name)),
-        })),
+        .map(describe),
     )
   ).sort(
     (left, right) =>
       left.time - right.time || left.name.localeCompare(right.name),
   );
-  let bytes =
-    currentBytes + older.reduce((total, entry) => total + entry.bytes, 0);
+  const users = new Map<string, number>();
+  let bytes = 0;
+  for (const entry of [current, ...older]) {
+    bytes += entry.bytes;
+    if (!entry.shared) continue;
+    users.set(entry.shared, (users.get(entry.shared) ?? 0) + 1);
+    if (users.get(entry.shared) === 1) bytes += await sharedBytes(entry.shared);
+  }
   let entries = older.length + 1;
   for (const entry of older) {
     if (
@@ -101,7 +163,16 @@ export async function enforceGameBuildCacheLimits(
     await rm(path.join(cache, entry.name), { recursive: true });
     bytes -= entry.bytes;
     entries--;
+    if (!entry.shared) continue;
+    users.set(entry.shared, users.get(entry.shared)! - 1);
+    if (users.get(entry.shared) === 0) bytes -= await sharedBytes(entry.shared);
   }
+  // Shared packages no kept build uses are not kept either.
+  const store = sharedStore(cache);
+  const kept = await readdir(store).catch(() => [] as string[]);
+  for (const name of kept)
+    if (/^[a-f0-9]{64}$/.test(name) && !users.get(path.join(store, name)))
+      await rm(path.join(store, name), { recursive: true, force: true });
 }
 
 export async function distributionFiles(
@@ -127,9 +198,13 @@ export async function distributionFiles(
   }
   return files;
 }
-/** Beside build.json: what the file system said about each installed file when it was read. */
-const installedIndexPath = (build: Pick<PinnedGameBuild, "manifestPath">) =>
-  path.join(path.dirname(build.manifestPath), "installed-index.json");
+/** What the file system said about each installed file when it was read, beside the packages' owner. */
+const installedIndexPath = (
+  build: Pick<PinnedGameBuild, "manifestPath" | "rootDir" | "dependenciesDir">,
+) =>
+  build.dependenciesDir === build.rootDir
+    ? path.join(path.dirname(build.manifestPath), "installed-index.json")
+    : path.join(build.dependenciesDir, SHARED_INDEX);
 
 async function readInstalledIndex(
   build: PinnedGameBuild,
@@ -150,8 +225,17 @@ async function readInstalledIndex(
 }
 
 export async function verifyPinnedGameBuild(build: PinnedGameBuild) {
+  // The source tree leaves node_modules out, so its link is checked here.
+  if (
+    build.dependenciesDir !== build.rootDir &&
+    (await linkTarget(path.join(build.rootDir, "node_modules"))) !==
+      path.join(build.dependenciesDir, "node_modules")
+  )
+    throw new Error(
+      "build_integrity_changed: Installed dependencies were modified.",
+    );
   const installed = await inspectInstalledDependencies(
-    build.rootDir,
+    build.dependenciesDir,
     build.manifest.toolchain.projectRoot,
     { index: await readInstalledIndex(build) },
   );
@@ -245,37 +329,16 @@ export async function materializeGameBuild(options: {
     manifestPath: path.join(base, "build.json"),
     sourceArchivePath: path.join(base, "source.zip"),
   });
-  let cached: string;
-  try {
-    cached = await readFile(path.join(directory, "build.json"), "utf8");
-  } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !("code" in error) ||
-      error.code !== "ENOENT"
-    )
-      throw error;
-    cached = "";
-  }
-  if (cached) {
-    const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
-    if (manifest.buildKey !== key || manifest.sourceHash !== source.hash)
-      throw new Error(
-        "build_cache_invalid: Cache identity does not match its key.",
-      );
-    const result = { ...paths(directory), manifest, reused: true };
-    // No game code runs between here and play, so this reading also stands for the sealed moment.
-    await verifyPinnedGameBuild(result);
-    const archive = await readFile(result.sourceArchivePath);
-    if (
-      digest(archive) !== manifest.sourceArchive.sha256 ||
-      archive.length !== manifest.sourceArchive.bytes
-    )
-      throw new Error(
-        "build_cache_invalid: The original source archive was modified.",
-      );
+  const reused = await reuseGameBuild({
+    directory,
+    paths: paths(directory),
+    key,
+    sourceHash: source.hash,
+    cache,
+  });
+  if (reused) {
     await enforceGameBuildCacheLimits(cache, key);
-    return result;
+    return reused;
   }
   const temporary = path.join(cache, `.building-${randomUUID()}`);
   await mkdir(temporary);
@@ -297,23 +360,50 @@ export async function materializeGameBuild(options: {
     ownedDirectory = directory;
     const { rootDir } = paths(directory);
     await pinSourceRepository(options.projectDir, rootDir);
-    const installation = await options.install(rootDir);
-    // The one full reading of the installed packages; later ones compare file facts.
-    const installed = await inspectInstalledDependencies(
-      rootDir,
-      options.projectDir,
-      { record: true },
-    );
-    await writeFile(
-      installedIndexPath(paths(directory)),
-      JSON.stringify(installed.index),
-      { flag: "wx", mode: 0o600 },
-    );
-    const dependencies = {
-      installedTreeHash: installed.installedTreeHash,
-      installedLockfileHash: installed.installedLockfileHash,
-      installation,
-    };
+    const shared = (await unsharedReason(rootDir, source))
+      ? null
+      : await provideSharedDependencies({
+          store: sharedStore(cache),
+          key: sharedDependenciesKey(source, options.toolchain),
+          rootDir,
+          source,
+          liveRoot: options.projectDir,
+          lockfileHash,
+          install: options.install,
+        });
+    let dependencies: PinnedGameBuild["manifest"]["dependencies"];
+    let dependenciesDir = rootDir;
+    if (shared) {
+      dependenciesDir = shared.directory;
+      await symlink(
+        path.join(shared.directory, "node_modules"),
+        path.join(rootDir, "node_modules"),
+        "junction",
+      );
+      dependencies = {
+        installedTreeHash: shared.record.installedTreeHash,
+        installedLockfileHash: shared.record.installedLockfileHash,
+        installation: shared.record.installation,
+      };
+    } else {
+      const installation = await options.install(rootDir);
+      // The one full reading of the installed packages; later ones compare file facts.
+      const installed = await inspectInstalledDependencies(
+        rootDir,
+        options.projectDir,
+        { record: true },
+      );
+      await writeFile(
+        installedIndexPath({ ...paths(directory), dependenciesDir }),
+        JSON.stringify(installed.index),
+        { flag: "wx", mode: 0o600 },
+      );
+      dependencies = {
+        installedTreeHash: installed.installedTreeHash,
+        installedLockfileHash: installed.installedLockfileHash,
+        installation,
+      };
+    }
     if (dependencies.installedLockfileHash !== lockfileHash)
       throw new Error(
         "build_dependencies_invalid: The installed lockfile differs from the pinned graph.",
@@ -344,7 +434,7 @@ export async function materializeGameBuild(options: {
     );
     await enforceGameBuildCacheLimits(cache, key);
     kept = true;
-    return { ...paths(directory), manifest, reused: false };
+    return { ...paths(directory), dependenciesDir, manifest, reused: false };
   } finally {
     await rm(temporary, { recursive: true, force: true });
     if (!kept && ownedDirectory)
@@ -353,6 +443,67 @@ export async function materializeGameBuild(options: {
 }
 
 const PENDING_MANIFEST = "build.pending.json";
+
+/**
+ * A kept build, read once before play, or null. A kept build that changed, or
+ * whose packages changed, is removed and built afresh: never trusted, and never
+ * a reason to fail the test.
+ */
+async function reuseGameBuild(options: {
+  directory: string;
+  paths: Omit<PinnedGameBuild, "manifest" | "reused" | "dependenciesDir">;
+  key: string;
+  sourceHash: string;
+  cache: string;
+}): Promise<PinnedGameBuild | null> {
+  let cached: string;
+  try {
+    cached = await readFile(path.join(options.directory, "build.json"), "utf8");
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    )
+      throw error;
+    return null;
+  }
+  try {
+    const manifest = gameBuildManifestSchema.parse(JSON.parse(cached));
+    if (
+      manifest.buildKey !== options.key ||
+      manifest.sourceHash !== options.sourceHash
+    )
+      throw new Error(
+        "build_cache_invalid: Cache identity does not match its key.",
+      );
+    const result = {
+      ...options.paths,
+      dependenciesDir:
+        (await sharedDependenciesOf(options.cache, options.directory)) ??
+        options.paths.rootDir,
+      manifest,
+      reused: true,
+    };
+    // No game code runs between here and play, so this reading also stands for the sealed moment.
+    await verifyPinnedGameBuild(result);
+    const archive = await readFile(result.sourceArchivePath);
+    if (
+      digest(archive) !== manifest.sourceArchive.sha256 ||
+      archive.length !== manifest.sourceArchive.bytes
+    )
+      throw new Error(
+        "build_cache_invalid: The original source archive was modified.",
+      );
+    return result;
+  } catch (error) {
+    console.error(
+      `Rebuilding a kept build that no longer matches its record: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    await rm(options.directory, { recursive: true, force: true });
+    return null;
+  }
+}
 
 /**
  * Seals a new build once its build scope has closed, so no install script,

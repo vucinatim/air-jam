@@ -68,6 +68,7 @@ async function fixture() {
       reused: 1,
       downloaded: 0,
       added: 1,
+      lifecycleScripts: 0,
       stages: [],
     };
   });
@@ -96,7 +97,7 @@ async function fixture() {
     build,
   };
 }
-test("cache reuse re-verifies source, distribution and original archive without rerunning the build", async () => {
+test("a kept build or its kept packages that changed are rebuilt or installed afresh, never failing the test", async () => {
   const options = await fixture();
   const first = await materializeGameBuild(options);
   expect(first.reused).toBe(false);
@@ -107,23 +108,36 @@ test("cache reuse re-verifies source, distribution and original archive without 
   expect(second.manifest).toEqual(first.manifest);
   expect(options.install).toHaveBeenCalledTimes(1);
   expect(options.build).toHaveBeenCalledTimes(1);
-  const installed = path.join(first.rootDir, "node_modules/package.js");
-  await writeFile(installed, "INSTALLED CODE");
+  // After play the change is noticed and the run reports it.
+  await writeFile(
+    path.join(first.rootDir, "node_modules/package.js"),
+    "INSTALLED CODE",
+  );
   await expect(verifyPinnedGameBuild(first)).rejects.toThrow(
     "Installed dependencies were modified",
   );
-  await writeFile(installed, "installed code");
-  await writeFile(path.join(first.distDir, "index.html"), "tampered");
-  await expect(materializeGameBuild(options)).rejects.toThrow(
-    "build_integrity_changed",
+  // The next test installs afresh instead of failing.
+  const third = await materializeGameBuild(options);
+  expect(third.reused).toBe(false);
+  expect(options.install).toHaveBeenCalledTimes(2);
+  expect(third.manifest.dependencies.installedTreeHash).toBe(
+    first.manifest.dependencies.installedTreeHash,
   );
-  expect(options.build).toHaveBeenCalledTimes(1);
+  await writeFile(path.join(third.distDir, "index.html"), "tampered");
+  const fourth = await materializeGameBuild(options);
+  expect(fourth.reused).toBe(false);
+  expect(fourth.manifest.distHash).toBe(first.manifest.distHash);
+  expect(options.install).toHaveBeenCalledTimes(2);
+  expect(options.build).toHaveBeenCalledTimes(3);
 });
 test("source changes produce another exact build while retaining the previous source", async () => {
   const options = await fixture();
   const first = await materializeGameBuild(options);
   await writeFile(path.join(options.projectDir, "airjam.config.ts"), "changed");
   const second = await materializeGameBuild(options);
+  // The same install inputs: the packages are kept, not installed again.
+  expect(options.install).toHaveBeenCalledOnce();
+  expect(second.dependenciesDir).toBe(first.dependenciesDir);
   expect(second.manifest.buildKey).not.toBe(first.manifest.buildKey);
   expect(second.manifest.sourceHash).not.toBe(first.manifest.sourceHash);
   expect(
@@ -219,14 +233,22 @@ test("Git in the sealed copy answers from the creator's commit but writes only t
   const config = path.join(options.projectDir, ".git/config");
   const before = await readFile(config, "utf8");
   const install = options.install.getMockImplementation()!;
-  options.install.mockImplementationOnce(async (rootDir) => {
+  const installedIn: string[] = [];
+  options.install.mockImplementation(async (rootDir) => {
+    installedIn.push(rootDir);
     // What an install script such as husky does.
     git(rootDir, "config", "core.hooksPath", ".husky");
     expect(git(rootDir, "describe", "--tags", "--dirty")).toBe("v1");
-    return install(rootDir);
+    return { ...(await install(rootDir)), lifecycleScripts: 1 };
   });
   const first = await materializeGameBuild(options);
   expect(await readFile(config, "utf8")).toBe(before);
+  // A script ran and might depend on the game, so its packages were not kept.
+  expect(installedIn).toEqual([
+    expect.stringContaining("game-dependencies"),
+    first.rootDir,
+  ]);
+  expect(first.dependenciesDir).toBe(first.rootDir);
   expect(git(first.rootDir, "config", "core.hooksPath")).toBe(".husky");
   expect(git(first.rootDir, "rev-parse", "HEAD")).toBe(
     git(options.projectDir, "rev-parse", "HEAD"),
@@ -234,5 +256,29 @@ test("Git in the sealed copy answers from the creator's commit but writes only t
   git(options.projectDir, "commit", "-q", "--allow-empty", "-m", "second");
   const second = await materializeGameBuild(options);
   expect(second.reused).toBe(true);
-  expect(options.install).toHaveBeenCalledOnce();
+  expect(options.install).toHaveBeenCalledTimes(2);
+});
+
+test("shared packages leave the cache with the last kept build that uses them, never before", async () => {
+  const { projectDir } = await fixture();
+  const cache = path.join(projectDir, "game-builds");
+  const store = path.join(projectDir, "game-dependencies");
+  const [shared, other, orphan] = ["1", "2", "3"].map((digit) =>
+    path.join(store, digit.repeat(64)),
+  );
+  for (const directory of [shared, other, orphan])
+    await mkdir(path.join(directory, "node_modules"), { recursive: true });
+  const builds = ["a", "b", "c", "d"].map((letter) => letter.repeat(64));
+  for (const [index, key] of builds.entries()) {
+    await mkdir(path.join(cache, key, "source"), { recursive: true });
+    await symlink(
+      path.join(index === 0 ? other : shared, "node_modules"),
+      path.join(cache, key, "source/node_modules"),
+    );
+    await utimes(path.join(cache, key), index + 1, index + 1);
+  }
+  await enforceGameBuildCacheLimits(cache, builds[3]);
+  expect((await readdir(cache)).sort()).toEqual(builds.slice(1));
+  // The oldest build was the last to use `other`; nothing used `orphan`.
+  expect(await readdir(store)).toEqual([path.basename(shared)]);
 });

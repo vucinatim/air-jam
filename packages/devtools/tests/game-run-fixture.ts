@@ -78,6 +78,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   io.build.mockResolvedValue({
     rootDir: "/sealed",
+    dependenciesDir: "/sealed",
     configPath: "/sealed/src/airjam.config.ts",
     distDir: "/sealed/dist",
     manifestPath: "/sealed/build.json",

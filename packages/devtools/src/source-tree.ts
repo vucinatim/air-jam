@@ -36,26 +36,14 @@ export async function readSourceTree(directory: string) {
   return sourceTreeSchema.parse(JSON.parse(result.stdout));
 }
 
-/**
- * Copies the tree a reading of `source` found, and accepts the copy only when it
- * reads back the same. That proves the copy is the state the reading saw: an
- * edit during the copy makes the copy differ from the reading.
- */
-export async function copySourceTree(
+/** Copies the entries a reading of `source` found, without reading them back. */
+export async function copyTreeEntries(
   source: string,
   destination: string,
-  before: Awaited<ReturnType<typeof readSourceTree>>,
+  tree: Awaited<ReturnType<typeof readSourceTree>>,
 ) {
-  const bytes = before.entries.reduce(
-    (total, entry) => total + (entry.kind === "file" ? entry.size : 0),
-    0,
-  );
-  if (bytes > 512 * 1024 * 1024)
-    throw new Error(
-      "build_source_too_large: Source exceeds the 512 MiB build limit.",
-    );
   await mkdir(destination, { recursive: true });
-  for (const entry of before.entries) {
+  for (const entry of tree.entries) {
     const target = path.join(destination, entry.path);
     if (entry.kind === "directory") await mkdir(target);
     else if (entry.kind === "link") {
@@ -77,9 +65,30 @@ export async function copySourceTree(
       await chmod(target, entry.mode);
     }
   }
-  for (const entry of [...before.entries].reverse())
+  for (const entry of [...tree.entries].reverse())
     if (entry.kind === "directory")
       await chmod(path.join(destination, entry.path), entry.mode);
+}
+
+/**
+ * Copies the tree a reading of `source` found, and accepts the copy only when it
+ * reads back the same. That proves the copy is the state the reading saw: an
+ * edit during the copy makes the copy differ from the reading.
+ */
+export async function copySourceTree(
+  source: string,
+  destination: string,
+  before: Awaited<ReturnType<typeof readSourceTree>>,
+) {
+  const bytes = before.entries.reduce(
+    (total, entry) => total + (entry.kind === "file" ? entry.size : 0),
+    0,
+  );
+  if (bytes > 512 * 1024 * 1024)
+    throw new Error(
+      "build_source_too_large: Source exceeds the 512 MiB build limit.",
+    );
+  await copyTreeEntries(source, destination, before);
   const copied = await readSourceTree(destination);
   if (before.hash !== copied.hash)
     throw new Error(
