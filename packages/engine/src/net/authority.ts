@@ -10,7 +10,7 @@ import {
 import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
 import { KEPT_SNAPSHOTS, SNAPSHOT_STEPS } from "../view";
-import type { Player } from "../world";
+import type { Knowledge, Player } from "../world";
 import { ByteWriter } from "./bytes";
 import { heldControls, withLatePresses } from "./controls";
 import type { Link } from "./link";
@@ -21,7 +21,7 @@ import {
   type ClientMessage,
   type StampedControls,
 } from "./messages";
-import { knowledgeOf, writeSnapshot, type Knowledge } from "./snapshot";
+import { knowledgeOf, writeSnapshot } from "./snapshot";
 
 /** How far ahead of the match a client's controls are kept. */
 const MAX_STEPS_AHEAD = 180;

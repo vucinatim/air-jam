@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { ownJson } from "./owned";
 
 /** A seated player's number, from 1 to 255. */
 export type PlayerId = number;
@@ -131,5 +132,5 @@ export const plain = <Schema extends z.ZodType>(
   field<DeepReadonly<z.output<Schema>>>({
     kind: "plain",
     schema,
-    initial: schema.parse(initial),
+    initial: ownJson(schema.parse(initial), "The first value"),
   });

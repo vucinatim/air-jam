@@ -1,18 +1,9 @@
 import type { PlayerId } from "../fields";
 import type { Game } from "../game";
 import { fieldDiffers, type RowStore } from "../rows";
-import type { Player, World } from "../world";
+import type { Knowledge, Player, World } from "../world";
 import type { ByteReader, ByteWriter } from "./bytes";
 import { readField, writeField } from "./values";
-
-/** What one player knew of one world: a byte per slot, then per store and slot. */
-export interface Knowledge {
-  readonly capacity: number;
-  /** `[slot]` whether the entity is known at all; facts are always. */
-  readonly entities: Uint8Array;
-  /** `[store * capacity + slot]` whether that data is known. */
-  readonly data: Uint8Array;
-}
 
 const knowsStore = (
   store: RowStore,

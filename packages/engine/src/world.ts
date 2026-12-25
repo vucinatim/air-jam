@@ -11,6 +11,7 @@ import type {
 } from "./declarations";
 import type { EntityId, Fields, PlayerId } from "./fields";
 import type { Game } from "./game";
+import { Hash } from "./hash";
 import {
   createColumn,
   fieldDiffers,
@@ -80,8 +81,8 @@ export interface ChangeableWorld<Known extends Component> extends Omit<
   /** Makes an entity from a prefab, at the values given here over the prefab's. */
   spawn<C extends Component>(
     prefab: Prefab<C>,
-    values?: { readonly owner?: PlayerId | null } & Initial<C>,
-  ): With<C>;
+    values?: { readonly owner?: PlayerId | null } & Initial<Extract<C, Known>>,
+  ): With<Extract<C, Known>>;
   remove(entity: Entity | EntityId): void;
   /** Gives an entity one more component, or restarts the one it has. */
   add<C extends Known>(
@@ -101,19 +102,29 @@ const FIRST_CAPACITY = 64;
 const COUNTER_BITS = 24;
 const COUNTER_LIMIT = 2 ** COUNTER_BITS;
 
+const WORLD = Symbol("world");
+const SLOT = Symbol("slot");
+
+/**
+ * An entity as systems hold it. It stays that entity: once its place belongs
+ * to another, it carries nothing.
+ */
 class Handle implements Entity {
-  constructor(
-    private readonly world: World,
-    readonly slot: number,
-  ) {}
-  get id(): EntityId {
-    return this.world.ids.array[this.slot];
+  readonly [WORLD]: World;
+  readonly [SLOT]: number;
+  readonly id: EntityId;
+
+  constructor(world: World, slot: number) {
+    this[WORLD] = world;
+    this[SLOT] = slot;
+    this.id = world.ids.array[slot];
   }
   get owner(): PlayerId | null {
-    return this.world.owners.array[this.slot] || null;
+    return this[WORLD].owners.array[this[SLOT]] || null;
   }
   get prefab(): string {
-    return this.world.game.prefabs[this.world.prefabs.array[this.slot]].name;
+    const world = this[WORLD];
+    return world.game.prefabs[world.prefabs.array[this[SLOT]]].name;
   }
 }
 
@@ -127,6 +138,8 @@ export class World implements RuleWorld {
   players: readonly Player[] = [];
   /** For whom entities are made now: the player whose system runs, or 0. */
   spawningFor = 0;
+  /** Whether this world is worked out on a player's machine, where secrets are not even empty. */
+  guessed = false;
 
   readonly touches = new Touches();
   readonly moments: Moments;
@@ -172,13 +185,17 @@ export class World implements RuleWorld {
         has && spec.kind === "vector" && spec.place ? [{ has, columns }] : [],
       ),
     );
+    const { ids } = this;
     this.Handle = class extends Handle {};
     for (const store of this.stores) {
       if (!store.has) continue;
-      const has = store.has;
+      const { has } = store;
       Object.defineProperty(this.Handle.prototype, store.name, {
         get(this: Handle) {
-          return has.array[this.slot] ? store.row(this.slot) : undefined;
+          const slot = this[SLOT];
+          return has.array[slot] === 1 && ids.array[slot] === this.id
+            ? store.row(slot)
+            : undefined;
         },
       });
     }
@@ -269,6 +286,7 @@ export class World implements RuleWorld {
     this.prefabs.array[slot] = prefabIndex;
     this.jumps.array[slot] = 0;
     for (const component of prefab.components) {
+      if (this.guessed && component.knownTo === "authority") continue;
       const { name } = component;
       this.presenceOf(component).array[slot] = 1;
       this.store(component).start(
@@ -306,6 +324,21 @@ export class World implements RuleWorld {
 
   removeAt(slot: number): void {
     this.leaving.add(slot);
+  }
+
+  /** Leaves only what a player may know, worked out for a world with the same slots. */
+  keepKnown({ capacity, entities, data }: Knowledge): void {
+    this.stores.forEach((store, index) => {
+      if (!store.has) {
+        if (data[index * capacity] === 0) store.start(0);
+        return;
+      }
+      for (const slot of this.living())
+        if (data[index * capacity + slot] === 0) store.has.array[slot] = 0;
+    });
+    for (const slot of this.living())
+      if (entities[slot] === 0) this.leaving.add(slot);
+    this.sweep();
   }
 
   /** The slot of a living entity. */
@@ -505,43 +538,37 @@ export class World implements RuleWorld {
     }
   }
 
-  /** A number that two worlds share exactly when they hold the same things. */
+  /** A number that two worlds share exactly when they hold the same and go on the same. */
   hash(): number {
-    let hash = 0x811c9dc5;
-    const add = (value: number) => {
-      hash = Math.imul(hash ^ value, 0x01000193) >>> 0;
-      hash ^= hash >>> 15;
-    };
-    const addText = (text: string) => {
-      for (let index = 0; index < text.length; index += 1)
-        add(text.charCodeAt(index));
-    };
+    const hash = new Hash();
     const addRow = (store: RowStore, slot: number) => {
       for (const field of store.fields) {
         for (const column of field.columns)
-          add(
+          hash.add(
             column.kind === "f32"
               ? floatBits(column.array[slot])
               : column.array[slot],
           );
         if (field.spec.kind === "plain")
-          addText(JSON.stringify(field.plain[slot]) ?? "");
+          hash.text(JSON.stringify(field.plain[slot]));
       }
     };
-    add(this.tick);
-    addText(JSON.stringify(this.players));
+    hash.add(this.tick).text(JSON.stringify(this.players));
+    for (const made of this.counters) hash.add(made);
     for (const store of this.stores) if (!store.has) addRow(store, 0);
     for (const slot of this.living()) {
-      add(this.ids.array[slot]);
-      add(this.owners.array[slot]);
-      add(this.prefabs.array[slot]);
+      hash
+        .add(this.ids.array[slot])
+        .add(this.owners.array[slot])
+        .add(this.prefabs.array[slot])
+        .add(this.jumps.array[slot]);
       this.stores.forEach((store, index) => {
         if (store.has?.array[slot] !== 1) return;
-        add(index);
+        hash.add(index);
         addRow(store, slot);
       });
     }
-    return hash >>> 0;
+    return hash.value;
   }
 
   /** The whole world as plain data, for agents, tests and tools. */
@@ -583,7 +610,9 @@ export class World implements RuleWorld {
   }
 
   private handle(slot: number): Handle {
-    return (this.handles[slot] ??= new this.Handle(this, slot));
+    const known = this.handles[slot];
+    if (known?.id === this.ids.array[slot]) return known;
+    return (this.handles[slot] = new this.Handle(this, slot));
   }
 
   private requireSlot(entity: Entity | EntityId): number {
@@ -632,6 +661,15 @@ export class World implements RuleWorld {
   get capacity(): number {
     return this.slotsMade;
   }
+}
+
+/** What one player may know of one world: a byte per slot, then per store and slot. */
+export interface Knowledge {
+  readonly capacity: number;
+  /** `[slot]` whether the entity is known at all; facts are always. */
+  readonly entities: Uint8Array;
+  /** `[store * capacity + slot]` whether that data is known. */
+  readonly data: Uint8Array;
 }
 
 export interface WorldDescription {

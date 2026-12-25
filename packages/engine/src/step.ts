@@ -9,6 +9,7 @@ import type {
 import type { EntityId, Fields, FieldSpec, PlayerId } from "./fields";
 import type { Game } from "./game";
 import type { AirJamInput, AirJamInputValues, StepControls } from "./input";
+import { ownJson } from "./owned";
 import type { ReadWorld, World } from "./world";
 
 /** An event as it was reported, addressed to everyone or to the players named. */
@@ -39,6 +40,8 @@ export class GameFault extends Error {
 const eventValue = (spec: FieldSpec, value: unknown): unknown => {
   if (value === undefined)
     return spec.kind === "reference" ? null : spec.initial;
+  if (spec.kind === "plain")
+    return ownJson(spec.schema.parse(value), "An event's value");
   if (spec.kind !== "vector") return value;
   const vector = value as Record<string, number>;
   return Object.fromEntries(spec.axes.map((axis) => [axis, vector[axis]]));
@@ -67,6 +70,15 @@ export const createEmit =
       source,
     });
   };
+
+/** Holds code to its step: what it does later could not be replayed. */
+export const requireDone = (returned: unknown): void => {
+  if (returned instanceof Promise) {
+    // It is refused here, so what becomes of it later is nobody's business.
+    returned.catch(() => {});
+    throw new Error("It is asynchronous, and a step cannot wait.");
+  }
+};
 
 export const momentOf = (game: Game, tick: number): Moment => ({
   tick,
@@ -103,7 +115,7 @@ export const runSystems = (game: Game, work: StepWork): void => {
           system: index,
           entity: 0,
         });
-        one.run({ ...moment, world, random, emit });
+        requireDone(one.run({ ...moment, world, random, emit }));
         return;
       }
       for (const self of world.each(...one.components)) {
@@ -112,7 +124,7 @@ export const runSystems = (game: Game, work: StepWork): void => {
         if (work.moves && !work.moves(self)) continue;
         world.spawningFor = owner ?? 0;
         world.touches.watching = owner !== null && owner === work.watch;
-        one.run({
+        const returned = one.run({
           ...moment,
           self,
           world,
@@ -127,6 +139,7 @@ export const runSystems = (game: Game, work: StepWork): void => {
             entity: id,
           }),
         });
+        requireDone(returned);
       }
     } catch (error) {
       throw new GameFault(`The ${one.type} ${one.name}`, world.tick, error);

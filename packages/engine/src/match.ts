@@ -1,14 +1,16 @@
 import { secretChance } from "./chance";
-import type { Command, Sender } from "./declarations";
+import type { Sender } from "./declarations";
 import type { PlayerId } from "./fields";
 import type { Game } from "./game";
 import { completeInputState, ControlSampler, type StepControls } from "./input";
+import { ownJson } from "./owned";
 import { Recorder, type Recording } from "./recording";
 import { loadMatch, saveMatch } from "./saved";
 import {
   createEmit,
   GameFault,
   momentOf,
+  requireDone,
   runSystems,
   type Happening,
 } from "./step";
@@ -70,6 +72,21 @@ const MAX_REWIND_STEPS = 45;
 const isRival = (owner: PlayerId, player: PlayerId): boolean =>
   owner !== 0 && owner !== player;
 
+/** Keeps what arrived from changing afterwards, in the world as in the recording. */
+const ownArrivals = (given: StepArrivals): StepArrivals => ({
+  ...given,
+  ...(given.players && {
+    players: ownJson(given.players, "The players") as readonly Player[],
+  }),
+  ...(given.commands && {
+    commands: given.commands.map(({ from, name, payload }) => ({
+      from,
+      name,
+      payload: payload === undefined ? null : ownJson(payload, name),
+    })),
+  }),
+});
+
 /** The controls of a player who touches nothing. */
 export const controlsAtRest = (game: Game): StepControls =>
   new ControlSampler(game.input).sample(completeInputState(game.input, {}));
@@ -126,8 +143,15 @@ export class Match {
     return saveMatch(this.game, this.options, this.world, this.past);
   }
 
-  step(arrivals: StepArrivals = {}): StepResult {
+  step(given: StepArrivals = {}): StepResult {
     if (this.broken) throw this.broken;
+    const arrivals = ownArrivals(given);
+    const result = this.take(arrivals);
+    this.recorder.note(result);
+    return result;
+  }
+
+  private take(arrivals: StepArrivals): StepResult {
     const { world, game } = this;
     if (this.recorder.isFull(world.tick))
       this.recorder.startFrom(this.save(), world.tick);
@@ -201,14 +225,14 @@ export class Match {
     const { world, game } = this;
     const command = game.commands.find(({ name }) => name === sent.name);
     if (!command) return refused(`There is no command ${sent.name}.`);
-    const payload = command.accepts.safeParse(sent.payload);
-    if (!payload.success) return refused(`${sent.name} does not take that.`);
     this.beforeCommand.copy(world);
     const caused: Happening[] = [];
     try {
       if (!this.maySend(command.from, sent.from))
         return refused(`You cannot send ${sent.name} now.`);
-      const refusal = (command as Command<unknown>).run({
+      const payload = command.accepts.safeParse(sent.payload);
+      if (!payload.success) return refused(`${sent.name} does not take that.`);
+      const refusal = command.run({
         ...momentOf(game, world.tick),
         world,
         from: sent.from,
@@ -220,6 +244,7 @@ export class Match {
         ),
         emit: createEmit(world.tick, caused),
       });
+      requireDone(refusal);
       world.sweep();
       if (!refusal) {
         happenings.push(...caused);

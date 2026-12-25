@@ -294,7 +294,12 @@ export const holdControls = (
     ]),
   );
   const given = Object.fromEntries(
-    Object.entries(held).filter(([, value]) => value !== undefined),
+    Object.entries(held)
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => [
+        name,
+        typeof value === "object" ? { ...value } : value,
+      ]),
   );
   return { ...released, ...agentValuesToInputState(before, given) };
 };

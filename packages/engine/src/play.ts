@@ -9,6 +9,7 @@ import {
   type HeldControls,
 } from "./input";
 import { Match, type Answer, type SentCommand } from "./match";
+import { knowledgeOf } from "./net/snapshot";
 import type { Recording } from "./recording";
 import type { Happening } from "./step";
 import { World, type Player, type ReadWorld } from "./world";
@@ -78,12 +79,13 @@ export const playLocally = (
 ): LocalSession => {
   const match = new Match(game, { seed, secret: NOBODY_TO_HIDE_FROM });
   const before = new World(game);
-  const shown = new World(game);
   const stepMs = 1000 / game.stepsPerSecond;
   const seats = [null, ...bots].map((bot, index) => ({
     id: index + 1,
     bot,
     random: sharedChance(seed, index),
+    /** What this seat may know, as it looks now. */
+    shown: new World(game),
     held: completeInputState(game.input, {}),
     sampler: new ControlSampler(game.input),
     listeners: new Map<string, Set<(happening: Happening) => void>>(),
@@ -126,7 +128,7 @@ export const playLocally = (
 
   const sessionOf = (seat: (typeof seats)[number]): Session => ({
     me: seat.id,
-    world: shown,
+    world: seat.shown,
     // Only the screen in front of the match moves it on.
     frame: () => {},
     get status(): SessionStatus {
@@ -179,11 +181,11 @@ export const playLocally = (
         step();
       }
     }
-    shown.blend(
-      before,
-      match.world,
-      match.broken ? 1 : Math.min(1, owed / stepMs),
-    );
+    const amount = match.broken ? 1 : Math.min(1, owed / stepMs);
+    for (const { id, shown } of seats) {
+      shown.blend(before, match.world, amount);
+      shown.keepKnown(knowledgeOf(match.world, id));
+    }
   };
   return Object.assign(mine.session, { recording: () => match.recording() });
 };

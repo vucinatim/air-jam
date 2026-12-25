@@ -1,5 +1,6 @@
 import type { Component, Facts } from "./declarations";
 import type { Blend, FieldSpec, Vec3 } from "./fields";
+import { ownJson } from "./owned";
 
 type ColumnArray = Float32Array | Int32Array | Uint32Array | Uint8Array;
 type ColumnKind = "f32" | "i32" | "u32" | "u8";
@@ -88,14 +89,6 @@ const finite = (value: unknown, path: string): number => {
   return value;
 };
 
-const freeze = (value: unknown): unknown => {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const inner of Object.values(value)) freeze(inner);
-  }
-  return value;
-};
-
 /** Notes which entities change while someone is watching. */
 export class Touches {
   watching = false;
@@ -132,18 +125,28 @@ export class Moments {
 /** Stored for a stopwatch that was never set. */
 const NEVER = -0x80000000;
 
-/** What a row reads and writes: its slot in the columns of its component. */
-class Slot {
-  constructor(readonly slot: number) {}
+const SLOT = Symbol("slot");
+
+/**
+ * What one entity has of one component, read from and written to its columns.
+ * It is lent for the step it was handed out in.
+ */
+class Row {
+  /** Not a name, so that no field of a game can meet it. */
+  readonly [SLOT]: number;
+
+  constructor(slot: number) {
+    this[SLOT] = slot;
+  }
 }
 
 type Accessor = {
-  get: (this: Slot) => unknown;
-  set: (this: Slot, value: never) => void;
+  get: (this: Row) => unknown;
+  set: (this: Row, value: never) => void;
 };
 
 const defineAccessors = (
-  target: { new (slot: number): Slot },
+  target: new (slot: number) => Row,
   accessors: Record<string, Accessor>,
 ) => {
   for (const [name, accessor] of Object.entries(accessors))
@@ -177,7 +180,7 @@ const vectorAccessor = (
   touches: Touches,
 ): Accessor => {
   const axes = (spec as Extract<FieldSpec, { kind: "vector" }>).axes;
-  class Vector extends Slot {}
+  class Vector extends Row {}
   defineAccessors(
     Vector,
     Object.fromEntries(
@@ -188,10 +191,10 @@ const vectorAccessor = (
           axis,
           {
             get() {
-              return column.array[this.slot];
+              return column.array[this[SLOT]];
             },
             set(value: unknown) {
-              writeCell(column, this.slot, finite(value, partPath), touches);
+              writeCell(column, this[SLOT], finite(value, partPath), touches);
             },
           } satisfies Accessor,
         ];
@@ -201,14 +204,14 @@ const vectorAccessor = (
   const vectors: Vector[] = [];
   return {
     get() {
-      return (vectors[this.slot] ??= new Vector(this.slot));
+      return (vectors[this[SLOT]] ??= new Vector(this[SLOT]));
     },
     set(value: Vec3) {
       const parts = axes.map((axis) =>
         finite(value[axis as keyof Vec3], `${path}.${axis}`),
       );
       for (let index = 0; index < parts.length; index += 1)
-        writeCell(columns[index], this.slot, parts[index], touches);
+        writeCell(columns[index], this[SLOT], parts[index], touches);
     },
   };
 };
@@ -226,21 +229,21 @@ const accessorOf = (
     case "number":
       return {
         get() {
-          return column.array[this.slot];
+          return column.array[this[SLOT]];
         },
         set(value: unknown) {
           const number = finite(value, path);
           if (spec.whole && number !== (number | 0))
             throw new Error(`${path} takes a whole number, not ${number}.`);
-          writeCell(column, this.slot, number, touches);
+          writeCell(column, this[SLOT], number, touches);
         },
       };
     case "stopwatch":
       return {
         get() {
-          const began = column.array[this.slot];
+          const began = column.array[this[SLOT]];
           if (began === NEVER) return Number.POSITIVE_INFINITY;
-          const moment = moments.at(single ? null : this.slot);
+          const moment = moments.at(single ? null : this[SLOT]);
           return Math.max(0, moment - began) / moments.stepsPerSecond;
         },
         set(value: unknown) {
@@ -248,25 +251,25 @@ const accessorOf = (
             value === Number.POSITIVE_INFINITY
               ? NEVER
               : Math.round(
-                  moments.at(single ? null : this.slot) -
+                  moments.at(single ? null : this[SLOT]) -
                     finite(value, path) * moments.stepsPerSecond,
                 );
-          writeCell(column, this.slot, began, touches);
+          writeCell(column, this[SLOT], began, touches);
         },
       };
     case "flag":
       return {
         get() {
-          return column.array[this.slot] === 1;
+          return column.array[this[SLOT]] === 1;
         },
         set(value: unknown) {
-          writeCell(column, this.slot, value ? 1 : 0, touches);
+          writeCell(column, this[SLOT], value ? 1 : 0, touches);
         },
       };
     case "choice":
       return {
         get() {
-          return spec.options[column.array[this.slot]];
+          return spec.options[column.array[this[SLOT]]];
         },
         set(value: string) {
           const index = spec.options.indexOf(value);
@@ -274,18 +277,18 @@ const accessorOf = (
             throw new Error(
               `${path} is one of ${spec.options.join(", ")}, not ${String(value)}.`,
             );
-          writeCell(column, this.slot, index, touches);
+          writeCell(column, this[SLOT], index, touches);
         },
       };
     case "reference":
       return {
         get() {
-          return column.array[this.slot] || null;
+          return column.array[this[SLOT]] || null;
         },
         set(value: unknown) {
           writeCell(
             column,
-            this.slot,
+            this[SLOT],
             value === null ? 0 : finite(value, path),
             touches,
           );
@@ -296,11 +299,11 @@ const accessorOf = (
     case "plain":
       return {
         get() {
-          return stored.plain[this.slot];
+          return stored.plain[this[SLOT]];
         },
         set(value: unknown) {
-          stored.plain[this.slot] = freeze(spec.schema.parse(value));
-          touches.note(this.slot);
+          stored.plain[this[SLOT]] = ownJson(spec.schema.parse(value), path);
+          touches.note(this[SLOT]);
         },
       };
   }
@@ -312,8 +315,8 @@ export class RowStore {
   /** Which slots carry the component; facts, being one row, need none. */
   readonly has: Column | null;
   readonly fields: readonly StoredField[];
-  private readonly rows: Slot[] = [];
-  private readonly Row: new (slot: number) => Slot;
+  private readonly rows: Row[] = [];
+  private readonly OwnRow: new (slot: number) => Row;
 
   constructor(
     readonly declaration: Component | Facts,
@@ -333,9 +336,9 @@ export class RowStore {
         plain: [],
       }),
     );
-    this.Row = class extends Slot {};
+    this.OwnRow = class extends Row {};
     defineAccessors(
-      this.Row,
+      this.OwnRow,
       Object.fromEntries(
         this.fields.map((stored) => [
           stored.name,
@@ -358,8 +361,8 @@ export class RowStore {
     ];
   }
 
-  row(slot: number): Slot {
-    return (this.rows[slot] ??= new this.Row(slot));
+  row(slot: number): Row {
+    return (this.rows[slot] ??= new this.OwnRow(slot));
   }
 
   /** Puts a slot at its declared values, then at those given over them. */
@@ -367,7 +370,7 @@ export class RowStore {
     const row = this.row(slot) as unknown as Record<string, unknown>;
     for (const stored of this.fields)
       if (stored.spec.kind === "plain")
-        stored.plain[slot] = freeze(stored.spec.initial);
+        stored.plain[slot] = stored.spec.initial;
       else
         row[stored.name] =
           stored.spec.kind === "reference" ? null : stored.spec.initial;

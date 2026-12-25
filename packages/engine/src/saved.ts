@@ -1,4 +1,5 @@
 import type { Game } from "./game";
+import { Hash } from "./hash";
 import { ByteReader, ByteWriter } from "./net/bytes";
 import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
@@ -26,10 +27,7 @@ export const fingerprintOf = (game: Game): number => {
       list.map(({ name }) => name),
     ),
   ]);
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1)
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
-  return hash;
+  return new Hash().text(text).value;
 };
 
 export interface SavedMatch {

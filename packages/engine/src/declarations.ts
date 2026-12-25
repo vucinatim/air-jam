@@ -60,6 +60,17 @@ const knowledge = <K extends KnownTo>(options?: Knowledge<K>) => {
   };
 };
 
+const NAME = /^[a-z][A-Za-z0-9]*$/;
+
+/** Names become properties of what a game reads, so they must be plain ones and free. */
+const requireNames = (what: string, names: readonly string[]) => {
+  for (const name of names)
+    if (!NAME.test(name) || name in Object.prototype || name === "toJSON")
+      throw new Error(
+        `${what} cannot be named ${name}. Names start with a small letter and hold only letters and digits.`,
+      );
+};
+
 /** Data an entity can carry. Every field starts at its declared value. */
 export const component = <
   const Name extends string,
@@ -69,12 +80,11 @@ export const component = <
   name: Name,
   fields: F,
   options?: Knowledge<K>,
-): Component<Name, F, ReachOf<K>> => ({
-  type: "component",
-  name,
-  fields,
-  ...knowledge(options),
-});
+): Component<Name, F, ReachOf<K>> => {
+  requireNames("A component", [name]);
+  requireNames(`A field of ${name}`, Object.keys(fields));
+  return { type: "component", name, fields, ...knowledge(options) };
+};
 
 /** Data the world has exactly one of, such as the match's phase and score. */
 export const facts = <
@@ -85,12 +95,11 @@ export const facts = <
   name: Name,
   fields: F,
   options?: Knowledge<K>,
-): Facts<Name, F, ReachOf<K>> => ({
-  type: "facts",
-  name,
-  fields,
-  ...knowledge(options),
-});
+): Facts<Name, F, ReachOf<K>> => {
+  requireNames("Facts", [name]);
+  requireNames(`A field of ${name}`, Object.keys(fields));
+  return { type: "facts", name, fields, ...knowledge(options) };
+};
 
 export type Row<F extends Fields> = { -readonly [K in keyof F]: ValueOf<F[K]> };
 
@@ -145,7 +154,10 @@ export interface GameEvent<F extends Fields = Fields> {
 export const event = <F extends Fields>(
   name: string,
   fields: F,
-): GameEvent<F> => ({ type: "event", name, fields });
+): GameEvent<F> => {
+  requireNames(`A field of ${name}`, Object.keys(fields));
+  return { type: "event", name, fields };
+};
 
 /** Reports an event to everyone, or only to the players named. */
 export type Emit = <F extends Fields>(
@@ -187,16 +199,22 @@ export interface RuleContext extends Moment {
   readonly emit: Emit;
 }
 
+/**
+ * What a step's code returns: nothing, at once. Code that waits would go on
+ * changing the world after its step was over.
+ */
+export type Done = void | undefined;
+
 export interface System {
   readonly type: "system";
   readonly name: string;
   readonly components: readonly Component[];
-  readonly run: (context: SystemContext) => void;
+  readonly run: (context: SystemContext) => Done;
 }
 export interface Rule {
   readonly type: "rule";
   readonly name: string;
-  readonly run: (context: RuleContext) => void;
+  readonly run: (context: RuleContext) => Done;
 }
 
 /**
@@ -211,7 +229,7 @@ export const system = <
 >(
   name: string,
   components: C,
-  run: (context: SystemContext<C[number]>) => void,
+  run: (context: SystemContext<C[number]>) => Done,
 ): System => ({
   type: "system",
   name,
@@ -225,7 +243,7 @@ export const system = <
  */
 export const rule = (
   name: string,
-  run: (context: RuleContext) => void,
+  run: (context: RuleContext) => Done,
 ): Rule => ({ type: "rule", name, run });
 
 export interface Refusal {
@@ -246,23 +264,34 @@ export type Sender =
   | "leader"
   | ((sender: { player: PlayerId; world: ReadWorld }) => boolean);
 
-export interface Command<Payload = unknown> {
+/** `Sent` is what a player's page hands over, before `accepts` has read it. */
+export interface Command<Sent = unknown> {
   readonly type: "command";
   readonly name: string;
-  readonly accepts: z.ZodType<Payload>;
+  readonly accepts: z.ZodType<unknown, Sent>;
   readonly from: Sender;
-  readonly run: (context: CommandContext<never>) => Refusal | void;
+  readonly run: (context: CommandContext<never>) => Refusal | Done;
 }
 
 /**
  * Something a player asks for, such as joining a team. Only what `accepts`
  * describes, sent by whom `from` allows, ever reaches `run`.
  */
-export const command = <Payload>(
+export const command = <Schema extends z.ZodType>(
   name: string,
-  options: {
-    accepts: z.ZodType<Payload>;
+  {
+    accepts,
+    from,
+    run,
+  }: {
+    accepts: Schema;
     from: Sender;
-    run: (context: CommandContext<Payload>) => Refusal | void;
+    run: (context: CommandContext<z.output<Schema>>) => Refusal | Done;
   },
-): Command<Payload> => ({ type: "command", name, ...options });
+): Command<z.input<Schema>> => ({
+  type: "command",
+  name,
+  accepts: accepts as z.ZodType<unknown, z.input<Schema>>,
+  from,
+  run,
+});

@@ -1,11 +1,13 @@
 import type { PlayerId } from "./fields";
 import type { Game } from "./game";
+import { Hash } from "./hash";
 import type { StepControls } from "./input";
 import {
   Match,
   type MatchOptions,
   type SentCommand,
   type StepArrivals,
+  type StepResult,
 } from "./match";
 import type { Player, World } from "./world";
 
@@ -32,6 +34,8 @@ export interface Recording {
   readonly ticks: number;
   /** The hash of the world the recording ended with. */
   readonly hash: number;
+  /** A sum over every step of what it answered and reported. */
+  readonly outcome: number;
   readonly steps: readonly RecordedStep[];
 }
 
@@ -44,12 +48,16 @@ const kept = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 interface Stretch {
   readonly start: Uint8Array | null;
   readonly from: number;
+  /** A sum, so that the stretches of a recording add up whatever was forgotten. */
+  outcome: number;
   readonly steps: RecordedStep[];
 }
 
 export class Recorder {
   /** At most two when only the latest steps are kept: one filling, one full. */
-  private stretches: Stretch[] = [{ start: null, from: 0, steps: [] }];
+  private stretches: Stretch[] = [
+    { start: null, from: 0, outcome: 0, steps: [] },
+  ];
   private readonly held = new Map<PlayerId, StepControls>();
   private ticks = 0;
 
@@ -72,9 +80,22 @@ export class Recorder {
     const last = this.stretches.at(-1)!;
     this.stretches = [
       ...(last.from < this.ticks ? [last] : []),
-      { start, from, steps: [] },
+      { start, from, outcome: 0, steps: [] },
     ];
     this.held.clear();
+  }
+
+  /** Adds what the step just recorded came to. */
+  note({ happenings, answers, faults }: StepResult): void {
+    if (happenings.length + answers.length + faults.length === 0) return;
+    const text = JSON.stringify([
+      this.ticks,
+      happenings.map(({ event, values, to }) => [event.name, values, to]),
+      answers,
+      faults.map(({ message }) => message),
+    ]);
+    const stretch = this.stretches.at(-1)!;
+    stretch.outcome = (stretch.outcome + new Hash().text(text).value) >>> 0;
   }
 
   record(
@@ -100,7 +121,7 @@ export class Recorder {
       ...(players && { players }),
       ...(Object.keys(changed).length > 0 && { controls: changed }),
       ...(seen?.size && { seen: Object.fromEntries(seen) }),
-      ...(commands?.length && { commands: kept(commands) }),
+      ...(commands?.length && { commands }),
     };
     if (Object.keys(step).length > 1) this.stretches.at(-1)!.steps.push(step);
   }
@@ -116,6 +137,10 @@ export class Recorder {
       start: start && toBase64(start),
       ticks: this.ticks,
       hash: world.hash(),
+      outcome: this.stretches.reduce(
+        (sum, { outcome }) => (sum + outcome) >>> 0,
+        0,
+      ),
       steps: this.stretches.flatMap(({ steps }) => steps),
     };
   }
@@ -170,7 +195,8 @@ export const replay = (game: Game, recording: Recording): Match => {
       }),
     });
   }
-  if (match.world.hash() !== recording.hash)
+  const { hash, outcome } = match.recording();
+  if (hash !== recording.hash || outcome !== recording.outcome)
     throw new Error(
       `${game.name} did not replay the same. Something its systems read lives outside the world, such as Math.random, the time of day or a variable they keep.`,
     );

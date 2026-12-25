@@ -37,7 +37,7 @@ export const Fighter = component("fighter", {
   team: oneOf("none", "red", "blue"),
   rest: float(),
 });
-const Hand = component(
+export const Hand = component(
   "hand",
   { cards: plain(z.array(z.string()), []) },
   { knownTo: "owner" },

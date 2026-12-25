@@ -10,7 +10,8 @@ one of, and prefabs that name sets of components. The engine keeps every number
 in one block of memory, so copying a world is copying bytes, and a world can be
 compared, hashed, blended with another and described as plain JSON without the
 game's help. Numbers are stored in 32 bits, exactly as they will travel. Slow,
-irregular data is `plain`, checked by a zod schema and replaced whole.
+irregular data is `plain`: JSON checked by a zod schema, copied when it is set so
+nothing outside can change it, and replaced whole.
 
 A `stopwatch` holds the step something began: a swing, a dash, the last hit. It
 is set once, sent once and runs by itself, smoothly in a picture and at the moment
@@ -55,14 +56,16 @@ whose code throws, leaves the world untouched and everybody else playing.
 
 `Match` takes everything that reaches it from outside as the arrivals of one step
 and holds no clock. Those arrivals are its recording, and `replay` plays them
-again and compares the worlds, refusing a game that keeps something outside. A
+again and compares the worlds and everything the steps reported and answered,
+refusing a game that keeps something outside. A step is over when it returns, so
+code that waits is refused. A
 step that throws ends the match at the last good world, and the recording leads
 back to the error. The secret behind rules' chance is 32 random bytes the host
 draws for each match, and the stream drawn from it does not give it away.
 
 `playLocally` from `@air-jam/engine/play` runs a match on one machine behind the
 `Session` a screen talks to. A screen calls `frame` and draws `world`, which is
-smooth between steps.
+smooth between steps and holds only what its player may know, as it does online.
 
 ## Online
 

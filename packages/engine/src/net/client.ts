@@ -387,6 +387,7 @@ export class Client implements NetworkSession {
     this.guesses.set(tick, { world, stamped });
     this.compose(world, seen, this.guesses.get(tick - 1)?.world ?? null);
     world.tick = tick;
+    world.guessed = true;
     world.touches.slots.clear();
     const others = new Set<EntityId>();
     for (const slot of world.living())
