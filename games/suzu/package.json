@@ -9,7 +9,7 @@
     "feel": "tsx tools/feel.ts",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p cloudflare/tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -21,6 +21,7 @@
     "zod": "^4.2.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261007.1",
     "@eslint/js": "^9.39.1",
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.0.0",
