@@ -149,6 +149,11 @@ export class Authority {
       next.player = { ...next.player, leader: true };
   }
 
+  /** Stands still until the next `advance`; the time between is not game time. */
+  rest(): void {
+    this.startedAt = null;
+  }
+
   /** How long the host may rest before a step is due. */
   msToNextStep(now: number): number {
     const steps = this.match.world.tick + 1 - this.exactTick(now);
@@ -203,6 +208,9 @@ export class Authority {
     }
     seat.echo = message.sentAt;
     seat.heardAt = now;
+    this.takeCommands(seat, message);
+    // Steps counted in an earlier run would stand in the way of this one's.
+    if (message.run !== this.run) return;
     if (message.confirmed <= done)
       seat.confirmed = Math.max(seat.confirmed, message.confirmed);
     for (const step of message.steps) {
@@ -221,7 +229,10 @@ export class Authority {
       if (step.tick <= done) seat.last = step;
       seat.stepsReceived = step.tick;
     }
-    for (const { number, name, payload } of message.commands) {
+  }
+
+  private takeCommands(seat: Seat, { commands }: ClientMessage): void {
+    for (const { number, name, payload } of commands) {
       if (number <= seat.commandsSeen) continue;
       if (seat.commands.length >= MAX_COMMANDS_WAITING) break;
       seat.commandsSeen = number;

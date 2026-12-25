@@ -54,7 +54,10 @@ export const joinMatch = (
       retryMs = FIRST_RETRY_MS;
       client.receive(new Uint8Array(data as ArrayBuffer), performance.now());
     };
-    opening.onclose = ({ code, reason }) => {
+    let over = false;
+    const lost = (code: number, reason: string) => {
+      if (over) return;
+      over = true;
       client.connect(null);
       if (left) return;
       if (code === closeCodes.full || code === closeCodes.misbehaved) {
@@ -64,6 +67,9 @@ export const joinMatch = (
       retry = setTimeout(open, retryMs);
       retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
     };
+    opening.onclose = ({ code, reason }) => lost(code, reason);
+    // Node reports a connection that never opened only as an error.
+    opening.onerror = () => lost(1006, "");
   };
   open();
 

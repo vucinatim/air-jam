@@ -1,4 +1,5 @@
 {
   "extends": "../tsconfig.hosts.json",
-  "include": ["./**/*.ts", "../src/**/*.ts", "../tools/**/*.ts"]
+  "include": ["./**/*.ts", "../src/**/*.ts", "../tools/**/*.ts"],
+  "exclude": ["../src/hosts/durable-object.ts"]
 }

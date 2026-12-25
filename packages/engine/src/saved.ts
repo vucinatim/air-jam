@@ -87,3 +87,12 @@ export const loadMatch = (
     world.setCounter(player, reader.count());
   return { seed, secret };
 };
+
+export const toBase64 = (bytes: Uint8Array): string => {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text);
+};
+
+export const fromBase64 = (text: string): Uint8Array =>
+  Uint8Array.from(atob(text), (character) => character.charCodeAt(0));

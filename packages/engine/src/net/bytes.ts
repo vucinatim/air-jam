@@ -1,5 +1,8 @@
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+const decoder = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: false,
+});
 
 /** Writes a message; the same buffer is used again for the next one. */
 export class ByteWriter {

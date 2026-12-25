@@ -9,6 +9,7 @@ import {
   type StepArrivals,
   type StepResult,
 } from "./match";
+import { fromBase64, toBase64 } from "./saved";
 import type { Player, World } from "./world";
 
 interface RecordedStep {
@@ -145,15 +146,6 @@ export class Recorder {
     };
   }
 }
-
-const toBase64 = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) text += String.fromCharCode(byte);
-  return btoa(text);
-};
-
-const fromBase64 = (text: string): Uint8Array =>
-  Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 
 /**
  * Plays a recording again and returns the match at its end. A game that does

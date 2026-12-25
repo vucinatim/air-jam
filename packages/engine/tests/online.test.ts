@@ -260,10 +260,15 @@ describe("an online match", () => {
     expect(ana.status.phase).toBe("playing");
     expect(mine(ana).id).toBe(id);
 
+    // A crash loses what came after the last save, so steps are counted again.
+    const saved = match.authority.match.save();
     const { tick } = match.authority.match.world;
-    match.restart();
+    match.play(1);
+    match.restart(saved);
     expect(match.authority.match.world.tick).toBe(tick);
     match.play(2);
+    const { missed } = match.authority.controlsReport(1)!;
+    expect(missed).toBeLessThan(10);
     expect([ana.status.phase, bor.status.phase]).toEqual([
       "playing",
       "playing",

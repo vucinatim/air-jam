@@ -27,8 +27,11 @@ export interface PretendMatch {
   /** Loses a player's connection, until `reconnect`. */
   disconnect(player: PlayerId): void;
   reconnect(player: PlayerId): void;
-  /** Ends the authority and goes on with another, started from the match it saved. */
-  restart(): void;
+  /**
+   * Ends the authority and goes on with another, started from a save: of
+   * this moment, or an earlier one as after a crash.
+   */
+  restart(saved?: Uint8Array): void;
   /** Plays on for some seconds; `watch` sees every frame of every screen. */
   play(
     seconds: number,
@@ -124,10 +127,10 @@ export const pretendMatch = (
     },
     disconnect: (player) => disconnect(seatOf(player)),
     reconnect: (player) => connect(seatOf(player)),
-    restart() {
+    restart(saved = authority.match.save()) {
       seats.forEach(disconnect);
       runs += 1;
-      authority = decide(Match.resume(game, authority.match.save()), runs);
+      authority = decide(Match.resume(game, saved), runs);
       seats.forEach(connect);
     },
     play(seconds, watch) {

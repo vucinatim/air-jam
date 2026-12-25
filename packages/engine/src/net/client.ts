@@ -611,6 +611,7 @@ export class Client implements NetworkSession {
     const writer = this.writer.start();
     writeClientMessage(writer, this.game, {
       page: this.page,
+      run: this.header?.run ?? 0,
       sentAt: Math.floor(now),
       confirmed: this.past.newest?.tick ?? 0,
       steps: this.stepsToSend,

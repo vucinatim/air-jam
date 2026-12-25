@@ -5,5 +5,5 @@
     "types": ["node"]
   },
   "include": ["src/hosts"],
-  "exclude": []
+  "exclude": ["src/hosts/durable-object.ts"]
 }

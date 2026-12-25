@@ -127,6 +127,19 @@ read it.
 The recording of a served match reaches back between one and two minutes, from a
 save on the way, so a long match costs no more memory than a short one.
 
+Everything about the people around a match (greeting them, their seats, who is
+silent, when to stop) is `MatchTable`, a plain program. A platform's host only
+gives it sockets, time and random numbers. The match stands still while nobody is
+connected.
+
+`matchObject(game)` from `@air-jam/engine/durable-object` makes the same server a
+Cloudflare Durable Object class. The platform stops an object without warning, so
+it saves every two seconds and whenever a seat changes hands: a crash sets the
+match back by at most that. When everyone has been gone for as long as their seats
+wait, it forgets the match. It has run in Cloudflare's runtime on one machine,
+through a restart, and not yet in their network, where pauses still have to be
+measured.
+
 ## Measuring feel
 
 `pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one

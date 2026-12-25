@@ -24,6 +24,8 @@ export interface NumberedCommand {
 export interface ClientMessage {
   /** Drawn at random by each page, so a reloaded one is not taken for the old. */
   readonly page: number;
+  /** The run of the authority its steps are counted in; 0 before it knows one. */
+  readonly run: number;
   /** The client's own clock, echoed back to measure the round trip. */
   readonly sentAt: number;
   /** The newest snapshot it has. */
@@ -54,6 +56,7 @@ export const writeClientMessage = (
 ): void => {
   writer.u8(CLIENT_MESSAGE);
   writer.u32(message.page);
+  writer.u32(message.run);
   writer.u32(message.sentAt >>> 0);
   writer.u32(message.confirmed);
   writer.u8(message.steps.length);
@@ -85,6 +88,7 @@ export const readClientMessage = (
   if (reader.u8() !== CLIENT_MESSAGE)
     throw new RangeError("Not a client's message.");
   const page = reader.u32();
+  const run = reader.u32();
   const sentAt = reader.u32();
   const confirmed = reader.u32();
   const stepCount = reader.u8();
@@ -110,7 +114,7 @@ export const readClientMessage = (
     if (!command) throw new RangeError("There is no such command.");
     commands.push({ number, name: command.name, payload: reader.json() });
   }
-  return { page, sentAt, confirmed, steps, commands };
+  return { page, run, sentAt, confirmed, steps, commands };
 };
 
 /** What comes with every snapshot besides the world. */

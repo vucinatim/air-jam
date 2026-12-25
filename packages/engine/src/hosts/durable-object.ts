@@ -1,0 +1,103 @@
+import type { Game } from "../game";
+import type { Authority } from "../net/authority";
+import { MatchTable, type TableOptions } from "./table";
+
+/** The platform gives no warning before it stops an object, so this is what a match can lose. */
+const SAVE_EVERY_MS = 2_000;
+const SAVED = "match";
+
+/**
+ * A Durable Object class that decides one match of a game for whoever
+ * connects to it. Several players' steps cost one running object, so it stays
+ * in memory while anyone is there. A restart costs the match at most the time
+ * since its last save, and with nobody left it is forgotten.
+ */
+export const matchObject = (
+  game: Game,
+  options: Omit<TableOptions, "saved"> = {},
+) =>
+  class MatchObject {
+    table: MatchTable | null = null;
+    timer: ReturnType<typeof setTimeout> | null = null;
+    savedAt = 0;
+
+    constructor(readonly state: DurableObjectState) {}
+
+    async fetch(request: Request): Promise<Response> {
+      if (request.headers.get("upgrade") !== "websocket")
+        return new Response("A match is joined over WebSocket.", {
+          status: 426,
+        });
+      const table = await this.open();
+      const { 0: theirs, 1: ours } = new WebSocketPair();
+      ours.accept();
+      ours.binaryType = "arraybuffer";
+      const guest = table.accept(
+        {
+          send: (message) => ours.send(message),
+          // The platform does not say what still waits to leave.
+          congested: () => false,
+          close: (code, reason) => ours.close(code, reason),
+        },
+        Date.now(),
+      );
+      ours.addEventListener("message", ({ data }) =>
+        guest.receive(
+          typeof data === "string" ? data : new Uint8Array(data as ArrayBuffer),
+          Date.now(),
+        ),
+      );
+      ours.addEventListener("close", () => guest.closed(Date.now()));
+      this.run();
+      return new Response(null, { status: 101, webSocket: theirs });
+    }
+
+    /** Everyone has been gone for as long as their seats waited. */
+    async alarm(): Promise<void> {
+      if (this.table && !this.table.empty) return;
+      this.table = null;
+      await this.state.storage.deleteAll();
+    }
+
+    get authority(): Authority | null {
+      return this.table?.authority ?? null;
+    }
+
+    private async open(): Promise<MatchTable> {
+      const saved = await this.state.storage.get<string>(SAVED);
+      return (this.table ??= new MatchTable(
+        game,
+        {
+          onFault: (fault) => console.error(fault.message),
+          ...options,
+          saved,
+        },
+        (numbers) => crypto.getRandomValues(numbers),
+        Date.now(),
+      ));
+    }
+
+    private run(): void {
+      if (this.timer !== null) return;
+      const table = this.table!;
+      const step = () => {
+        const now = Date.now();
+        table.advance(now);
+        const left = table.empty;
+        if (left || table.seatsChanged || now - this.savedAt >= SAVE_EVERY_MS) {
+          this.savedAt = now;
+          void this.state.storage.put(SAVED, table.save());
+        }
+        if (left) {
+          this.timer = null;
+          void this.state.storage.setAlarm(now + table.keepSeatMs);
+          return;
+        }
+        this.timer = setTimeout(
+          step,
+          table.attended ? table.authority.msToNextStep(now) : 100,
+        );
+      };
+      step();
+    }
+  };

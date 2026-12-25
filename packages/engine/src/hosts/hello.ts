@@ -14,4 +14,5 @@ export type Hello = z.infer<typeof helloSchema>;
 export const closeCodes = {
   full: 4001,
   misbehaved: 4002,
+  silent: 4003,
 } as const;
