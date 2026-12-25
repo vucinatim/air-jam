@@ -148,7 +148,7 @@ const Invitation = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
   return (
     <button
       type="button"
-      className="rise bg-ink text-paper hover:bg-ink/85 focus-visible:outline-ink pointer-events-auto absolute inset-x-0 top-[38%] mx-auto w-fit cursor-pointer rounded-full px-6 py-3 text-lg transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-97"
+      className="rise bg-ink text-paper hover:bg-ink/85 focus-visible:outline-ink pointer-events-auto absolute inset-x-0 top-[73%] mx-auto w-fit cursor-pointer rounded-full px-6 py-3 text-lg transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-97"
       onClick={(event) => {
         event.currentTarget.blur();
         void navigator.clipboard
