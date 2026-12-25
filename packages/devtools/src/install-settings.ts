@@ -5,7 +5,7 @@ import { runPnpm } from "./package-manager.js";
 const settingsSchema = z.record(z.string(), z.unknown());
 
 /** The settings as `version` of PNPM resolves them, or null when only another version answers. */
-async function resolvedSettings(
+export async function resolvedSettings(
   projectDir: string,
   version: string,
   environment: NodeJS.ProcessEnv,
