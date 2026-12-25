@@ -301,6 +301,11 @@ export class HostRoomSession {
         return this.link.waiting(frame.position);
       case "seat":
         this.roster.upsert(frame.seat);
+        this.decoder?.present(
+          frame.seat.id,
+          frame.seat.connected,
+          this.link.clock.now(),
+        );
         if (frame.inputBaseline) {
           this.decoder?.restart(frame.seat.id);
           this.events.emit("inputBaseline", frame.seat.id);

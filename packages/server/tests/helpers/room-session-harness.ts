@@ -66,7 +66,12 @@ interface NetworkLink {
 export const createNetwork = (acceptor: RoomAcceptor) => {
   const loopback = createLoopbackConnector(acceptor);
   const links: NetworkLink[] = [];
+  const network = { links, down: false };
   const connector: RoomConnector = (address, handlers) => {
+    if (network.down) {
+      queueMicrotask(() => handlers.close(1006));
+      return { send: () => {}, buffered: () => false, close: () => {} };
+    }
     let muted = false;
     let broken = false;
     const watched: RoomLinkHandlers = {
@@ -98,7 +103,7 @@ export const createNetwork = (acceptor: RoomAcceptor) => {
       close: () => link.close(),
     };
   };
-  return { connector, links };
+  return Object.assign(network, { connector });
 };
 
 export const createRooms = (

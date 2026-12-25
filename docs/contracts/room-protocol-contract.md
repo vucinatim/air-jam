@@ -156,12 +156,14 @@ the layout, in declaration order:
 
 A phone frame is the kind byte `1` and those bytes: a stick and two buttons
 are 5 bytes. The host counts each seat's presses from the difference between
-one counter and the next, so a tap is never lost or doubled, and what a seat
-has pressed is never counted again whoever goes away and comes back:
+one counter and the next, so a lost or late frame loses no tap, and what a
+seat has pressed is never counted again whoever goes away and comes back:
 
 - A phone that reconnects from the same page keeps its counters, and the host
   counts on from the last ones it read. Taps made while only the phone was
-  away arrive with its first controls.
+  away arrive with its first controls and are played when it was back within
+  five seconds. After a longer absence nobody means them any more, so its
+  first controls only say where its counters stand.
 - A phone names its page in every `hello`. When a seat returns from another
   page (a reload, or a tab taking it over), its counters start again from
   zero, so the room's `seat` frame to the host carries `inputBaseline: true`

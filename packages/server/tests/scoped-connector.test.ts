@@ -350,7 +350,7 @@ describe("frames served as a view of the page's session", () => {
     expect(presses.at(-1)).toBe(51);
   });
 
-  it("goes on counting a controller frame's presses when the page's link comes back", async () => {
+  it("goes on counting a controller frame's presses when the page's link comes back, but plays none from a long absence", async () => {
     const { clock, network, game, shell } = await openLauncher();
     const presses: number[] = [];
     game.on("input", ({ state }) =>
@@ -389,6 +389,18 @@ describe("frames served as a view of the page's session", () => {
     tap(41);
     await clock.advance(20);
     expect(presses.at(-1)).toBe(41);
+
+    network.down = true;
+    network.links.at(-1)?.break();
+    tap(44);
+    await clock.advance(8_000);
+    network.down = false;
+    await clock.advance(5_000);
+    expect(controller.status).toEqual({ phase: "open" });
+    expect(presses.at(-1)).toBe(41);
+    tap(45);
+    await clock.advance(20);
+    expect(presses.at(-1)).toBe(42);
   });
 
   it("serves one controller frame at a time: a second link replaces the first, whose later input does nothing", async () => {

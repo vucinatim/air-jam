@@ -101,11 +101,16 @@ export class PhoneInputLane {
   }
 }
 
+/** A phone back within this time plays the taps made meanwhile. Redialling alone makes a half-second blink an absence of seconds. */
+const KEEP_TAPS_WITHIN_MS = 5_000;
+
 interface CountedSeat {
   /** Every press the host has been told of, by button; it only grows. */
   readonly presses: Map<string, number>;
   /** Each button's counter as the seat's page last sent it; null until that page says where it stands. */
   counters: Map<string, number> | null;
+  /** When the seat's phone went away; null while it is here. */
+  awaySince: number | null;
 }
 
 /**
@@ -138,12 +143,25 @@ export class HostInputDecoder {
     this.seat(seat).counters = new Map();
   }
 
+  /** The room says whether the seat's phone is here; taps made during a long absence are not played. */
+  present(id: SeatId, connected: boolean, now: number): void {
+    const seat = this.seat(id);
+    if (!connected) {
+      seat.awaySince ??= now;
+      return;
+    }
+    if (seat.awaySince !== null && now - seat.awaySince > KEEP_TAPS_WITHIN_MS)
+      seat.counters = null;
+    seat.awaySince = null;
+  }
+
   /**
    * This host could not hear the seat for a while, and its page may have
    * changed: its next frame says where its counters stand and is no press.
    */
   resume(seat: SeatId): void {
     this.seat(seat).counters = null;
+    this.seat(seat).awaySince = null;
   }
 
   /** The seat left the room. */
@@ -154,7 +172,7 @@ export class HostInputDecoder {
   private seat(id: SeatId): CountedSeat {
     let seat = this.seats.get(id);
     if (!seat) {
-      seat = { presses: new Map(), counters: new Map() };
+      seat = { presses: new Map(), counters: new Map(), awaySince: null };
       this.seats.set(id, seat);
     }
     return seat;

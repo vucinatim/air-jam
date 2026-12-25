@@ -347,6 +347,36 @@ describe("room sessions over a loopback room", () => {
     expect(presses.at(-1)).toBe(51);
   });
 
+  it.each([
+    { awayMs: 1_000, played: 3 },
+    { awayMs: 8_000, played: 1 },
+  ])(
+    "plays taps made while a phone was away only when it is soon back: $awayMs ms",
+    async ({ awayMs, played }) => {
+      const { clock, network, host, join } = await openRoom();
+      let presses = 0;
+      host.on("input", ({ state }) => {
+        presses = (state.jump as { presses: number }).presses;
+      });
+      const player = join();
+      player.sendInput(controlsAt(0, 1));
+      await clock.advance(20);
+      expect(presses).toBe(1);
+
+      network.down = true;
+      network.links.at(-1)?.break();
+      player.sendInput(controlsAt(0, 3));
+      await clock.advance(awayMs);
+      network.down = false;
+      await clock.advance(5_000);
+      expect(presses).toBe(played);
+
+      player.sendInput(controlsAt(0, 4));
+      await clock.advance(20);
+      expect(presses).toBe(played + 1);
+    },
+  );
+
   it("does not take back a channel dropped while the host's link was down", async () => {
     const { clock, network, rooms, host } = await openRoom();
     host.publish("old", { round: 1 });
