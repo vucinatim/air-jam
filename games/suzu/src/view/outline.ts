@@ -14,12 +14,6 @@ export const fieldOutline = <T extends Path>(path: T, grow: number): T => {
   path.lineTo(-width + corner, depth);
   path.absarc(-width + corner, depth - corner, corner, Math.PI / 2, Math.PI);
   path.lineTo(-width, -depth + corner);
-  path.absarc(
-    -width + corner,
-    -depth + corner,
-    corner,
-    Math.PI,
-    Math.PI * 1.5,
-  );
+  path.absarc(-width + corner, -depth + corner, corner, Math.PI, Math.PI * 1.5);
   return path;
 };

@@ -1,3 +1,4 @@
+import { normalView, positionViewDirection } from "three/tsl";
 import {
   BoxGeometry,
   Color,
@@ -11,7 +12,6 @@ import {
   type BufferGeometry,
   type Material,
 } from "three/webgpu";
-import { normalView, positionViewDirection } from "three/tsl";
 import { between } from "./motion";
 import { COLORS } from "./palette";
 

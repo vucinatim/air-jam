@@ -1,4 +1,5 @@
 import { look } from "@air-jam/engine/three";
+import { float, uv } from "three/tsl";
 import {
   Group,
   LatheGeometry,
@@ -8,7 +9,6 @@ import {
   SphereGeometry,
   Vector2,
 } from "three/webgpu";
-import { float, uv } from "three/tsl";
 import { SeedBody } from "../game/world";
 import { SEAT_COLORS } from "./palette";
 import { Ribbon } from "./ribbon";

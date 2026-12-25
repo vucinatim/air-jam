@@ -73,9 +73,7 @@ export const referee = rule("referee", ({ world, tick }) => {
         last.ringer.wins += 1;
         round.winner = last.owner;
       }
-      return enter(
-        last && last.ringer.wins >= ROUND.wins ? "won" : "over",
-      );
+      return enter(last && last.ringer.wins >= ROUND.wins ? "won" : "over");
     }
     case "over":
       if (age >= ROUND.over) open();

@@ -193,7 +193,13 @@ export const createSound = (session: Session) => {
       level: 0.55,
       ring: 0.09,
     });
-    tone(to, { from: 720, until: 430, level: 0.2, ring: 0.045, shape: "triangle" });
+    tone(to, {
+      from: 720,
+      until: 430,
+      level: 0.2,
+      ring: 0.045,
+      shape: "triangle",
+    });
   };
 
   const when = (play: () => void) => {
@@ -309,7 +315,8 @@ export const createSound = (session: Session) => {
       ),
     mute(quiet: boolean) {
       muted = quiet;
-      if (context) out.gain.setTargetAtTime(quiet ? 0 : 0.8, context.currentTime, 0.03);
+      if (context)
+        out.gain.setTargetAtTime(quiet ? 0 : 0.8, context.currentTime, 0.03);
     },
   };
 };

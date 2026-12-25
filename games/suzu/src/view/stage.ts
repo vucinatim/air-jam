@@ -1,5 +1,15 @@
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import {
+  float,
+  mix,
+  normalWorld,
+  pass,
+  screenUV,
+  smoothstep,
+  vec3,
+  vec4,
+} from "three/tsl";
+import {
   BackSide,
   Color,
   DirectionalLight,
@@ -16,16 +26,6 @@ import {
   Vector3,
   WebGPURenderer,
 } from "three/webgpu";
-import {
-  float,
-  mix,
-  normalWorld,
-  pass,
-  screenUV,
-  smoothstep,
-  vec3,
-  vec4,
-} from "three/tsl";
 import { FIELD } from "../game/garden";
 import { COLORS } from "./palette";
 

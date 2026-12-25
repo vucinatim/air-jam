@@ -1,4 +1,19 @@
 import {
+  float,
+  hash,
+  instanceIndex,
+  mix,
+  mx_noise_float,
+  normalLocal,
+  positionLocal,
+  positionWorld,
+  sin,
+  smoothstep,
+  time,
+  vec3,
+} from "three/tsl";
+import {
+  CatmullRomCurve3,
   Color,
   CylinderGeometry,
   ExtrudeGeometry,
@@ -15,24 +30,9 @@ import {
   Shape,
   SphereGeometry,
   TubeGeometry,
-  CatmullRomCurve3,
   Vector3,
   type BufferGeometry,
 } from "three/webgpu";
-import {
-  float,
-  hash,
-  instanceIndex,
-  mix,
-  mx_noise_float,
-  normalLocal,
-  positionLocal,
-  positionWorld,
-  sin,
-  smoothstep,
-  time,
-  vec3,
-} from "three/tsl";
 import { STONES } from "../game/garden";
 import { fieldOutline } from "./outline";
 import { COLORS } from "./palette";
@@ -47,7 +47,12 @@ const createChance = (seed: number) => () => {
   return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
 };
 
-const curb = (inner: number, outer: number, height: number, material: MeshStandardNodeMaterial) => {
+const curb = (
+  inner: number,
+  outer: number,
+  height: number,
+  material: MeshStandardNodeMaterial,
+) => {
   const shape = fieldOutline(new Shape(), outer);
   shape.holes.push(fieldOutline(new Path(), inner));
   const mesh = new Mesh(
@@ -69,7 +74,11 @@ const stoneGeometry = (chance: () => number) => {
   const geometry = new IcosahedronGeometry(1, 12);
   const positions = geometry.attributes.position;
   const bumps = Array.from({ length: 7 }, () => ({
-    way: new Vector3(chance() - 0.5, chance() - 0.3, chance() - 0.5).normalize(),
+    way: new Vector3(
+      chance() - 0.5,
+      chance() - 0.3,
+      chance() - 0.5,
+    ).normalize(),
     size: 0.05 + chance() * 0.13,
   }));
   const at = new Vector3();
@@ -99,7 +108,11 @@ export const createGarden = () => {
     .add(mx_noise_float(ground.mul(5)).mul(0.3))
     .add(mx_noise_float(ground.mul(26)).mul(0.25))
     .add(0.45);
-  mossMaterial.colorNode = mix(color(COLORS.mossDeep), color(COLORS.moss), mossTone);
+  mossMaterial.colorNode = mix(
+    color(COLORS.mossDeep),
+    color(COLORS.moss),
+    mossTone,
+  );
   const moss = new Mesh(new PlaneGeometry(90, 70), mossMaterial);
   moss.rotation.x = -Math.PI / 2;
   moss.position.y = -0.06;
@@ -110,7 +123,9 @@ export const createGarden = () => {
   timber.colorNode = mix(
     color(COLORS.woodDark),
     color(COLORS.wood),
-    mx_noise_float(positionWorld.mul(vec3(1.4, 9, 1.4))).mul(0.5).add(0.4),
+    mx_noise_float(positionWorld.mul(vec3(1.4, 9, 1.4)))
+      .mul(0.5)
+      .add(0.4),
   );
   const gravel = new MeshStandardNodeMaterial({ roughness: 1 });
   gravel.colorNode = mix(
@@ -149,11 +164,26 @@ export const createGarden = () => {
 
   const bushes: { x: number; z: number; size: number }[] = [];
   const ring = [
-    [-12.2, -1.6, 1.25], [-13.1, 0.5, 0.9], [12.4, 1.1, 1.25], [13.4, -1.0, 0.85],
-    [-5.6, -8.2, 1.2], [-3.7, -8.6, 0.85], [2.2, -8.2, 1.3], [4.5, -8.8, 1.0],
-    [6.6, -8.1, 0.75], [-8.6, -8.5, 0.95], [-3.0, 7.9, 0.95], [-1.4, 8.3, 0.7],
-    [5.8, 8.0, 1.1], [7.7, 8.4, 0.8], [-9.0, 7.8, 0.9], [13.6, 5.2, 1.3],
-    [-14.6, -4.4, 1.5], [15.2, -3.6, 1.4], [-15.4, 2.8, 1.6], [15.6, 2.4, 1.2],
+    [-12.2, -1.6, 1.25],
+    [-13.1, 0.5, 0.9],
+    [12.4, 1.1, 1.25],
+    [13.4, -1.0, 0.85],
+    [-5.6, -8.2, 1.2],
+    [-3.7, -8.6, 0.85],
+    [2.2, -8.2, 1.3],
+    [4.5, -8.8, 1.0],
+    [6.6, -8.1, 0.75],
+    [-8.6, -8.5, 0.95],
+    [-3.0, 7.9, 0.95],
+    [-1.4, 8.3, 0.7],
+    [5.8, 8.0, 1.1],
+    [7.7, 8.4, 0.8],
+    [-9.0, 7.8, 0.9],
+    [13.6, 5.2, 1.3],
+    [-14.6, -4.4, 1.5],
+    [15.2, -3.6, 1.4],
+    [-15.4, 2.8, 1.6],
+    [15.6, 2.4, 1.2],
   ] as const;
   for (const [x, z, size] of ring) bushes.push({ x, z, size });
   const bushMaterial = new MeshStandardNodeMaterial({ roughness: 1 });
@@ -189,7 +219,10 @@ export const createGarden = () => {
   });
   const leafShape = new PlaneGeometry(0.34, 0.34);
   leafShape.rotateX(-Math.PI / 2);
-  const leafMaterial = new MeshStandardNodeMaterial({ roughness: 0.8, side: 2 });
+  const leafMaterial = new MeshStandardNodeMaterial({
+    roughness: 0.8,
+    side: 2,
+  });
   const which = hash(instanceIndex);
   leafMaterial.colorNode = mix(
     mix(vec3(0.62, 0.07, 0.03), vec3(0.9, 0.2, 0.05), which.mul(2).clamp(0, 1)),
@@ -228,7 +261,11 @@ export const createGarden = () => {
         clump.y + between(-0.28, 0.28) * clump.size,
         clump.z + Math.sin(angle) * out,
       );
-      placing.rotation.set(between(-0.6, 0.6), chance() * 6, between(-0.6, 0.6));
+      placing.rotation.set(
+        between(-0.6, 0.6),
+        chance() * 6,
+        between(-0.6, 0.6),
+      );
       placing.scale.setScalar(between(0.55, 1.1));
       placing.updateMatrix();
       leaves.setMatrixAt(index, placing.matrix);

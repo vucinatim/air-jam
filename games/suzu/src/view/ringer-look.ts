@@ -1,14 +1,5 @@
 import { look } from "@air-jam/engine/three";
 import {
-  DoubleSide,
-  Group,
-  Mesh,
-  MeshBasicNodeMaterial,
-  MeshStandardNodeMaterial,
-  RingGeometry,
-  Vector3,
-} from "three/webgpu";
-import {
   atan,
   float,
   mx_noise_float,
@@ -17,19 +8,22 @@ import {
   uniform,
   vec2,
 } from "three/tsl";
+import {
+  DoubleSide,
+  Group,
+  Mesh,
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
+  RingGeometry,
+  Vector3,
+} from "three/webgpu";
 import { actAge } from "../game/ringer";
 import { DASH, STRIKE } from "../game/tuning";
 import { Hurt, RingerBody } from "../game/world";
-import {
-  approach,
-  approachAngle,
-  clamp01,
-  easeOut,
-  Spring,
-} from "./motion";
+import { approach, approachAngle, clamp01, easeOut, Spring } from "./motion";
 import { seatColors } from "./palette";
 import { Ribbon } from "./ribbon";
-import { createRingerBody } from "./ringer-body";
+import { createRingerBody, HAT_HEIGHT } from "./ringer-body";
 import type { Scenery } from "./scenery";
 
 const SCARF_POINTS = 9;
@@ -65,9 +59,7 @@ const createStroke = (color: string) => {
     .add(0.5);
   const tail = smoothstep(progress.sub(0.85), progress, along);
   const front = float(1).sub(smoothstep(progress.sub(0.02), progress, along));
-  const edge = smoothstep(0, 0.35, across).mul(
-    smoothstep(1, 0.88, across),
-  );
+  const edge = smoothstep(0, 0.35, across).mul(smoothstep(1, 0.88, across));
   material.opacityNode = smoothstep(
     float(1).sub(tail).mul(0.85),
     float(1).sub(tail).mul(0.85).add(0.22),
@@ -132,9 +124,9 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
 
     return {
       object,
-      frame({ body: { position, velocity }, ringer }, { dt, time, world }) {
-        const age = actAge(ringer, world.tick);
-        const held = world.tick < ringer.heldUntil;
+      frame({ body: { position, velocity, moment }, ringer }, { dt, time }) {
+        const age = actAge(ringer, moment);
+        const held = moment < ringer.heldUntil;
         const began = ringer.act !== act || ringer.since !== since;
         if (began && ringer.act === "strike" && act !== "strike")
           swingSide = -swingSide;
@@ -169,8 +161,8 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
           wide * (1 - pull * 0.3),
         );
         if (held) {
-          stretch.position.x += Math.sin(world.tick * 2.4) * 0.05;
-          stretch.position.z += Math.cos(world.tick * 3.1) * 0.05;
+          stretch.position.x += Math.sin(moment * 2.4) * 0.05;
+          stretch.position.z += Math.cos(moment * 3.1) * 0.05;
         }
 
         const pushX = dt > 0 ? (velocity.x - speedBefore.x) / dt : 0;
@@ -189,7 +181,13 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         tilt.rotation.z = -tiltX.frame(dt, leanX);
         tilt.rotation.x = tiltZ.frame(dt, leanY);
 
-        yaw = approachAngle(yaw, -ringer.facing, 30, dt);
+        // Beaten, a ringer turns so as to fall back into the field, never over its edge.
+        yaw = approachAngle(
+          yaw,
+          out ? -Math.atan2(position.y, position.x) : -ringer.facing,
+          out ? 12 : 30,
+          dt,
+        );
         const angle = striking ? swingAngle(age) : 0;
         body.root.rotation.y = yaw + (striking ? angle * 0.16 * swingSide : 0);
         body.root.rotation.z = approach(
@@ -229,7 +227,7 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
           sleeve.position.set(
             Math.cos(swingYaw) * 0.12 + 0.04,
             0.62,
-            side * 0.19 - Math.sin(swingYaw) * 0.1,
+            side * 0.26 - Math.sin(swingYaw) * 0.1,
           );
           sleeve.rotation.set(0, swingYaw, Math.PI / 2 - 0.3, "YZX");
         });
@@ -247,14 +245,19 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         body.head.rotation.x = -tilt.rotation.x * 0.5;
         body.hat.rotation.x = Math.sin(gait) * 0.05 * running;
         body.hat.position.y =
-          1.06 + (tall.value - 1) * 0.5 + (dashing ? 0.02 : 0);
+          HAT_HEIGHT + (tall.value - 1) * 0.5 + (dashing ? 0.02 : 0);
 
         blink -= dt;
         if (blink < -0.11) blink = 1.5 + Math.random() * 3;
         const shut = act === "stagger" || out || blink < 0;
-        body.eyes.scale.y = approach(body.eyes.scale.y, shut ? 0.14 : 1, 45, dt);
+        body.eyes.scale.y = approach(
+          body.eyes.scale.y,
+          shut ? 0.14 : 1,
+          45,
+          dt,
+        );
         flash = held ? flash : Math.max(0, flash - dt * 7);
-        body.flash(flash * 0.85);
+        body.flash(flash * 0.4);
 
         if (striking && age >= STRIKE.from - 1) strokeAge = 0;
         else strokeAge += dt;
@@ -269,7 +272,10 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         stroke.strength.value = 0.85 * clamp01(1 - strokeAge / 0.13);
         stroke.object.visible = stroke.strength.value > 0.01;
 
-        if (!settled || Math.hypot(position.x - last.x, position.y - last.y) > 3) {
+        if (
+          !settled ||
+          Math.hypot(position.x - last.x, position.y - last.y) > 3
+        ) {
           for (let point = 0; point < SCARF_POINTS; point += 1)
             points.set([position.x, 0.8 - point * 0.05, position.y], point * 3);
           drift.fill(0);
@@ -302,9 +308,9 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
         last.y = position.y;
 
         neck.set(
-          position.x - Math.cos(ringer.facing) * 0.2,
-          0.79 + body.chest.position.y,
-          position.y - Math.sin(ringer.facing) * 0.2,
+          position.x - Math.cos(ringer.facing) * 0.3,
+          0.95 + body.chest.position.y,
+          position.y - Math.sin(ringer.facing) * 0.3,
         );
         points.set([neck.x, neck.y, neck.z], 0);
         const still = Math.exp(-dt * 7);
@@ -328,10 +334,7 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
           points[at + 2] = points[at - 1] + z * fit;
           if (dt > 0)
             for (let axis = 0; axis < 3; axis += 1)
-              drift[at + axis] = limit(
-                (points[at + axis] - was[axis]) / dt,
-                9,
-              );
+              drift[at + axis] = limit((points[at + axis] - was[axis]) / dt, 9);
         }
         scarf.shape(points, (along) => 0.085 + along * 0.045);
       },

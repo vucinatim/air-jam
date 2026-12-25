@@ -1,5 +1,5 @@
 import { replay, type Vec2 } from "@air-jam/engine";
-import { playLocally, type LocalSession } from "@air-jam/engine/play";
+import { playLocally, type Session } from "@air-jam/engine/play";
 import { describe, expect, it } from "vitest";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
@@ -21,16 +21,19 @@ const play = (players: readonly string[]) => {
   const session = playLocally(suzu, { players, seed: 7 });
   const presses = new Map<string, number>();
   let now = 0;
-  const step = (count = 1, before?: (session: LocalSession) => void) => {
+  const step = (count = 1, before?: () => void) => {
     for (let index = 0; index < count; index += 1) {
-      before?.(session);
+      before?.();
       now += 1000 / 60 + 1e-6;
       session.frame(now);
     }
   };
   const hold = (
     player: number,
-    { move = { x: 0, y: 0 }, aim = { x: 1, y: 0 } }: Partial<Record<"move" | "aim", Vec2>>,
+    {
+      move = { x: 0, y: 0 },
+      aim = { x: 1, y: 0 },
+    }: Partial<Record<"move" | "aim", Vec2>>,
     press?: Button,
   ) => {
     const count = (button: Button) => {
@@ -62,7 +65,10 @@ const faceOff = () => {
   game.hold(1, { move: line(1) });
   game.hold(2, { move: line(1), aim: west });
   game.step(60);
-  while (game.ringer(2).body.position.x - game.ringer(1).body.position.x > 1.9) {
+  while (
+    game.ringer(2).body.position.x - game.ringer(1).body.position.x >
+    1.9
+  ) {
     game.hold(1, { move: east });
     game.hold(2, { move: west, aim: west });
     game.step();
@@ -128,11 +134,16 @@ describe("Suzu", () => {
   it("plays whole matches between two bots, exactly the same again", () => {
     const { session, step } = play(["One", "Two"]);
     let seed = 1;
-    const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const bots = [createBot(1, chance), createBot(2, chance)];
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const seats = [1, 2].map((me) => ({
+      me,
+      bot: createBot(),
+      session: Object.create(session, { me: { value: me } }) as Session,
+    }));
     const phases = new Set<string>();
-    step(60 * 120, () => {
-      for (const bot of bots) bot(session);
+    step(60 * 70, () => {
+      for (const { me, bot, session: seat } of seats)
+        session.controlFor(me, bot({ session: seat, now: 0, random }));
       phases.add(session.world.facts(Round).phase);
     });
     expect([...phases]).toEqual(

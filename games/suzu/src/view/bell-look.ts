@@ -1,5 +1,21 @@
 import { look } from "@air-jam/engine/three";
 import {
+  abs,
+  float,
+  length,
+  max,
+  mix,
+  mx_noise_float,
+  normalView,
+  positionLocal,
+  positionViewDirection,
+  smoothstep,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+} from "three/tsl";
+import {
   Color,
   Group,
   Mesh,
@@ -11,22 +27,6 @@ import {
   TorusGeometry,
   Vector3,
 } from "three/webgpu";
-import {
-  abs,
-  float,
-  length,
-  max,
-  mx_noise_float,
-  normalView,
-  positionLocal,
-  positionViewDirection,
-  smoothstep,
-  mix,
-  uniform,
-  uv,
-  vec2,
-  vec3,
-} from "three/tsl";
 import { BELL } from "../game/tuning";
 import { BellBody, Rang, Smashed } from "../game/world";
 import { approach, clamp01, Spring } from "./motion";
@@ -59,7 +59,7 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
     bronze.roughnessNode = mix(float(0.26), float(0.46), patina);
     bronze.emissiveNode = glowColor
       .mul(glow)
-      .mul(slit.mul(7).add(float(1).sub(facing).pow(2.2).mul(1.5)).add(0.1));
+      .mul(slit.mul(14).add(float(1).sub(facing).pow(1.7).mul(3.2)).add(0.38));
 
     const shell = new Group();
     const ball = new Mesh(new SphereGeometry(BELL.radius, 56, 40), bronze);
@@ -79,14 +79,14 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
       transparent: true,
       depthWrite: false,
     });
-    trailMaterial.colorNode = glowColor.mul(1.25);
+    trailMaterial.colorNode = glowColor.mul(1.5);
     trailMaterial.opacityNode = float(1)
       .sub(uv().x)
       .pow(1.6)
       .mul(smoothstep(0, 0.25, uv().y))
       .mul(smoothstep(1, 0.75, uv().y))
       .mul(glow.clamp(0, 1))
-      .mul(0.6);
+      .mul(0.72);
     const trail = new Ribbon(TRAIL_POINTS, trailMaterial);
     const points = new Float32Array(TRAIL_POINTS * 3);
     let trailStep = 0;
@@ -108,12 +108,12 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
 
     return {
       object,
-      frame({ body: { position, velocity }, bell }, { dt, world }) {
+      frame({ body: { position, velocity, moment }, bell }, { dt }) {
         const x = position.x - last.x;
         const y = position.y - last.y;
         const distance = settled ? Math.hypot(x, y) : 0;
         const speed = Math.hypot(velocity.x, velocity.y);
-        const held = world.tick < bell.heldUntil;
+        const held = moment < bell.heldUntil;
         if (distance > 1e-5) {
           axis.set(y / distance, 0, -x / distance);
           turn.setFromAxisAngle(axis, distance / BELL.radius);
@@ -144,8 +144,7 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
         last.y = position.y;
 
         const lit = bell.litBy !== null;
-        if (lit)
-          (glowColor.value as Color).set(seatColors(bell.litBy).light);
+        if (lit) (glowColor.value as Color).set(seatColors(bell.litBy).main);
         glow.value = approach(
           glow.value,
           lit ? 0.75 + bell.rally * 0.16 : 0,
@@ -161,9 +160,9 @@ export const bellLook = ({ sand, dust, stage }: Scenery) =>
         squash.scale.set(wide, tall, wide);
         const shiver = held ? 0.055 : 0;
         squash.position.set(
-          position.x + Math.sin(world.tick * 2.7) * shiver,
+          position.x + Math.sin(moment * 2.7) * shiver,
           BELL.radius * tall - 0.06 + bell.height,
-          position.y + Math.cos(world.tick * 3.3) * shiver,
+          position.y + Math.cos(moment * 3.3) * shiver,
         );
 
         const from = [position.x, 0.42, position.y];

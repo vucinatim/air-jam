@@ -1,5 +1,5 @@
-import { drawWorld } from "@air-jam/engine/three";
 import type { Session } from "@air-jam/engine/play";
+import { drawWorld } from "@air-jam/engine/three";
 import { Color } from "three/webgpu";
 import { ROUND } from "../game/tuning";
 import {
@@ -23,11 +23,7 @@ import type { Sound } from "./sound";
 import type { Stage } from "./stage";
 
 /** Puts a session on the stage. Call the result once per frame, after the session's own. */
-export const showSuzu = (
-  session: Session,
-  stage: Stage,
-  sound: Sound,
-) => {
+export const showSuzu = (session: Session, stage: Stage, sound: Sound) => {
   const sand = new Sand();
   const dust = new Dust();
   stage.scene.add(createGarden(), sand.mesh, dust.object);
@@ -73,7 +69,8 @@ export const showSuzu = (
     const round = world.facts(Round);
     if (round.phase === "ready") {
       const reach =
-        -12.5 + 25 * Math.min(1, (world.tick - round.since) / (ROUND.ready * 0.55));
+        -12.5 +
+        25 * Math.min(1, (world.tick - round.since) / (ROUND.ready * 0.55));
       if (reach < raked) raked = -13;
       if (reach > raked) sand.rake(raked, reach);
       raked = reach;

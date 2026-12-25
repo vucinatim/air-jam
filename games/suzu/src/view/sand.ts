@@ -1,22 +1,4 @@
 import {
-  BufferAttribute,
-  BufferGeometry,
-  DoubleSide,
-  DynamicDrawUsage,
-  HalfFloatType,
-  LinearFilter,
-  Mesh,
-  MeshBasicNodeMaterial,
-  MeshStandardNodeMaterial,
-  OrthographicCamera,
-  RenderTarget,
-  Scene,
-  Shape,
-  ShapeGeometry,
-  type Node,
-  type WebGPURenderer,
-} from "three/webgpu";
-import {
   abs,
   attribute,
   cos,
@@ -37,6 +19,24 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
+  DynamicDrawUsage,
+  HalfFloatType,
+  LinearFilter,
+  Mesh,
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
+  OrthographicCamera,
+  RenderTarget,
+  Scene,
+  Shape,
+  ShapeGeometry,
+  type Node,
+  type WebGPURenderer,
+} from "three/webgpu";
 import { FIELD, STONES } from "../game/garden";
 import { fieldOutline } from "./outline";
 import { COLORS } from "./palette";
@@ -298,7 +298,9 @@ const rakedHeight = Fn(([at]: [Node<"vec2">]) => {
   ).reduce((nearest, next) => min(nearest, next));
   const fromEdge = insideEdge(at);
   const lines = (along: Node<"float">) => {
-    const wave = cos(along.mul((Math.PI * 2) / spacing)).mul(0.5).add(0.5);
+    const wave = cos(along.mul((Math.PI * 2) / spacing))
+      .mul(0.5)
+      .add(0.5);
     return wave.mul(wave);
   };
   // Each pull of the rake runs softly over the one before.

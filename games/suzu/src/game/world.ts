@@ -10,6 +10,7 @@ import {
   int,
   oneOf,
   player,
+  position2,
   prefab,
   stick,
   vec2,
@@ -24,7 +25,12 @@ export const controls = defineAirJamInput({
   seed: button("pressed"),
 });
 
-export const Body = component("body", { position: vec2(), velocity: vec2() });
+export const Body = component("body", {
+  position: position2(),
+  velocity: vec2(),
+  /** The step this was last moved in: a picture holds bodies from several moments. */
+  moment: float(),
+});
 
 export const Ringer = component("ringer", {
   facing: angle(),

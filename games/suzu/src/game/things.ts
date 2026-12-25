@@ -11,6 +11,7 @@ export const roll = system(
   ({ self, world, emit, tick, dt }) => {
     const { body, bell } = self;
     const { position, velocity } = body;
+    body.moment = tick;
     if (bell.height > 0) {
       bell.falling += BELL.gravity * dt;
       bell.height = Math.max(0, bell.height - bell.falling * dt);
@@ -92,7 +93,10 @@ export const drift = system(
     )
       return end();
     const way = { x: before.x / SEED.speed, y: before.y / SEED.speed };
-    const near = (at: { readonly x: number; readonly y: number }, radius: number) =>
+    const near = (
+      at: { readonly x: number; readonly y: number },
+      radius: number,
+    ) =>
       Math.hypot(at.x - position.x, at.y - position.y) < radius + SEED.radius;
 
     for (const { id, body, ringer, owner } of seen.each(Body, Ringer)) {

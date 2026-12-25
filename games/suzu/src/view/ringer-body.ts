@@ -16,6 +16,8 @@ import {
 } from "three/webgpu";
 import { COLORS, type seatColors } from "./palette";
 
+export const HAT_HEIGHT = 1.27;
+
 const part = (
   geometry: BufferGeometry,
   material: Material,
@@ -51,12 +53,13 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
       [
         [0.0, 0.1],
         [0.4, 0.1],
-        [0.45, 0.14],
-        [0.43, 0.24],
-        [0.34, 0.46],
-        [0.27, 0.64],
-        [0.2, 0.78],
-        [0, 0.82],
+        [0.47, 0.14],
+        [0.45, 0.26],
+        [0.39, 0.48],
+        [0.36, 0.64],
+        [0.31, 0.78],
+        [0.2, 0.88],
+        [0, 0.92],
       ].map(([x, y]) => new Vector2(x, y)),
       36,
     ),
@@ -64,20 +67,25 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
   );
   const hem = part(new TorusGeometry(0.425, 0.045, 10, 40), deep, 0, 0.16);
   hem.rotation.x = Math.PI / 2;
-  const sash = part(new CylinderGeometry(0.325, 0.355, 0.12, 32), deep, 0, 0.47);
-  const knot = part(new SphereGeometry(0.085, 12, 10), deep, -0.33, 0.47);
+  const sash = part(
+    new CylinderGeometry(0.395, 0.415, 0.11, 32),
+    deep,
+    0,
+    0.47,
+  );
+  const knot = part(new SphereGeometry(0.1, 12, 10), deep, -0.41, 0.47);
 
   const head = new Group();
-  head.position.y = 0.92;
-  head.add(part(new SphereGeometry(0.25, 28, 22), skin));
+  head.position.y = 1.08;
+  head.add(part(new SphereGeometry(0.3, 28, 22), skin));
   const eyes = new Group();
   for (const side of [-1, 1]) {
-    const eye = part(new CapsuleGeometry(0.031, 0.05, 6, 10), ink);
-    eye.position.set(0.228, -0.005, side * 0.09);
+    const eye = part(new CapsuleGeometry(0.038, 0.062, 6, 10), ink);
+    eye.position.set(0.272, -0.02, side * 0.112);
     eye.castShadow = false;
     eyes.add(eye);
-    const cheek = part(new SphereGeometry(0.045, 10, 8), matte("#ef9f86"));
-    cheek.position.set(0.198, -0.075, side * 0.142);
+    const cheek = part(new SphereGeometry(0.056, 10, 8), matte("#ef9f86"));
+    cheek.position.set(0.234, -0.105, side * 0.17);
     cheek.scale.set(0.35, 0.6, 1);
     cheek.castShadow = false;
     head.add(cheek);
@@ -85,15 +93,15 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
   head.add(eyes);
 
   const hat = new Group();
-  hat.position.y = 1.06;
-  const brim = part(new ConeGeometry(0.56, 0.3, 48, 1, true), lacquer, 0, 0.12);
-  const rim = part(new TorusGeometry(0.555, 0.022, 8, 56), straw, 0, -0.03);
+  hat.position.y = HAT_HEIGHT;
+  const brim = part(new ConeGeometry(0.53, 0.3, 48, 1, true), lacquer, 0, 0.12);
+  const rim = part(new TorusGeometry(0.525, 0.022, 8, 56), straw, 0, -0.03);
   rim.rotation.x = Math.PI / 2;
   const crown = part(new ConeGeometry(0.235, 0.118, 36), straw, 0, 0.225);
   const button = part(new SphereGeometry(0.052, 12, 10), deep, 0, 0.292);
   hat.add(brim, rim, crown, button);
   hat.rotation.z = 0.3;
-  hat.position.x = -0.05;
+  hat.position.x = -0.07;
 
   /** Turns round the shoulders; the mallet reaches out along +x. */
   const swing = new Group();
@@ -127,11 +135,11 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
     block.add(band, face);
   }
   const hands = [0.3, 0.52].map((x) =>
-    part(new SphereGeometry(0.095, 14, 12), skin, x),
+    part(new SphereGeometry(0.115, 14, 12), skin, x),
   );
   swing.add(handle, block, ...hands);
   const sleeves = [-1, 1].map((side) => {
-    const sleeve = part(new ConeGeometry(0.135, 0.36, 16), cloth);
+    const sleeve = part(new ConeGeometry(0.17, 0.42, 16), cloth);
     sleeve.position.set(0.17, 0.62, side * 0.21);
     return sleeve;
   });
@@ -145,7 +153,7 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
   const chest = new Group();
   chest.add(robe, hem, sash, knot, head, hat, swing, ...sleeves);
   root.add(chest, ...feet);
-  root.scale.setScalar(1.14);
+  root.scale.setScalar(1.12);
 
   const flash = new Color("#fff4dc");
   const glowing = [cloth, deep, lacquer, straw, skin, wood];
@@ -174,4 +182,3 @@ export const createRingerBody = (colors: ReturnType<typeof seatColors>) => {
     },
   };
 };
-

@@ -29,11 +29,11 @@ import {
 type RingerEntity = With<typeof Body | typeof Ringer>;
 type Act = RingerEntity["ringer"]["act"];
 
-/** Steps the act has run, standing still while a blow freezes it. */
+/** Steps the act has run at a moment, standing still while a blow freezes it. */
 export const actAge = (
   { since, heldUntil }: { readonly since: number; readonly heldUntil: number },
-  tick: number,
-) => Math.max(tick, heldUntil) - since;
+  moment: number,
+) => Math.max(0, Math.max(moment, heldUntil) - since);
 
 const begin = (ringer: RingerEntity["ringer"], act: Act, tick: number) => {
   ringer.act = act;
@@ -75,8 +75,7 @@ export const strikeRinger = (
   const { ringer, body } = target;
   if (ringer.act === "out") return false;
   if (ringer.act === "dash") {
-    if (!ringer.landed)
-      emit(Slipped, { at: body.position, who: target.owner });
+    if (!ringer.landed) emit(Slipped, { at: body.position, who: target.owner });
     ringer.landed = true;
     return false;
   }
@@ -108,6 +107,7 @@ export const act = system(
     const { body, ringer, owner } = self;
     const { move, aim, strike, dash, seed } = input(controls);
     const { phase } = world.facts(Round);
+    body.moment = tick;
     const wanted = dash ? "dash" : strike ? "strike" : seed ? "seed" : null;
     if (wanted) {
       ringer.wants = wanted;
@@ -193,7 +193,8 @@ export const act = system(
         (ringer.act === "strike" ? STRIKE.walk : 1);
       const x = pushing > 0 ? (move.x / pushing) * pace : 0;
       const y = pushing > 0 ? (move.y / pushing) * pace : 0;
-      const gaining = x * body.velocity.x + y * body.velocity.y >= 0 && pace > 0;
+      const gaining =
+        x * body.velocity.x + y * body.velocity.y >= 0 && pace > 0;
       toward(
         body.velocity,
         x,
@@ -239,8 +240,7 @@ export const lean = system(
       body.position.x -= way.x * depth;
       body.position.y -= way.y * depth;
       const own = body.velocity.x * way.x + body.velocity.y * way.y;
-      const its =
-        bell.body.velocity.x * way.x + bell.body.velocity.y * way.y;
+      const its = bell.body.velocity.x * way.x + bell.body.velocity.y * way.y;
       if (own <= its) continue;
       if (ringer.act === "dash") {
         const given = Math.max(0, DASH.shove - its);
@@ -326,11 +326,13 @@ export const strike = system(
       emit(Burst, { at: body.position, by: sower });
     }
 
-    for (const { id, body, bell } of seen.each(Body, Bell)) {
-      if (bell.height > 1.5 || !inSwing(self, body.position, BELL.radius))
+    // Near a ringer the bell is drawn as it is now, so it is met as it is now.
+    for (const target of world.each(Body, Bell)) {
+      if (
+        target.bell.height > 1.5 ||
+        !inSwing(self, target.body.position, BELL.radius)
+      )
         continue;
-      const target = world.get(id, Body, Bell);
-      if (!target) continue;
       const { velocity } = target.body;
       const incoming = Math.hypot(velocity.x, velocity.y);
       target.bell.rally += 1;

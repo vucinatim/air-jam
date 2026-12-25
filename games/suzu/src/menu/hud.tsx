@@ -24,10 +24,7 @@ const Side = ({
     session.world.each(Ringer).find(({ owner }) => owner === player);
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
   const wins = useWatched(beat, () => mine()?.ringer.wins ?? 0);
-  const name = useWatched(
-    beat,
-    () => session.world.player(player)?.name ?? "",
-  );
+  const name = useWatched(beat, () => session.world.player(player)?.name ?? "");
   const colors = seatColors(player);
   const right = player % 2 === 0;
   return (
@@ -43,7 +40,7 @@ const Side = ({
           {count(ROUND.wins).map((index) => (
             <span
               key={index}
-              className="size-2.5 rounded-full border border-paper/70 transition-colors duration-300"
+              className="border-paper/70 size-2.5 rounded-full border transition-colors duration-300"
               style={{
                 backgroundColor: index < wins ? "var(--color-gold)" : undefined,
               }}
@@ -55,7 +52,7 @@ const Side = ({
         {count(RINGER.health).map((index) => (
           <span
             key={index}
-            className="h-3.5 w-9 overflow-hidden rounded-full bg-ink/45 ring-1 ring-paper/20"
+            className="bg-ink/45 ring-paper/20 h-3.5 w-9 overflow-hidden rounded-full ring-1"
           >
             <span
               className={`block size-full rounded-full transition duration-300 ease-out ${right ? "origin-right" : "origin-left"}`}
@@ -88,7 +85,7 @@ const Call = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
     <p
       key={line}
       role="status"
-      className="call absolute inset-x-0 top-[17%] text-center text-7xl text-ink"
+      className="call text-ink absolute inset-x-0 top-[25%] text-center text-7xl"
     >
       {line}
     </p>
@@ -112,7 +109,7 @@ export const Hud = ({ session, beat, alone, onQuiet }: HudProps) => {
   const link =
     "pointer-events-auto cursor-pointer rounded-full px-4 py-2 text-base text-paper/85 transition duration-150 hover:bg-ink/40 hover:text-paper active:scale-97 focus-visible:outline-2 focus-visible:outline-paper";
   return (
-    <main className="pointer-events-none fixed inset-0 p-6 font-suzu text-paper text-shadow-sm">
+    <main className="font-suzu text-paper pointer-events-none fixed inset-0 p-6 text-shadow-sm">
       <div className="flex items-start justify-between">
         <Side session={session} beat={beat} player={1} />
         {!alone && <Side session={session} beat={beat} player={2} />}
@@ -123,11 +120,11 @@ export const Hud = ({ session, beat, alone, onQuiet }: HudProps) => {
           {alone ? "Fight the bot" : "Practise alone"}
         </a>
         <ul
-          className={`flex gap-6 transition-opacity duration-700 ${known ? "opacity-0" : ""}`}
+          className={`bg-ink/55 flex gap-6 rounded-full px-5 py-2 transition-opacity duration-700 ${known ? "opacity-0" : ""}`}
         >
           {KEYS.map(([key, does]) => (
             <li key={key} className="flex items-baseline gap-2">
-              <kbd className="rounded-md bg-ink/50 px-2 py-0.5 font-suzu text-sm">
+              <kbd className="bg-paper/20 font-suzu rounded-md px-2 py-0.5 text-sm">
                 {key}
               </kbd>
               <span className="text-base">{does}</span>

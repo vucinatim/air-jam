@@ -1,4 +1,4 @@
-import { playLocally } from "@air-jam/engine/play";
+import { playLocally, type Session } from "@air-jam/engine/play";
 import { createRoot } from "react-dom/client";
 import { createBot } from "./game/bot";
 import { suzu } from "./game/game";
@@ -11,12 +11,16 @@ import { createSound } from "./view/sound";
 import { createStage } from "./view/stage";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#garden")!;
-const alone = new URLSearchParams(location.search).has("alone");
+const asked = new URLSearchParams(location.search);
+const alone = asked.has("alone");
+const watching = asked.has("watch");
 const session = playLocally(suzu, {
   players: alone ? ["You"] : ["You", "Bot"],
   seed: Date.now() >>> 0,
 });
-const bot = createBot(2, Math.random);
+const bot = createBot();
+const stand = createBot();
+const rival: Session = Object.create(session, { me: { value: 2 } });
 
 const stage = await createStage(canvas);
 const hands = createHands(canvas, stage);
@@ -31,7 +35,9 @@ let last = performance.now();
 const show = (now: number) => {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
-  if (!alone) bot(session);
+  if (watching) session.control(stand({ session, now, random: Math.random }));
+  if (!alone)
+    session.controlFor(2, bot({ session: rival, now, random: Math.random }));
   session.frame(now);
   draw(dt);
   beat.tell();
@@ -40,7 +46,7 @@ let running = true;
 const frame = (now: number) => {
   if (!running) return;
   requestAnimationFrame(frame);
-  hands.drive(session);
+  if (!watching) hands.drive(session);
   show(now);
 };
 requestAnimationFrame(frame);
