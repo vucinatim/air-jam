@@ -14,12 +14,35 @@ export interface Seat {
   readonly practice: Practice | null;
 }
 
+const ROOM_LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
+const ROOM_LENGTH = 10;
+
+const newRoom = () => {
+  let room = "";
+  while (room.length < ROOM_LENGTH) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    // The bytes left over would make the first letters likelier.
+    if (byte < 256 - (256 % ROOM_LETTERS.length))
+      room += ROOM_LETTERS[byte % ROOM_LETTERS.length];
+  }
+  return room;
+};
+
+/** The room in the address, or a new one put there, so the address is the invitation. */
+const roomOf = (asked: string | null) => {
+  if (asked && /^[a-z0-9]{10}$/.test(asked)) return asked;
+  const room = newRoom();
+  history.replaceState(null, "", `?friend=${room}`);
+  return room;
+};
+
 /** Kept by the tab, so a reloaded page finds its ringer again and a second tab gets another. */
-const seatKey = () => {
-  const kept = sessionStorage.getItem("suzu-seat");
+const seatKey = (room: string) => {
+  const place = `suzu-seat-${room}`;
+  const kept = sessionStorage.getItem(place);
   if (kept) return kept;
   const made = newSeatKey();
-  sessionStorage.setItem("suzu-seat", made);
+  sessionStorage.setItem(place, made);
   return made;
 };
 
@@ -27,16 +50,18 @@ const seatKey = () => {
 export const takeSeat = (): Seat => {
   const asked = new URLSearchParams(location.search);
   const seed = Date.now() >>> 0;
-  if (asked.has("friend"))
+  if (asked.has("friend")) {
+    const room = roomOf(asked.get("friend"));
     return {
       way: "friend",
       session: joinMatch(
         suzu,
-        `${location.origin.replace(/^http/, "ws")}/match`,
-        { name: "Ringer", seat: seatKey() },
+        `${location.origin.replace(/^http/, "ws")}/match/${room}`,
+        { name: "Ringer", seat: seatKey(room) },
       ),
       practice: null,
     };
+  }
   if (asked.has("alone"))
     return {
       way: "alone",

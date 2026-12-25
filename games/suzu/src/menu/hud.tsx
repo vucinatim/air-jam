@@ -140,6 +140,27 @@ const troubleOf = (status: SessionStatus): string | null => {
   }
 };
 
+/** The address of this very page is what a friend needs. */
+const Invitation = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
+  const [copied, setCopied] = useState(false);
+  const alone = useWatched(beat, () => session.world.players.length < 2);
+  if (!alone) return null;
+  return (
+    <button
+      type="button"
+      className="rise bg-ink text-paper hover:bg-ink/85 focus-visible:outline-ink pointer-events-auto absolute inset-x-0 top-[38%] mx-auto w-fit cursor-pointer rounded-full px-6 py-3 text-lg transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-97"
+      onClick={(event) => {
+        event.currentTarget.blur();
+        void navigator.clipboard
+          .writeText(`${location.origin}${location.pathname}${location.search}`)
+          .then(() => setCopied(true));
+      }}
+    >
+      {copied ? "Copied. Send it to your friend" : "Copy the link for a friend"}
+    </button>
+  );
+};
+
 export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
   const [quiet, setQuiet] = useState(false);
   const [spoiling, setSpoiling] = useState(false);
@@ -165,6 +186,7 @@ export const Hud = ({ session, beat, way, practice, onQuiet }: HudProps) => {
           ))}
       </div>
       <Call session={session} beat={beat} way={way} />
+      {way === "friend" && <Invitation session={session} beat={beat} />}
       <footer className="absolute inset-x-6 bottom-5 flex items-center justify-between gap-4">
         <nav className={`flex items-center gap-1 ${spoiling ? "hidden" : ""}`}>
           {WAYS.filter((one) => one.way !== way).map(({ href, says }) => (
