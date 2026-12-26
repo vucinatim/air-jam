@@ -1,6 +1,4 @@
 import crossSpawn from "cross-spawn";
-import { rm } from "node:fs/promises";
-import path from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { dependencyInstallObservationSchema } from "./dependency-install-contract.js";
@@ -17,8 +15,32 @@ const eventSchema = z.object({
   script: z.string().optional(),
 });
 
-/** What pnpm reports as work gets done; its retries and warnings are not movement. */
+/**
+ * Runs inside pnpm and reports the bytes it receives: pnpm itself says nothing
+ * while an ordinary package downloads, which on a slow line takes minutes.
+ */
+const RECEIVED_BYTES_REPORTER = `--import=data:text/javascript,${encodeURIComponent(`
+import channel from "node:diagnostics_channel";
+import { isMainThread } from "node:worker_threads";
+if (isMainThread) {
+  // Install scripts inherit pnpm's environment, not this reporter.
+  process.env.NODE_OPTIONS = process.env.NODE_OPTIONS.split(" ").filter((option) => !option.startsWith("--import=data:text/javascript,")).join(" ");
+  const sockets = new Set();
+  channel.subscribe("net.client.socket", ({ socket }) => sockets.add(socket));
+  let reported = 0;
+  setInterval(() => {
+    let received = 0;
+    for (const socket of sockets) received += socket.bytesRead;
+    if (received === reported) return;
+    reported = received;
+    process.stdout.write(JSON.stringify({ name: "airjam:received" }) + "\\n");
+  }, 1000).unref();
+}
+`)}`;
+
+/** Reports of work getting done; pnpm's retries and warnings are not movement. */
 const movingEvents = new Set([
+  "airjam:received",
   "pnpm:progress",
   "pnpm:fetching-progress",
   "pnpm:stage",
@@ -26,7 +48,6 @@ const movingEvents = new Set([
   "pnpm:lifecycle",
 ]);
 
-/** pnpm reports nothing while one ordinary download runs, so this outlasts a large one on a slow line. */
 const STANDSTILL_LIMIT_MS = 120_000;
 
 export interface DependencyInstallProgress {
@@ -136,6 +157,8 @@ export class DependencyInstallObservation {
 /**
  * Workspace preparation, explicit upgrades and pinned tests share one installer.
  * It ends an install that stands still; callers wait for it instead of adding a limit of their own.
+ * What a failed install leaves behind is the caller's: pnpm goes on from it, and only the caller
+ * knows whether a tree that worked was there before.
  */
 export async function installDependencies(
   directory: string,
@@ -171,6 +194,12 @@ export async function installDependencies(
     {
       cwd: directory,
       stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, RECEIVED_BYTES_REPORTER]
+          .filter(Boolean)
+          .join(" "),
+      },
       signal,
       killSignal: "SIGKILL",
     },
@@ -227,10 +256,6 @@ export async function installDependencies(
           { cause: error },
         )
       : error;
-    await rm(path.join(directory, "node_modules"), {
-      recursive: true,
-      force: true,
-    });
     throw failure;
   } finally {
     clearTimeout(standstillTimer);
