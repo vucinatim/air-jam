@@ -78,6 +78,13 @@ await installDependencies(projectDirectory, {
 });
 ```
 
+An install may take as long as it needs while anything moves, down to the bytes
+of one download, and ends with an error once nothing has for two minutes. A
+failed install leaves its unfinished `node_modules` for you to continue or
+remove. `onProgress` receives
+`{ packages, ready }` as it moves. Wait for the call instead of adding a
+deadline; `signal` is for cancelling.
+
 The returned observation reports actual import methods (`copy` or `clone`).
 Hardlinks remain rejected because workspace writes must not mutate the store.
 
