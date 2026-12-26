@@ -14,6 +14,8 @@ pnpm --filter suzu feel     # plays bots over pretend networks and finds jumps
 
 - `?` fights the bot over a line you can spoil with Connection.
 - `?friend` joins the served match, `?alone` leaves you with the bell and the sand.
+- `patience=old` beside either waits longer for late deliveries, as Suzu did at first,
+  to feel the difference: `?friend&patience=old`.
 - `?watch` lets a bot play your seat, and `?webgl` draws without WebGPU.
 
 `src/game` holds the rules and knows nothing of drawing; every number that decides

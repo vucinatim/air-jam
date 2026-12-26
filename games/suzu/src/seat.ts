@@ -32,11 +32,19 @@ const newRoom = () => {
 };
 
 /** The room in the address, or a new one put there, so the address is the invitation. */
-const roomOf = (asked: string | null) => {
-  if (asked && /^[a-z0-9]{10}$/.test(asked)) return asked;
+const roomOf = (asked: URLSearchParams) => {
+  const given = asked.get("friend");
+  if (given && /^[a-z0-9]{10}$/.test(given)) return given;
   const room = newRoom();
-  history.replaceState(null, "", `?friend=${room}`);
+  asked.set("friend", room);
+  history.replaceState(null, "", `?${asked}`);
   return room;
+};
+
+/** `?patience=old` waits for a late line as Suzu did at first, to feel the difference. */
+const waitAsBefore = (covers: Practice["covers"]) => {
+  covers.others = 0.9;
+  covers.own = 1;
 };
 
 /** Kept by the tab, so a reloaded page finds its ringer again and a second tab gets another. */
@@ -53,13 +61,15 @@ const seatKey = (room: string) => {
 export const takeSeat = (): Seat => {
   const asked = new URLSearchParams(location.search);
   const seed = Date.now() >>> 0;
+  const asBefore = asked.get("patience") === "old";
   if (asked.has("friend")) {
-    const room = roomOf(asked.get("friend"));
+    const room = roomOf(asked);
     const session = joinMatch(
       suzu,
       `${location.origin.replace(/^http/, "ws")}/match/${room}`,
       { name: "Ringer", seat: seatKey(room) },
     );
+    if (asBefore) waitAsBefore(session.covers);
     return { way: "friend", session, practice: null, report: session.report };
   }
   if (asked.has("alone"))
@@ -74,6 +84,7 @@ export const takeSeat = (): Seat => {
     network: networkOf(FIRST_LINE),
     seed,
   });
+  if (asBefore) waitAsBefore(practice.covers);
   const { session, report } = practice;
   return { way: "bot", session, practice, report };
 };
