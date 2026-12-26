@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Link } from "../net/link";
 
 /** An open connection to whoever decides the match. */
@@ -7,9 +8,18 @@ export interface Line extends Link {
   close(): void;
 }
 
+/** Why a match let go of a line, told in words where the line itself carries no reason. */
+export const goodbyeSchema = z.object({
+  code: z.number().int(),
+  reason: z.string(),
+});
+export type Goodbye = z.infer<typeof goodbyeSchema>;
+
 /** What a page hears over its line, from the moment it is open. */
 export interface LineHearer {
   received(message: Uint8Array): void;
+  /** While still trying: the room is there, and nobody in it decides a match. */
+  waiting(): void;
   /** Told once, and nothing after it. The code is one of `closeCodes` when the match closed it. */
   closed(code: number, reason: string): void;
 }

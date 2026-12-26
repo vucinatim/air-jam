@@ -133,6 +133,7 @@ export class Client implements NetworkSession {
   /** Snapshots came since the last frame, and `pictureBefore` is how it stood without them. */
   private hasNews = false;
   private link: Link | null = null;
+  private nobodyDecides = false;
   private ended: SessionStatus | null = null;
   private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
@@ -229,6 +230,7 @@ export class Client implements NetworkSession {
 
   get status(): SessionStatus {
     if (this.ended) return this.ended;
+    if (this.nobodyDecides) return { phase: "waiting" };
     if (!this.header) return { phase: "joining" };
     return { phase: this.link ? "playing" : "reconnecting" };
   }
@@ -236,6 +238,7 @@ export class Client implements NetworkSession {
   /** Talks to the authority over a new connection from now on, or over none. */
   connect(link: Link | null): void {
     this.link = link;
+    this.nobodyDecides = false;
     // How late things came on the old one says nothing about the new.
     this.quickest = new RecentSamples(REMEMBER_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
@@ -277,6 +280,11 @@ export class Client implements NetworkSession {
   /** Whether this page's part in the match is over for good. */
   get hasEnded(): boolean {
     return this.ended !== null;
+  }
+
+  /** Whoever decides the match is not there; the next connection ends this. */
+  wait(): void {
+    this.nobodyDecides = true;
   }
 
   /** Nothing more will come, so nobody goes on waiting for an answer. */

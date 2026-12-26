@@ -304,6 +304,11 @@ export class Authority {
     return this.seats.get(player)?.report;
   }
 
+  /** How long the way to a player and back takes at best, or null before that is known. */
+  tripMs(player: PlayerId): number | null {
+    return this.seats.get(player)?.flight.quickestMs ?? null;
+  }
+
   /** Takes every step due by `now`, in milliseconds of the host's clock. */
   advance(now: number): void {
     if (this.startedAt !== null)

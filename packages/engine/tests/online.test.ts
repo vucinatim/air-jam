@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { defineGame, replay, type PlayerId } from "../src/index";
+import {
+  button,
+  component,
+  defineAirJamInput,
+  defineGame,
+  facts,
+  int,
+  prefab,
+  replay,
+  rule,
+  system,
+  type PlayerId,
+} from "../src/index";
 import {
   networkProfiles,
   practiceOnline,
@@ -18,6 +30,57 @@ import {
 } from "./ball-arena";
 
 const still: Bot = () => ({});
+
+/** A light comes on again and again, and whoever grabs first after it has it. */
+const grabbing = defineAirJamInput({ grab: button("pressed") });
+const Light = facts("light", {
+  shown: int(),
+  taken: int(),
+  first: int(),
+  second: int(),
+});
+const Hand = component("hand", { grabs: int() });
+const HandPrefab = prefab("hand", [Hand]);
+const race = defineGame({
+  name: "race",
+  input: grabbing,
+  world: [Light, Hand],
+  prefabs: [HandPrefab],
+  systems: [
+    rule("light", ({ world, tick }) => {
+      if (tick % 45 === 0) world.facts(Light).shown += 1;
+      for (const { id } of world.players)
+        if (!world.each(Hand).some(({ owner }) => owner === id))
+          world.spawn(HandPrefab, { owner: id });
+    }),
+    system("grab", [Hand], ({ self, input }) => {
+      if (input(grabbing).grab) self.hand.grabs += 1;
+    }),
+    rule("give", ({ world, random }) => {
+      const light = world.facts(Light);
+      const grabbed = world.each(Hand).filter(({ hand }) => hand.grabs > 0);
+      for (const { hand } of grabbed) hand.grabs = 0;
+      if (grabbed.length === 0 || light.taken === light.shown) return;
+      light.taken = light.shown;
+      const { owner } = grabbed[Math.floor(random() * grabbed.length)];
+      light[owner === 1 ? "first" : "second"] += 1;
+    }),
+  ],
+});
+const quickHand = (): Bot => {
+  let shown = 0;
+  let grabAt = Number.POSITIVE_INFINITY;
+  return ({ session, now, random }) => {
+    const light = session.world.facts(Light);
+    if (light.shown !== shown) {
+      shown = light.shown;
+      grabAt = now + 200 + random() * 100;
+    }
+    const grab = now >= grabAt;
+    if (grab) grabAt = Number.POSITIVE_INFINITY;
+    return { grab };
+  };
+};
 
 /** The largest change of a drawn step, frame to frame, by what was drawn. */
 const roughest = (network: NetworkProfile, seed: number) => {
@@ -289,6 +352,25 @@ describe("an online match", () => {
     expect(replay(ballArena, decided.recording()).world.hash()).toBe(
       decided.world.hash(),
     );
+  });
+
+  it("gives whoever's machine decides no head start in a fair match", () => {
+    const match = pretendMatch(race, {
+      bots: [quickHand(), quickHand()],
+      network: networkProfiles.far,
+      seed: 6,
+      decides: { player: 1, fair: true },
+    });
+    // The delay is taken on calmly, so it takes some seconds to be there.
+    match.play(8);
+    const { first, second } = match.authority.match.world.facts(Light);
+    match.play(24);
+    const light = match.authority.match.world.facts(Light);
+    const [one, other] = [light.first - first, light.second - second];
+    expect(one + other).toBeGreaterThan(25);
+    // Without it the other is never first.
+    expect(other / (one + other)).toBeGreaterThan(0.3);
+    expect(other / (one + other)).toBeLessThan(0.7);
   });
 
   it("knows a full line on a page that hitches or draws slowly", () => {

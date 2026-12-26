@@ -11,6 +11,7 @@ const FINAL_CODES: readonly number[] = [
   closeCodes.full,
   closeCodes.misbehaved,
   closeCodes.moved,
+  closeCodes.taken,
 ];
 
 /** Where a page plays: whom it reaches, and as whom. */
@@ -64,6 +65,7 @@ export const joinMatch = (
         // A page that can only be reloaded would keep a seat from somebody.
         if (client.hasEnded) line?.close();
       },
+      waiting: () => client.wait(),
       closed: (code, reason) => {
         line = null;
         client.connect(null);

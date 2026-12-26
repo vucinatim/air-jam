@@ -177,8 +177,50 @@ no longer `connected`.
 
 **Another way in.** `joinMatch` needs a place: a seat, and `reach`, which makes one
 attempt to reach whoever decides and gives back a `Line` (`@air-jam/engine/line`).
-`overWebSocket(url)` is one way. Whatever hands out rooms its own way, or connects two
-pages directly, brings its own place, and the game does not notice.
+`overWebSocket(url)` is one way. Whatever hands out rooms its own way brings its own
+place, and the game does not notice.
+
+## A player's own page decides
+
+Two friends need no server for their match. The page that made the invitation can
+decide it, in a worker of its own:
+
+```ts
+// match-worker.ts
+decideInWorker(arena); // from "@air-jam/engine/worker"
+
+// the page, everything else as above
+const room = directRoomInAddress(
+  () =>
+    new Worker(new URL("./match-worker.ts", import.meta.url), {
+      type: "module",
+    }),
+);
+```
+
+The site only introduces the pages to each other. After that they talk directly, from
+machine to machine, so each learns the other's internet address. Where the two
+networks do not allow it, or the browser does not, the room carries the match after
+six seconds, and the players notice only that the way is longer. A friend who comes
+while nobody decides finds the session `waiting`, and joins when the other page is
+there. When that page is loaded again, its match goes on from at most two seconds
+before; when it is closed, the match is over, because its secrets are on that machine
+alone.
+
+It is a worker because a hidden page's own timers run once a second. And the page
+holds a silent sound output open from the first click or key on: without sound Chrome
+counts a hidden page as background work, and its worker stutters too.
+
+The player whose page decides joins like anyone else, over a port into the worker. In
+a fair match, which is the default, that line is held back by as much as the others'
+take, up to a quarter of a second and following them calmly. Their own moves still answer at once, but they lose the
+head start they would have at whatever both see at the same time, and each sees the
+other's moves later by as much. `directRoomInAddress(start, { fair: false })` leaves
+it out.
+
+The rooms are `serveMeetings()` from `@air-jam/engine/node` on this machine, and on
+Cloudflare the class `MeetingObject` behind `meetInRoom(request, objects)`. It keeps
+nothing in memory, so a room in which nobody speaks costs nothing.
 
 ## The server
 

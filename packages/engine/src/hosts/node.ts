@@ -3,6 +3,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { Game } from "../game";
 import type { Authority } from "../net/authority";
 import { MAX_CLIENT_MESSAGE_BYTES } from "../net/messages";
+import { closeCodes } from "./hello";
+import { MAX_CARRIED_BYTES, Meeting, type MeetingPage } from "./meeting";
 import { MatchTable, type TableOptions } from "./table";
 
 /** How often to see whether someone came, while nobody is there. */
@@ -67,15 +69,16 @@ const run = (table: MatchTable, deserted?: () => void) => {
 
 const listen = async (
   { port = 0, host }: ServerOptions,
-  tableAt: (address: string) => MatchTable,
+  greet: (address: string, socket: WebSocket) => void,
+  maxPayload = MAX_CLIENT_MESSAGE_BYTES,
 ) => {
   const server = new WebSocketServer({
     port,
     host,
-    maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+    maxPayload,
     perMessageDeflate: false,
   });
-  server.on("connection", (socket, { url }) => seat(tableAt(url!), socket));
+  server.on("connection", (socket, { url }) => greet(url!, socket));
   await new Promise<void>((resolve, reject) => {
     server.once("listening", resolve);
     server.once("error", reject);
@@ -97,7 +100,9 @@ export const serveMatch = async (
   { port, host, ...options }: ServerOptions & { saved?: string } = {},
 ): Promise<MatchServer> => {
   const table = layTable(game, options);
-  const server = await listen({ port, host }, () => table);
+  const server = await listen({ port, host }, (_address, socket) =>
+    seat(table, socket),
+  );
   const stop = run(table);
   return {
     port: server.port,
@@ -127,7 +132,9 @@ export const serveMatches = async (
     matches.set(address, { table, stop });
     return table;
   };
-  const server = await listen({ port, host }, tableAt);
+  const server = await listen({ port, host }, (address, socket) =>
+    seat(tableAt(address), socket),
+  );
   return {
     port: server.port,
     close: () => {
@@ -135,4 +142,64 @@ export const serveMatches = async (
       return server.close();
     },
   };
+};
+
+/**
+ * Introduces pages to the one among them that decides their match, a room for
+ * each address they connect to.
+ */
+export const serveMeetings = async ({
+  port,
+  host,
+}: Pick<ServerOptions, "port" | "host"> = {}): Promise<MatchesServer> => {
+  const rooms = new Map<
+    string,
+    { pages: Set<MeetingPage>; meeting: Meeting }
+  >();
+  const roomAt = (address: string) => {
+    const there = rooms.get(address);
+    if (there) return there;
+    const pages = new Set<MeetingPage>();
+    const meeting = new Meeting(
+      () => pages,
+      { key: null },
+      () => crypto.getRandomValues(new Uint32Array(1))[0],
+    );
+    const room = { pages, meeting };
+    rooms.set(address, room);
+    return room;
+  };
+  return listen(
+    { port, host },
+    (address, socket) => {
+      const { pages, meeting } = roomAt(address);
+      const page: MeetingPage = {
+        role: null,
+        send: (message) => socket.send(message),
+        close: (code, reason) => socket.close(code, reason),
+      };
+      pages.add(page);
+      socket.on("message", (data: Buffer, binary) => {
+        try {
+          meeting.receive(
+            page,
+            binary ? new Uint8Array(data) : data.toString(),
+            now(),
+          );
+        } catch {
+          page.close(
+            closeCodes.misbehaved,
+            "That was not a message of this room.",
+          );
+        }
+      });
+      socket.on("close", () => {
+        pages.delete(page);
+        meeting.closed(page);
+      });
+      // A broken connection also closes, which is where it is dealt with.
+      socket.on("error", () => {});
+    },
+    MAX_CARRIED_BYTES * 2,
+  );
 };
