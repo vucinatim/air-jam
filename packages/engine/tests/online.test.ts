@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replay } from "../src/index";
+import { replay, type Vec2 } from "../src/index";
 import {
   networkProfiles,
   practiceOnline,
@@ -321,48 +321,79 @@ describe("an online match", () => {
     expect(report.poor).toBe(true);
   });
 
-  it("never walks on for long after the keys are let go, however the line fills and empties", () => {
+  it("stands still for good once the keys are let go on a full line, and answers the next ones", () => {
     const { good } = networkProfiles;
     const behind = (waitMs: number, bytesPerSecond = 60_000) => ({
       ...good,
       busy: { waitMs, bytesPerSecond },
     });
+    // Filled in bursts, more and more, and with little left over.
     const evening = [
-      (ms: number) => (ms % 3000 < 700 ? behind(900) : good),
-      (ms: number) => behind(1200 * (ms / 4500)),
+      (ms: number) => (ms % 1500 < 700 ? behind(900) : good),
+      (ms: number) => behind(Math.min(1500, ms / 2)),
       () => behind(300, 3000),
     ];
-    const restless: Bot = ({ now }) =>
-      now % 1500 < 700
-        ? { move: { x: Math.floor(now / 1500) % 2 ? 1 : -1, y: 0 } }
-        : {};
+    let held: ReturnType<Bot> = {};
     const match = pretendMatch(ballArena, {
-      bots: [restless, still],
+      bots: [() => held, still],
       network: good,
       seed: 4,
     });
-    const play = (ms: number, line: (ms: number) => NetworkProfile) => {
-      let walkedOnMs = 0;
-      let walked = 0;
-      for (let passed = 0; passed < ms; passed += 50) {
-        match.upload = line(passed);
-        match.play(0.05);
-        const { body } = match.authority.match.world
+    const { world: drawn } = match.clients.get(1)!;
+    /** Where the player's fighter stands: in the match, and on their own screen. */
+    const places = () =>
+      [match.authority.match.world, drawn].map((world) => {
+        const { body } = world
           .each(Body, Fighter)
           .find(({ owner }) => owner === 1)!;
-        if (Math.hypot(body.velocity.x, body.velocity.y) < 0.5) continue;
-        walked += 50;
-        const letGoMs = (match.now % 1500) - 700;
-        walkedOnMs = Math.max(walkedOnMs, letGoMs);
+        return { x: body.position.x, y: body.position.y };
+      });
+    const play = (
+      ms: number,
+      line: (ms: number) => NetworkProfile,
+      from = 0,
+    ) => {
+      const track = [places()];
+      for (let passed = 0; passed < ms; passed += 50) {
+        match.upload = line(from + passed);
+        match.play(0.05);
+        track.push(places());
       }
-      return { walkedOnMs, share: walked / ms };
+      return track;
     };
+    /** The furthest either was from where it ended. */
+    const moved = (track: Vec2[][]) =>
+      Math.max(
+        ...track.flatMap((sides) =>
+          sides.map(({ x, y }, side) => {
+            const end = track.at(-1)![side];
+            return Math.hypot(x - end.x, y - end.y);
+          }),
+        ),
+      );
+    match.play(1);
     for (const line of evening) {
-      expect(play(4500, line).walkedOnMs).toBeLessThan(700);
-      play(1200, () => good);
-      expect(match.clients.get(1)!.report.poor).toBe(false);
+      for (let turn = 0; turn < 4; turn += 1) {
+        const x = turn % 2 ? 1 : -1;
+        held = { move: { x, y: 0 }, aim: { x, y: 0 }, dash: turn > 1 };
+        const walk = play(700, line, turn * 700);
+        // Later on a full line may let nothing through.
+        if (turn === 0) expect(moved(walk)).toBeGreaterThan(1);
+      }
+      held = {};
+      const letGo = [...play(1000, line, 2800), ...play(5000, () => good)];
+      expect(moved(letGo.slice(2000 / 50))).toBeLessThan(0.1);
+
+      const way = places()[0].x > 0 ? -1 : 1;
+      held = { move: { x: way, y: 0 } };
+      const [from, ...answer] = play(500, () => good);
+      for (const side of [0, 1])
+        expect((answer.at(-1)![side].x - from[side].x) * way).toBeGreaterThan(
+          1.5,
+        );
+      held = {};
+      play(500, () => good);
     }
-    expect(play(1500, () => good).share).toBeGreaterThan(0.4);
   });
 
   it("does not take its own page standing still for a slow line", () => {
