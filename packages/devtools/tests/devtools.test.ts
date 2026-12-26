@@ -1112,11 +1112,13 @@ if (command === "topology") {
 
       answeredId = randomUUID();
       await expect(getRunningTopology({ cwd: root })).rejects.toThrow(
-        "does not answer",
+        `${origin} does not answer with this project's game id`,
       );
       game.close();
       game.closeAllConnections();
-      await expect(startDev({ cwd: root })).rejects.toThrow("does not answer");
+      await expect(startDev({ cwd: root })).rejects.toThrow(
+        `process ${process.pid} still runs, but nothing usable answers at ${origin}`,
+      );
     } finally {
       game.close();
       forget();

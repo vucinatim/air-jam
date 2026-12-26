@@ -28,7 +28,6 @@ import {
   readOwnPids,
   servesGame,
   writeDevRecord,
-  type LiveGame,
 } from "./live-dev.js";
 import { resolvePnpmExecutable } from "./package-manager.js";
 import {
@@ -539,19 +538,23 @@ const readManagedListeners = (
 ): Promise<PortListener[]> =>
   readPortListeners(ports, processFamilies([managed.pid]));
 
+/** What was found, with the one explanation every caller passes on. */
 type OwnGame =
   | { state: "running"; listeners: PortListener[] | null }
-  | { state: "silent" }
-  | { state: "unproven"; reasons: string[] };
+  | { state: "none" }
+  | { state: "silent" | "unproven"; problem: string };
 
-const toOwnGame = (
+const judgeOrigins = (
   reasons: Array<string | null>,
   listeners: PortListener[] | null,
 ): OwnGame => {
   const given = reasons.filter((reason) => reason !== null);
-  return given.length > 0
-    ? { state: "unproven", reasons: given }
-    : { state: "running", listeners };
+  return given.length === 0
+    ? { state: "running", listeners }
+    : {
+        state: "unproven",
+        problem: `Air Jam cannot show that all of this game's addresses belong to this project: ${given.join("; ")}. If an address is wrong, correct it where this project sets it, such as VITE_AIR_JAM_PUBLIC_HOST in .env.local, and start the game again.`,
+      };
 };
 
 /**
@@ -567,9 +570,17 @@ const findOwnGame = async (
   const pages = gamePages(topology);
   const game =
     topology.mode === "standalone-dev" ? readLiveDevTopology(folder) : null;
-  if (pages.length === 0 || (!game && !managed)) return { state: "silent" };
-  if (!(await Promise.all(pages.map(isReady))).every(Boolean))
-    return { state: "silent" };
+  const processId = game?.process.processId ?? managed?.pid;
+  if (pages.length === 0 || processId === undefined) return { state: "none" };
+  const ready = await Promise.all(pages.map(isReady));
+  const silent = pages
+    .filter((_page, index) => !ready[index])
+    .map((page) => new URL(page).origin + new URL(page).pathname);
+  if (silent.length > 0)
+    return {
+      state: "silent",
+      problem: `This project's game process ${processId} still runs, but nothing usable answers at ${silent.join(" and ")}. airjam.reset_local over MCP, or \`pnpm exec airjam reset local\`, ends it.`,
+    };
 
   const origins = [
     ...new Set(
@@ -579,7 +590,7 @@ const findOwnGame = async (
     ),
   ];
   if (game)
-    return toOwnGame(
+    return judgeOrigins(
       await Promise.all(
         origins.map(async (origin) =>
           (await servesGame(game, origin))
@@ -589,13 +600,13 @@ const findOwnGame = async (
       ),
       null,
     );
-  if (!managed) return { state: "silent" };
+  if (!managed) return { state: "none" };
 
   const ports = await Promise.all(origins.map(localPort));
   const listeners = await readManagedListeners(managed, [
     ...new Set([...ports.filter((port) => port !== null), ...managed.ports]),
   ]);
-  return toOwnGame(
+  return judgeOrigins(
     origins.map((origin, index) => {
       const port = ports[index];
       if (port === null)
@@ -611,9 +622,6 @@ const findOwnGame = async (
   );
 };
 
-const describeUnproven = (reasons: string[]): string =>
-  `Air Jam cannot show that all of this game's addresses belong to this project: ${reasons.join("; ")}.`;
-
 /** Returns the listeners it had to look up, if any, once the game runs. */
 const waitForOwnGame = async (
   topology: AirJamRuntimeTopology,
@@ -626,8 +634,7 @@ const waitForOwnGame = async (
     const game = await findOwnGame(topology, folder, managed);
     if (game.state === "running") return game.listeners;
     // One look may fall between two steps of a starting game.
-    if (game.state === "unproven" && wasUnproven)
-      throw new Error(describeUnproven(game.reasons));
+    if (game.state === "unproven" && wasUnproven) throw new Error(game.problem);
     wasUnproven = game.state === "unproven";
     await wait(500);
     if (!mayStillRun(managed.recorded[0]))
@@ -757,12 +764,6 @@ export const getTopology = async (
   options: GetTopologyOptions = {},
 ): Promise<AirJamRuntimeTopology> => (await resolveTopology(options)).topology;
 
-const describeSilentGame = (
-  { process: { processId } }: LiveGame,
-  topology: AirJamRuntimeTopology,
-): string =>
-  `This project's game process ${processId} still runs, but this project's game does not answer at ${gamePages(topology).join(" and ")}. airjam.reset_local over MCP, or \`pnpm exec airjam reset local\`, ends it.`;
-
 /** The addresses of this project's game while it runs; fails rather than naming someone else's. */
 export const getRunningTopology = async (
   options: GetTopologyOptions = {},
@@ -776,14 +777,11 @@ export const getRunningTopology = async (
     listOwnPids(await listProjectFolders(context), managed),
   );
   const advice = await adviseOn(context.rootDir, holders);
-  const silent = readLiveDevTopology(folder);
   throw new Error(
     [
-      silent
-        ? describeSilentGame(silent, topology)
-        : game.state === "unproven"
-          ? describeUnproven(game.reasons)
-          : `This project's game is not running at ${topology.urls.hostUrl ?? "its address"}. Start it with airjam.start_dev or \`pnpm run dev\`, or pass the full controllerJoinUrl of a room that is already open.`,
+      "problem" in game
+        ? game.problem
+        : `This project's game is not running at ${topology.urls.hostUrl ?? "its address"}. Start it with airjam.start_dev or \`pnpm run dev\`, or pass the full controllerJoinUrl of a room that is already open.`,
       ...(advice ? [advice] : []),
     ].join("\n"),
   );
@@ -818,13 +816,11 @@ export const startDev = async ({
       `Air Jam devtools already manages ${existingProcesses.length} running dev process(es) in ${context.rootDir}. Stop them first with airjam.stop_dev (\`pnpm exec airjam dev stop\`).`,
     );
   }
-  if ((await findOwnGame(topology, folder, null)).state === "running")
+  const running = await findOwnGame(topology, folder, null);
+  if (running.state === "running")
     return { process: null, reusedExistingProcess: true, topology };
-  const silent = readLiveDevTopology(folder);
-  if (silent)
-    throw new Error(
-      `Nothing was started. ${describeSilentGame(silent, topology)}`,
-    );
+  if ("problem" in running)
+    throw new Error(`Nothing was started. ${running.problem}`);
 
   const ports = await resolveStartPorts(context, topology);
   const { server } = readProjectPorts(context.rootDir);
