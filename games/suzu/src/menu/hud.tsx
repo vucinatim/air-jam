@@ -69,13 +69,13 @@ const LineBetween = ({
   report,
 }: Pick<HudProps, "session" | "beat" | "report">) => {
   const words = useWatched(beat, () => {
-    const { decidedBy, status, world } = session;
+    const { decidedBy, me, status, world } = session;
     if (decidedBy === null || status.phase !== "playing") return null;
-    if (report?.poor)
-      return "The connection between you is full. Your ringer waits until it clears";
-    return world.players.some(({ slow }) => slow)
-      ? "Slow connection between you"
-      : null;
+    const other = world.players.find(({ id }) => id !== decidedBy);
+    if (!other?.connected) return null;
+    if (me === other.id && report?.poor)
+      return "The line between you is full. Your ringer waits";
+    return other.slow ? "Slow connection between you" : null;
   });
   return (
     <div className="absolute inset-x-0 top-6 flex justify-center">
@@ -201,7 +201,7 @@ const troubleOf = (status: SessionStatus): string | null => {
     case "reconnecting":
       return "Connection lost. Coming back to your seat";
     case "waiting":
-      return "Your friend is away. You’ll play on as soon as they’re back";
+      return "Waiting for your friend to come back";
     case "refused":
       return `No seat here: ${status.reason}`;
     case "outdated":

@@ -456,7 +456,8 @@ export class Client implements NetworkSession {
           isFull: this.report.poor,
           struggles: this.struggles,
         });
-        this.report.slow = this.lineWatch.slow;
+        // Whoever decides the match has no line to it that could be slow.
+        this.report.slow = this.lineWatch.slow && this.me !== this.decidedBy;
       }
       this.draw(elapsedMs);
       this.playUpcoming(view);

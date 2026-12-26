@@ -479,7 +479,10 @@ describe("an online match", () => {
       match.play(8);
       for (const client of match.clients.values()) {
         expect(client.decidedBy).toBe(1);
-        expect(client.world.player(2)?.slow).toBe(true);
+        expect(client.world.players.map(({ slow }) => slow)).toEqual([
+          false,
+          true,
+        ]);
       }
       expect(start().match.clients.get(1)!.decidedBy).toBe(null);
     });
