@@ -3,7 +3,7 @@ import type {
   AirJamInput,
   AirJamInputState,
   AirJamVector,
-} from "../../core/input";
+} from "@air-jam/engine/input";
 import { seatIdFromNumber, seatNumberFromId, type SeatId } from "./seat-id";
 
 /**

@@ -1,6 +1,6 @@
+import { axis, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { afterEach, expect, it, vi } from "vitest";
 import { HostInput } from "../src/core/host-input";
-import { axis, defineAirJamInput, stick } from "../src/core/input";
 import type { ControllerLeasedControl } from "../src/protocol/leased-control";
 import {
   applyHostRuntimeLeasedControl,

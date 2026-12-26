@@ -1,3 +1,19 @@
+export {
+  agentValuesToInputState,
+  axis,
+  button,
+  defineAirJamInput,
+  stick,
+  type AirJamAxisControl,
+  type AirJamButtonControl,
+  type AirJamButtonMode,
+  type AirJamControl,
+  type AirJamInput,
+  type AirJamInputState,
+  type AirJamInputValues,
+  type AirJamStickControl,
+  type AirJamVector,
+} from "@air-jam/engine/input";
 export { createAirJamConfig, type AirJamConfig } from "./core/config";
 export {
   createConnectionStore,
@@ -28,22 +44,6 @@ export {
   type HostRuntimeFactory,
   type HostRuntimeOptions,
 } from "./core/host-runtime";
-export {
-  agentValuesToInputState,
-  axis,
-  button,
-  defineAirJamInput,
-  stick,
-  type AirJamAxisControl,
-  type AirJamButtonControl,
-  type AirJamButtonMode,
-  type AirJamControl,
-  type AirJamInput,
-  type AirJamInputState,
-  type AirJamInputValues,
-  type AirJamStickControl,
-  type AirJamVector,
-} from "./core/input";
 export {
   arrows,
   defineAirJamInputBindings,
@@ -114,6 +114,7 @@ export {
   type SimulationPace,
 } from "./core/simulation";
 
+export { airJamInputDescriptionSchema } from "@air-jam/engine/input";
 export {
   agentActionInput,
   type AirJamAgentActionCustomOptions,
@@ -153,7 +154,6 @@ export {
   describeAirJamGame,
   type AirJamGameDescription,
 } from "./core/game-description";
-export { airJamInputDescriptionSchema } from "./core/input";
 
 export {
   airJamAssetsSchema,

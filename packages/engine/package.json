@@ -1,0 +1,48 @@
+{
+  "name": "@air-jam/engine",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "private": true,
+  "description": "Air Jam's game engine: one world described as data, stepped the same way on a server, on every player's machine and without a screen",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vucinatim/air-jam.git",
+    "directory": "packages/engine"
+  },
+  "homepage": "https://github.com/vucinatim/air-jam#readme",
+  "bugs": {
+    "url": "https://github.com/vucinatim/air-jam/issues"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./input": "./src/input.ts",
+    "./play": "./src/play.ts",
+    "./net/authority": "./src/net/authority.ts",
+    "./net/client": "./src/net/client.ts",
+    "./testing": "./src/testing.ts",
+    "./join": "./src/hosts/join.ts",
+    "./node": "./src/hosts/node.ts",
+    "./durable-object": "./src/hosts/durable-object.ts"
+  },
+  "scripts": {
+    "feel": "tsx tools/feel.ts",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.hosts.json --noEmit && tsc -p tsconfig.workers.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.3",
+    "zod": "^4.2.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261007.1",
+    "@types/node": "^24.10.1",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.19.2",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

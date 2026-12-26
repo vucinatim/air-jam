@@ -1,10 +1,31 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
 import { defineConfig } from "tsup";
 
 const packageJson = JSON.parse(
   readFileSync(resolve(process.cwd(), "package.json"), "utf8"),
 ) as { version: string };
+
+/** The engine's sources are not shipped with the SDK, so its maps carry their text. */
+const embedUnshippedSources = () => {
+  const shipped = resolve(process.cwd(), "src") + sep;
+  for (const file of readdirSync("dist", { recursive: true }) as string[]) {
+    if (!file.endsWith(".map")) continue;
+    const mapPath = resolve("dist", file);
+    const map = JSON.parse(readFileSync(mapPath, "utf8")) as {
+      sources: string[];
+      sourcesContent?: (string | null)[];
+    };
+    const texts = map.sources.map((source) => {
+      const sourcePath = resolve(dirname(mapPath), source);
+      return sourcePath.startsWith(shipped)
+        ? null
+        : readFileSync(sourcePath, "utf8");
+    });
+    if (texts.some((text) => text !== null))
+      writeFileSync(mapPath, JSON.stringify({ ...map, sourcesContent: texts }));
+  }
+};
 
 export default defineConfig((options) => ({
   entry: [
@@ -34,7 +55,15 @@ export default defineConfig((options) => ({
     "src/core.ts",
   ],
   format: ["cjs", "esm"],
-  dts: true, // Generate declaration files
+  // The engine is not published yet, so the packages carry their part of it.
+  noExternal: [/^@air-jam\/engine/],
+  dts: {
+    compilerOptions: {
+      // Both sources are one program while the types are bundled.
+      rootDir: "..",
+      paths: { "@air-jam/engine/*": ["../engine/src/*"] },
+    },
+  },
   clean: !options.watch,
   sourcemap: true,
   esbuildOptions(options) {
@@ -45,6 +74,7 @@ export default defineConfig((options) => ({
   // Workspace consumers must not import a partially written bundle generation.
   // tsup calls this only after both JavaScript formats finish successfully.
   onSuccess: async () => {
+    embedUnshippedSources();
     console.log("AIR_JAM_SDK_BUILD_READY");
   },
   define: {

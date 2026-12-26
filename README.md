@@ -157,6 +157,7 @@ checks typed exports, agent helper execution and real standalone room traffic.
 games/              reference games and scaffold sources
 packages/
   sdk/              game framework and runtime contracts
+  engine/           the game engine being built for 1.0, not published yet
   server/           standalone realtime server
   cli/              project CLI, AI pack and development contracts
   mcp-server/       semantic agent tools

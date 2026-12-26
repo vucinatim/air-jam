@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
+import { button, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ControllerInput } from "../src/core/controller-input";
-import { button, defineAirJamInput, stick } from "../src/core/input";
 import {
   arrows,
   defineAirJamInputBindings,

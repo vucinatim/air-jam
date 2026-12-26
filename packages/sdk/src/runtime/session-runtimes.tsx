@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import type { ComponentType, JSX, ReactNode } from "react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AnyAirJamAgentContract } from "../agent/agent-contract";
@@ -7,7 +8,6 @@ import {
   HostSessionProvider,
   type AirJamProviderProps,
 } from "../context/session-providers";
-import type { AirJamInput } from "../core/input";
 import type { AirJamInputBindings } from "../core/input-bindings";
 import type { AttachableStore } from "../core/replicated-store";
 import type { AirJamSettings, SettingsValues } from "../core/settings";
