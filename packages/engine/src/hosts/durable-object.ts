@@ -1,6 +1,6 @@
 import type { Game } from "../game";
 import type { Authority } from "../net/authority";
-import { KEEP_SEAT_MS, MatchTable, type TableOptions } from "./table";
+import { MatchTable, type TableOptions } from "./table";
 
 /**
  * From the start of one save to the next. The platform gives no warning
@@ -16,12 +16,6 @@ const ROUNDS = 2;
 const LOOK_AFTER_ROOM_MS = 24 * 60 * 60 * 1000;
 /** Where a request entered Cloudflare's network, or an object runs in it. */
 const TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
-
-interface SavedMatch {
-  table: string;
-  /** When it was saved, which it is every few seconds while anyone is there. */
-  at: number;
-}
 
 const ask = async (
   object: DurableObjectStub,
@@ -147,16 +141,13 @@ export const matchObject = <Env>(
       return new Response(chosen ?? "");
     }
 
+    /** Every save puts it off, so nobody has been here for as long as seats wait. */
     async alarm(): Promise<void> {
       const { storage } = this.state;
       const chosen = await storage.get<string>(CHOSEN);
       if (chosen) return this.lookAfterRoom(chosen);
-      const saved = await storage.get<SavedMatch>(SAVED);
-      const now = Date.now();
-      const lastThere =
-        this.table && !this.table.empty ? now : (saved?.at ?? 0);
-      const forgetAt = lastThere + (options.keepSeatMs ?? KEEP_SEAT_MS);
-      if (now < forgetAt) return storage.setAlarm(forgetAt);
+      if (this.table && !this.table.empty)
+        return storage.setAlarm(Date.now() + this.table.keepSeatMs);
       this.table = null;
       await storage.deleteAll();
     }
@@ -176,13 +167,13 @@ export const matchObject = <Env>(
     }
 
     private async open(): Promise<MatchTable> {
-      const saved = await this.state.storage.get<SavedMatch>(SAVED);
+      const saved = await this.state.storage.get<string>(SAVED);
       return (this.table ??= new MatchTable(
         game,
         {
           onFault: (fault) => console.error(fault.message),
           ...options,
-          saved: saved?.table,
+          saved,
         },
         (numbers) => crypto.getRandomValues(numbers),
         Date.now(),
@@ -196,8 +187,11 @@ export const matchObject = <Env>(
       const { storage } = this.state;
       try {
         // Otherwise every message to the players would wait for the disk.
-        const saved: SavedMatch = { table: table.save(), at: now };
-        await storage.put(SAVED, saved, { allowUnconfirmed: true });
+        const soon = { allowUnconfirmed: true };
+        await Promise.all([
+          storage.put(SAVED, table.save(), soon),
+          storage.setAlarm(now + table.keepSeatMs, soon),
+        ]);
         await storage.sync();
         this.checkpoint = { tick, at: now };
       } catch (error) {
@@ -210,9 +204,6 @@ export const matchObject = <Env>(
     private run(): void {
       if (this.timer !== null) return;
       const table = this.table!;
-      void this.state.storage.setAlarm(Date.now() + table.keepSeatMs, {
-        allowUnconfirmed: true,
-      });
       const step = () => {
         const now = Date.now();
         table.advance(now);
