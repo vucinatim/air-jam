@@ -10,6 +10,8 @@ export type { AirJamPortHolder } from "./types.js";
 
 /** What a project's live records prove: processes, and the ports they were recorded with. */
 export type OwnProcesses = { pids: number[]; ports: number[] };
+/** What proves who holds a port: the process number, or null where the system tells none. */
+export type PortListener = Pick<AirJamPortHolder, "pid" | "ports" | "ours">;
 const NOTHING_OWN: OwnProcesses = { pids: [], ports: [] };
 
 const PORT_DEFAULTS = { VITE_PORT: 5173, AIR_JAM_SERVER_PORT: 4000 } as const;
@@ -149,54 +151,63 @@ export const readListenerCommands = (port: number): string[] => {
         .map((row) => row.command);
 };
 
-/** Names these processes: number, program and folder, as far as the system tells. */
-export const describeProcesses = (
-  processes: Map<number, Iterable<number>>,
-  ownPids: number[],
+/** Adds the program and folder a person needs to recognise each process. */
+export const describeListeners = (
+  listeners: PortListener[],
 ): AirJamPortHolder[] => {
-  const pids = [...processes.keys()];
-  if (pids.length === 0) return [];
-  const folders = readFolders(pids);
-  return pids.map((pid) => ({
+  const folders = readFolders(
+    listeners.flatMap(({ pid }) => (pid === null ? [] : [pid])),
+  );
+  return listeners.map(({ pid, ports, ours }) => ({
     pid,
-    ports: [...processes.get(pid)!].sort((left, right) => left - right),
-    program: readProgram(pid),
-    folder: folders.get(pid) ?? null,
-    ours: ownPids.includes(pid),
+    ports,
+    program: pid === null ? null : readProgram(pid),
+    folder: pid === null ? null : (folders.get(pid) ?? null),
+    ours,
   }));
 };
 
-const readHolders = async (
+const findListeners = async (
   ports: number[],
   own: OwnProcesses,
   isHeld: (port: number) => boolean | Promise<boolean>,
-): Promise<AirJamPortHolder[]> => {
-  const listeners = listListeners(ports);
-  const holders = describeProcesses(listeners, own.pids);
-  const named = new Set(holders.flatMap((holder) => holder.ports));
+): Promise<PortListener[]> => {
+  const listeners: PortListener[] = [...listListeners(ports)].map(
+    ([pid, held]) => ({
+      pid,
+      ports: [...held].sort((left, right) => left - right),
+      ours: own.pids.includes(pid),
+    }),
+  );
+  const named = new Set(listeners.flatMap((listener) => listener.ports));
   for (const port of ports)
     if (!named.has(port) && (await isHeld(port)))
-      holders.push({
+      listeners.push({
         pid: null,
         ports: [port],
-        program: null,
-        folder: null,
         ours: own.ports.includes(port),
       });
-  return holders;
+  return listeners;
 };
 
 /** Who listens on these ports now. Looks only, so a server that is starting is not disturbed. */
-export const readPortHolders = (
+export const readPortListeners = (
   ports: number[],
   own: OwnProcesses = NOTHING_OWN,
-): Promise<AirJamPortHolder[]> =>
-  readHolders(
+): Promise<PortListener[]> =>
+  findListeners(
     ports,
     own,
     async (port) =>
       (await answers(port, "127.0.0.1")) || (await answers(port, "::1")),
   );
+
+/** The same, named for a person to read. */
+export const readPortHolders = async (
+  ports: number[],
+  own?: OwnProcesses,
+): Promise<AirJamPortHolder[]> =>
+  describeListeners(await readPortListeners(ports, own));
 
 const findFreePort = async (from: number, except = 0): Promise<number> => {
   for (let port = from; port < 65_536; port += 1)
@@ -284,7 +295,9 @@ export const assertPortsFree = async ({
   const taken: number[] = [];
   for (const port of ports) if (!(await isPortFree(port))) taken.push(port);
   if (taken.length === 0) return;
-  const holders = await readHolders(taken, own, () => true);
+  const holders = describeListeners(
+    await findListeners(taken, own, () => true),
+  );
   throw new Error(
     `Nothing was started.\n${await explainPortHolders({ folder, holders, env })}`,
   );

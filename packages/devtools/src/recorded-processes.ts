@@ -30,25 +30,32 @@ export const recordProcess = (processId: number): RecordedProcess => ({
   boot: currentBoot(),
 });
 
-/** The numbers of a process and everything it has started; Windows tells only the first. */
-export const processTree = (rootId: number): number[] => {
-  if (process.platform === "win32") return [rootId];
-  const table = processTable();
-  const tree = [rootId];
+const withDescendants = (
+  processIds: number[],
+  table: ReturnType<typeof processTable>,
+): number[] => {
+  const tree = new Set(processIds);
+  // A Set also visits what is added while it is walked.
   for (const parent of tree)
     for (const row of table)
-      if (row.parentProcessId === parent && !tree.includes(row.processId))
-        tree.push(row.processId);
-  return tree;
+      if (row.parentProcessId === parent) tree.add(row.processId);
+  return [...tree];
 };
 
-/** A process we started detached, with its group and everything below it. */
-export const processFamily = (leaderId: number): number[] => {
-  if (process.platform === "win32") return [leaderId];
-  const group = processTable()
-    .filter((row) => row.groupId === leaderId)
+/** The numbers of a process and everything it has started; Windows tells only the first. */
+export const processTree = (rootId: number): number[] =>
+  process.platform === "win32"
+    ? [rootId]
+    : withDescendants([rootId], processTable());
+
+/** Processes we started detached, with their groups and everything below their leaders. */
+export const processFamilies = (leaderIds: number[]): number[] => {
+  if (process.platform === "win32" || leaderIds.length === 0) return leaderIds;
+  const table = processTable();
+  const groups = table
+    .filter((row) => leaderIds.includes(row.groupId))
     .map((row) => row.processId);
-  return [...new Set([...group, ...processTree(leaderId)])];
+  return [...new Set([...groups, ...withDescendants(leaderIds, table)])];
 };
 
 /** Whether any process holds this number, no matter whose. */

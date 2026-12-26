@@ -31,14 +31,16 @@ import {
 import { resolvePnpmExecutable } from "./package-manager.js";
 import {
   assertPortsFree,
-  describeProcesses,
+  describeListeners,
   explainPortHolders,
   readPortHolders,
+  readPortListeners,
   readProjectPorts,
   type OwnProcesses,
+  type PortListener,
 } from "./project-ports.js";
 import {
-  processFamily,
+  processFamilies,
   recordedProcessSchema,
   recordProcess,
   runningProcesses,
@@ -158,10 +160,14 @@ const listManagedProcesses = (rootDir: string): AirJamManagedDevProcess[] =>
     )
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
 
+const listManagedPids = (managed: AirJamManagedDevProcess[]): number[] =>
+  processFamilies(managed.filter(isManagedRunning).map(({ pid }) => pid));
+
 /** Every process this project's own records prove to be running for it. */
 const listOwnProcesses = (
   folders: string[],
   managed: AirJamManagedDevProcess[],
+  managedPids = listManagedPids(managed),
 ): OwnProcesses => {
   const recorded = folders.map(readOwnProcesses);
   const running = managed.filter(isManagedRunning);
@@ -171,7 +177,7 @@ const listOwnProcesses = (
       ...managed.flatMap((entry) =>
         runningProcesses(entry.recorded).map(({ processId }) => processId),
       ),
-      ...running.flatMap((entry) => processFamily(entry.pid)),
+      ...managedPids,
     ],
     ports: [...recorded, ...running].flatMap(({ ports }) => ports),
   };
@@ -541,34 +547,45 @@ const resolveStartPorts = (
   );
 };
 
-/** Whether the game at this address is this project's, by its own record or by who holds the port. */
-const isOwnGameRunning = async (
+const gamePorts = ({ urls }: AirJamRuntimeTopology): number[] =>
+  localPorts([urls.hostUrl, urls.controllerBaseUrl]);
+
+/** Who listens on these ports, marking what this managed process started. */
+const readManagedListeners = (
+  managed: AirJamManagedDevProcess,
+  ports: number[],
+): Promise<PortListener[]> =>
+  readPortListeners(ports, { pids: processFamilies([managed.pid]), ports });
+
+/** Whether this folder's own record says its game is running. */
+const isRecordedGame = (
   topology: AirJamRuntimeTopology,
   folder: string,
-  managed: AirJamManagedDevProcess | null,
-): Promise<boolean> => {
-  if (topology.mode === "standalone-dev" && readLiveDevTopology(folder))
-    return true;
-  if (!managed || !isManagedRunning(managed)) return false;
-  const ports = localPorts([
-    topology.urls.hostUrl,
-    topology.urls.controllerBaseUrl,
-  ]);
-  const holders = await readPortHolders(ports, {
-    pids: processFamily(managed.pid),
-    ports,
-  });
+): boolean =>
+  topology.mode === "standalone-dev" && readLiveDevTopology(folder) !== null;
+
+/** Whether only our processes listen where the game is expected. */
+const isServedByUs = (
+  topology: AirJamRuntimeTopology,
+  listeners: PortListener[],
+): boolean => {
+  const ports = gamePorts(topology);
+  const serving = listeners.filter((listener) =>
+    listener.ports.some((port) => ports.includes(port)),
+  );
   return (
-    (ports.length === 0 || holders.length > 0) &&
-    holders.every(({ ours }) => ours)
+    (ports.length === 0 || serving.length > 0) &&
+    serving.every(({ ours }) => ours)
   );
 };
 
+/** Returns who listens on the game's ports once it answers and is this project's. */
 const waitForOwnGame = async (
   topology: AirJamRuntimeTopology,
   folder: string,
   managed: AirJamManagedDevProcess,
-): Promise<void> => {
+): Promise<PortListener[]> => {
+  const ports = [...new Set([...gamePorts(topology), ...managed.ports])];
   const urls = [topology.urls.hostUrl, topology.urls.controllerBaseUrl].filter(
     (value) => value !== null,
   );
@@ -577,11 +594,11 @@ const waitForOwnGame = async (
     const statuses = await Promise.all(
       urls.map((targetUrl) => checkUrlReady(targetUrl, topology.secure)),
     );
-    if (
-      statuses.every(Boolean) &&
-      (await isOwnGameRunning(topology, folder, managed))
-    )
-      return;
+    if (statuses.every(Boolean)) {
+      const listeners = await readManagedListeners(managed, ports);
+      if (isRecordedGame(topology, folder) || isServedByUs(topology, listeners))
+        return listeners;
+    }
     await wait(500);
     if (!isManagedRunning(managed))
       throw new Error("Managed dev supervisor ended before it was ready.");
@@ -611,11 +628,15 @@ export const getDevStatus = async ({
   const folders = await listProjectFolders(context);
   const managed = listManagedProcesses(context.rootDir);
   const processes = managed.filter(isManagedRunning);
-  const managedPids = processes.flatMap((entry) => processFamily(entry.pid));
+  const managedPids = listManagedPids(managed);
   const knownPorts = listProjectPorts(folders, managed);
-  const unmanagedProcesses = (
-    await readPortHolders(knownPorts, listOwnProcesses(folders, managed))
-  ).filter(({ pid }) => pid === null || !managedPids.includes(pid));
+  const listeners = await readPortListeners(
+    knownPorts,
+    listOwnProcesses(folders, managed, managedPids),
+  );
+  const unmanagedProcesses = describeListeners(
+    listeners.filter(({ pid }) => pid === null || !managedPids.includes(pid)),
+  );
   const { getGameSessionBrokerStatus } =
     await import("./game-session-broker.js");
   return {
@@ -711,7 +732,14 @@ export const getRunningTopology = async (
   options: GetTopologyOptions = {},
 ): Promise<AirJamRuntimeTopology> => {
   const { context, folder, topology } = await resolveTopology(options);
-  if (await isOwnGameRunning(topology, folder, topology.process))
+  if (
+    isRecordedGame(topology, folder) ||
+    (topology.process &&
+      isServedByUs(
+        topology,
+        await readManagedListeners(topology.process, gamePorts(topology)),
+      ))
+  )
     return topology;
   const managed = listManagedProcesses(context.rootDir);
   const holders = await readPortHolders(
@@ -756,7 +784,7 @@ export const startDev = async ({
       `Air Jam devtools already manages ${existingProcesses.length} running dev process(es) in ${context.rootDir}. Stop them first with airjam.stop_dev (\`pnpm exec airjam dev stop\`).`,
     );
   }
-  if (await isOwnGameRunning(topology, folder, null))
+  if (isRecordedGame(topology, folder))
     return { process: null, reusedExistingProcess: true, topology };
 
   const ports = resolveStartPorts(context, topology);
@@ -849,7 +877,7 @@ export const startDev = async ({
 
   try {
     topology.process = managedProcess;
-    await Promise.race([
+    const listeners = await Promise.race([
       waitForOwnGame(topology, folder, managedProcess),
       childExited.then(({ code, signal }) => {
         throw new Error(
@@ -859,10 +887,6 @@ export const startDev = async ({
         );
       }),
     ]);
-    const listeners = await readPortHolders(ports, {
-      pids: processFamily(supervisor.processId),
-      ports: [],
-    });
     managedProcess.recorded.push(
       ...listeners.flatMap(({ pid, ours }) =>
         pid !== null && ours ? [recordProcess(pid)] : [],
@@ -942,15 +966,13 @@ export const resetLocalDev = async ({
     (folder) => readFolderProcesses(folder).processes,
   );
   const ownPids = own.map(({ processId }) => processId);
-  const holders = await readPortHolders(knownPorts);
-  const stoppedUnmanaged = describeProcesses(
-    new Map(
-      ownPids.map((pid) => [
-        pid,
-        holders.find((holder) => holder.pid === pid)?.ports ?? [],
-      ]),
-    ),
-    ownPids,
+  const listeners = await readPortListeners(knownPorts);
+  const stoppedUnmanaged = describeListeners(
+    ownPids.map((pid) => ({
+      pid,
+      ports: listeners.find((listener) => listener.pid === pid)?.ports ?? [],
+      ours: true,
+    })),
   );
   await stopProcesses(own);
 

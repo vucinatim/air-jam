@@ -160,6 +160,13 @@ const waitForHttpClosed = async (
   throw new Error(`Timed out waiting for test HTTP listener ${port} to stop.`);
 };
 
+/** Without its own ports a project uses 5173 and 4000, which this computer may really be using. */
+const writeOwnPorts = async (root: string, port: number) =>
+  writeFile(
+    path.join(root, ".env.local"),
+    `VITE_PORT=${port}\nAIR_JAM_SERVER_PORT=${await getAvailablePort()}\n`,
+  );
+
 const createStandaloneDevFixture = async (
   takenPort?: number,
 ): Promise<{
@@ -168,6 +175,7 @@ const createStandaloneDevFixture = async (
 }> => {
   const root = await createTempRoot();
   const port = takenPort ?? (await getAvailablePort());
+  await writeOwnPorts(root, port);
   await writeJson(path.join(root, "package.json"), {
     name: "solo-fixture",
     type: "module",
@@ -273,10 +281,7 @@ const createStrangerOnOwnPort = async () => {
   await writeJson(path.join(root, "package.json"), {
     dependencies: { "@air-jam/sdk": "^1.0.0" },
   });
-  await writeFile(
-    path.join(root, ".env.local"),
-    `VITE_PORT=${port}\nAIR_JAM_SERVER_PORT=${await getAvailablePort()}\n`,
-  );
+  await writeOwnPorts(root, port);
   const scriptPath = path.join(root, "vite-website.mjs");
   await writeFile(
     scriptPath,
@@ -1000,8 +1005,8 @@ if (command === "topology") {
       const status = await getDevStatus({ cwd: root });
       expect(status.processes).toHaveLength(1);
       expect(status.processes[0]?.id).toBe(started.process?.id);
-      expect(status.knownPorts).toEqual(expect.arrayContaining([4000, 5173]));
-      expect(Array.isArray(status.unmanagedProcesses)).toBe(true);
+      expect(status.knownPorts).toContain(port);
+      expect(status.unmanagedProcesses).toEqual([]);
 
       const topology = await getTopology({ cwd: root });
       expect(topology.process?.id).toBe(started.process?.id);

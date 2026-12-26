@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { readPortHolders, type OwnProcesses } from "./project-ports.js";
+import { readPortListeners, type OwnProcesses } from "./project-ports.js";
 import {
   processTree,
   recordedProcessSchema,
@@ -145,9 +145,9 @@ export const ownsRoomServer = async (
 ): Promise<boolean> => {
   const server = readRoomServer(folder);
   if (server?.port !== port) return false;
-  const holders = await readPortHolders([port], {
+  const listeners = await readPortListeners([port], {
     pids: server.processes.map(({ processId }) => processId),
     ports: [port],
   });
-  return holders.length > 0 && holders.every(({ ours }) => ours);
+  return listeners.length > 0 && listeners.every(({ ours }) => ours);
 };
