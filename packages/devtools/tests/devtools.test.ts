@@ -10,7 +10,14 @@ import {
 import { loadServerEnv } from "@air-jam/server";
 import { createRoomServer } from "@air-jam/server/room-server";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, get as httpGet } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +30,7 @@ import {
   startDev,
   stopDev,
 } from "../dist/dev.js";
+import { registerLiveDevTopology } from "../dist/live-dev.js";
 import { listVisualScenarios } from "../dist/visual.js";
 import { detectProjectContext, inspectProject } from "../src/context.js";
 import {
@@ -62,7 +70,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tempRoots: string[] = [];
 const fixtureClosers: Array<() => Promise<void>> = [];
 const originalFetch = globalThis.fetch;
-const originalKnownPortsEnv = process.env.AIRJAM_DEVTOOLS_KNOWN_PORTS;
 
 const createTempRoot = async (): Promise<string> => {
   const root = await mkdtemp(path.join(os.tmpdir(), "airjam-devtools-"));
@@ -152,12 +159,14 @@ const waitForHttpClosed = async (
   throw new Error(`Timed out waiting for test HTTP listener ${port} to stop.`);
 };
 
-const createStandaloneDevFixture = async (): Promise<{
+const createStandaloneDevFixture = async (
+  takenPort?: number,
+): Promise<{
   root: string;
   port: number;
 }> => {
   const root = await createTempRoot();
-  const port = await getAvailablePort();
+  const port = takenPort ?? (await getAvailablePort());
   await writeJson(path.join(root, "package.json"), {
     name: "solo-fixture",
     type: "module",
@@ -494,11 +503,6 @@ console.log(JSON.stringify({
 
 afterEach(async () => {
   globalThis.fetch = originalFetch;
-  if (originalKnownPortsEnv === undefined) {
-    delete process.env.AIRJAM_DEVTOOLS_KNOWN_PORTS;
-  } else {
-    process.env.AIRJAM_DEVTOOLS_KNOWN_PORTS = originalKnownPortsEnv;
-  }
   while (fixtureClosers.length > 0) {
     const close = fixtureClosers.pop();
     await close?.();
@@ -864,7 +868,7 @@ if (command === "topology") {
       expect(context.packageJson?.name).toBe("air-jam-product");
       const started = await startDev({ cwd: root, mode });
       try {
-        expect(started.process.args).toEqual([
+        expect(started.process?.args).toEqual([
           path.join(await realpath(root), "workspace.mjs"),
           "workspace",
           startCommand,
@@ -883,7 +887,7 @@ if (command === "topology") {
           (await getTopology({ cwd: root, gameId: "pong", mode })).projectMode,
         ).toBe("monorepo");
       } finally {
-        await stopDev({ cwd: root, processId: started.process.id });
+        await stopDev({ cwd: root, processId: started.process?.id });
       }
       await waitForHttpClosed(port);
     },
@@ -951,8 +955,8 @@ if (command === "topology") {
       )
         throw new Error("Missing standalone surface URLs.");
       expect(started.reusedExistingProcess).toBe(false);
-      expect(path.isAbsolute(started.process.command)).toBe(true);
-      expect(started.process.mode).toBe("standalone-dev");
+      expect(path.isAbsolute(started.process?.command ?? "")).toBe(true);
+      expect(started.process?.mode).toBe("standalone-dev");
       expect(new URL(started.topology.urls.hostUrl).origin).toBe(
         `http://127.0.0.1:${port}`,
       );
@@ -967,18 +971,18 @@ if (command === "topology") {
 
       const status = await getDevStatus({ cwd: root });
       expect(status.processes).toHaveLength(1);
-      expect(status.processes[0]?.id).toBe(started.process.id);
+      expect(status.processes[0]?.id).toBe(started.process?.id);
       expect(status.knownPorts).toEqual(expect.arrayContaining([4000, 5173]));
       expect(Array.isArray(status.unmanagedProcesses)).toBe(true);
 
       const topology = await getTopology({ cwd: root });
-      expect(topology.process?.id).toBe(started.process.id);
+      expect(topology.process?.id).toBe(started.process?.id);
       if (!topology.urls.hostUrl) throw new Error("Missing host surface URL.");
       expect(new URL(topology.urls.hostUrl).origin).toBe(
         `http://127.0.0.1:${port}`,
       );
     } finally {
-      await stopDev({ cwd: root, processId: started.process.id });
+      await stopDev({ cwd: root, processId: started.process?.id });
     }
 
     const statusAfterStop = await getDevStatus({ cwd: root });
@@ -1003,68 +1007,119 @@ if (command === "topology") {
     expect(status.processes).toHaveLength(0);
   });
 
-  it("reports and resets unmanaged known-port local dev listeners", async () => {
+  it("refuses a port another game holds, and names two that are free", async () => {
+    const first = await createStandaloneDevFixture();
+    const second = await createStandaloneDevFixture(first.port);
+    await startDev({ cwd: first.root });
+    try {
+      const refusal = await startDev({ cwd: second.root }).then(
+        () => "started",
+        (error: Error) => error.message,
+      );
+      expect(refusal).toMatch(
+        new RegExp(
+          `Port ${first.port} is taken by process \\d+ \\(.*dev\\.mjs`,
+        ),
+      );
+      expect(refusal).toContain(await realpath(first.root));
+      const ports = ["VITE_PORT", "AIR_JAM_SERVER_PORT"].map((name) =>
+        Number(new RegExp(`^${name}=(\\d+)$`, "m").exec(refusal)?.[1]),
+      );
+      expect(new Set(ports).size).toBe(2);
+      for (const port of ports)
+        await new Promise<void>((resolve, reject) => {
+          const server = createServer().once("error", reject);
+          server.listen(port, () => server.close(() => resolve()));
+        });
+      await waitForHttpOk(first.port);
+    } finally {
+      await stopDev({ cwd: first.root });
+    }
+  }, 30_000);
+
+  it("joins its own game that was started by hand", async () => {
+    const { root, port } = await createStandaloneDevFixture();
+    const origin = `http://127.0.0.1:${port}`;
+    const forget = registerLiveDevTopology({
+      cwd: root,
+      port,
+      serializedTopology: JSON.stringify({
+        runtimeMode: "standalone-dev",
+        surfaceRole: "host",
+        appOrigin: origin,
+        backendOrigin: origin,
+        socketOrigin: origin,
+        assetBasePath: "/",
+        secureTransport: false,
+        embedded: false,
+        proxyStrategy: "dev-proxy",
+      }),
+    });
+    try {
+      expect(await startDev({ cwd: root })).toMatchObject({
+        process: null,
+        reusedExistingProcess: true,
+      });
+    } finally {
+      forget();
+    }
+  }, 30_000);
+
+  it("clears what a crashed dev server of ours left on its port", async () => {
+    const { root, port } = await createStandaloneDevFixture();
+    const started = await startDev({ cwd: root });
+    process.kill(started.process!.pid, "SIGKILL");
+    await waitForHttpOk(port);
+
+    const reset = await resetLocalDev({ cwd: root });
+    expect(reset.remainingUnmanaged).toEqual([]);
+    await waitForHttpClosed(port);
+  }, 30_000);
+
+  it("leaves a stranger on its port alone, even one an old record numbers", async () => {
     const root = await createTempRoot();
     const port = await getAvailablePort();
-    process.env.AIRJAM_DEVTOOLS_KNOWN_PORTS = String(port);
     await writeJson(path.join(root, "package.json"), {
-      name: "unmanaged-dev-listener-fixture",
-      dependencies: {
-        "@air-jam/sdk": "^1.0.0",
-      },
+      dependencies: { "@air-jam/sdk": "^1.0.0" },
     });
-    const scriptPath = path.join(root, "fixture-vite-listener.mjs");
+    await writeFile(path.join(root, ".env.local"), `VITE_PORT=${port}\n`);
+    const scriptPath = path.join(root, "vite-website.mjs");
     await writeFile(
       scriptPath,
       `import http from "node:http";
-const port = Number(process.argv[2]);
-const server = http.createServer((_request, response) => {
-  response.writeHead(200, { "content-type": "text/plain" });
-  response.end("ok");
-});
-server.listen(port, "127.0.0.1");
-const shutdown = () => server.close(() => process.exit(0));
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+http.createServer((_request, response) => response.end("ok")).listen(${port}, "127.0.0.1");
 `,
-      "utf8",
     );
-
-    const child = spawn(process.execPath, [scriptPath, String(port)], {
-      cwd: root,
+    const stranger = spawn(process.execPath, [scriptPath], {
       detached: true,
       stdio: "ignore",
     });
-    fixtureClosers.push(async () => {
-      if (!child.killed) {
-        child.kill("SIGTERM");
-      }
-    });
-
+    fixtureClosers.push(async () => void stranger.kill("SIGKILL"));
     await waitForHttpOk(port);
 
-    const status = await getDevStatus({ cwd: root });
-    expect(status.knownPorts).toEqual([port]);
-    expect(status.unmanagedProcesses).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          pid: child.pid,
+    const record = path.join(root, ".airjam/devtools/managed-processes.json");
+    await writeJson(record, {
+      schemaVersion: 1,
+      processes: [
+        {
+          id: "before-the-restart",
+          pid: stranger.pid,
+          startedAt: "2026-01-01T00:00:00.000Z",
           ports: [port],
-          managed: false,
-        }),
-      ]),
-    );
+          recorded: [{ processId: stranger.pid, started: "1", boot: null }],
+        },
+      ],
+    });
+    expect((await stopDev({ cwd: root })).stopped).toEqual([]);
+    expect(JSON.parse(await readFile(record, "utf8")).processes).toEqual([]);
 
     const reset = await resetLocalDev({ cwd: root });
-    expect(reset.knownPorts).toEqual([port]);
-    expect(reset.stoppedUnmanaged).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          pid: child.pid,
-          ports: [port],
-        }),
-      ]),
-    );
+    expect(reset.stoppedUnmanaged).toEqual([]);
+    expect(reset.remainingUnmanaged).toMatchObject([
+      { pid: stranger.pid, ports: [port], ours: false },
+    ]);
+    expect(reset.advice).toContain("vite-website.mjs");
+    await waitForHttpOk(port);
   });
 });
 

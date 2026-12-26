@@ -1,6 +1,13 @@
+import {
+  assertPortsFree,
+  ownsRoomServer,
+  readLiveDevTopology,
+  readOwnProcesses,
+  readPortHolders,
+  recordRoomServer,
+} from "@air-jam/devtools/live-dev";
 import { resolvePnpmExecutable } from "@air-jam/devtools/package-manager";
 import crossSpawn from "cross-spawn";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +15,6 @@ import {
   createProcessGroup,
   detectLocalIpv4,
   hasFlag,
-  isPortOpen,
   loadEnvFile,
   waitForPort,
 } from "./dev-utils.mjs";
@@ -33,10 +39,6 @@ const viteLauncher = fileURLToPath(
 const PREVIEW_MANAGED_SERVER_LOG_RELATIVE_PATH = path.join(
   ".airjam",
   "preview-managed-server.log",
-);
-const PREVIEW_MANAGED_SERVER_STATE_RELATIVE_PATH = path.join(
-  ".airjam",
-  "preview-managed-server.json",
 );
 
 const holdProcessOpen = async () => {
@@ -64,7 +66,7 @@ const usage = () => {
   console.log("  --web-only            Start only the game app");
   console.log("  --server-only         Start only the local Air Jam server");
   console.log(
-    "  --allow-existing-game Reuse an already-running Vite server on the game port",
+    "  --allow-existing-game Keep using this project's own game when it already runs",
   );
   console.log("");
   console.log("Network isolation:");
@@ -98,94 +100,8 @@ const getDefaultPublicHost = (env, gamePort) => {
   return `http://${detectedIp}:${gamePort}`;
 };
 
-const readListeningPid = (port) => {
-  try {
-    const output = execFileSync(
-      "lsof",
-      ["-nP", `-tiTCP:${port}`, "-sTCP:LISTEN"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    )
-      .trim()
-      .split("\n")
-      .find(Boolean);
-    const pid = Number.parseInt(output ?? "", 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-};
-
-const readProcessSummary = (pid) => {
-  if (!pid) {
-    return null;
-  }
-
-  try {
-    const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const etimesOutput = execFileSync(
-      "ps",
-      ["-p", String(pid), "-o", "etimes="],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).trim();
-    const ageSeconds = Number.parseInt(etimesOutput, 10);
-    return {
-      pid,
-      command: command || null,
-      ageSeconds: Number.isFinite(ageSeconds) ? ageSeconds : null,
-    };
-  } catch {
-    return { pid, command: null, ageSeconds: null };
-  }
-};
-
-const formatProcessSummary = (summary) => {
-  if (!summary) {
-    return "unknown process";
-  }
-
-  const age =
-    typeof summary.ageSeconds === "number"
-      ? `, age ${Math.floor(summary.ageSeconds / 60)}m${summary.ageSeconds % 60}s`
-      : "";
-  const command = summary.command ? `, command: ${summary.command}` : "";
-  return `pid ${summary.pid}${age}${command}`;
-};
-
-/** A port that answers may belong to anyone; only an Air Jam server has rooms to give. */
-export const requireAirJamServer = async (serverPort, summary) => {
-  const health = await fetch(`http://127.0.0.1:${serverPort}/health`, {
-    signal: AbortSignal.timeout(2_000),
-  })
-    .then((response) => response.json())
-    .catch(() => null);
-  if (typeof health?.rooms === "number" && typeof health.seats === "number")
-    return;
-  throw new Error(
-    `Port ${serverPort} is taken by something that isn't an Air Jam server (${formatProcessSummary(summary)}), so this game could open no room there. Stop it, or set AIR_JAM_SERVER_PORT=${serverPort + 1} in .env.local, and run this again.`,
-  );
-};
-
-const startServerIfNeeded = async (processGroup, serverPort, env) => {
-  const hasExistingServer = await isPortOpen(serverPort);
-  if (hasExistingServer) {
-    const summary = readProcessSummary(readListeningPid(serverPort));
-    await requireAirJamServer(serverPort, summary);
-    console.warn(
-      `[dev] Reusing existing server on :${serverPort} (${formatProcessSummary(summary)}). If this looks stale, run "pnpm exec airjam reset local".`,
-    );
-    return false;
-  }
-
-  processGroup.run(
+const startServer = async (processGroup, { cwd, serverPort, env }) => {
+  const child = processGroup.run(
     "server",
     resolvePnpmExecutable(),
     ["exec", "air-jam-server"],
@@ -198,25 +114,10 @@ const startServerIfNeeded = async (processGroup, serverPort, env) => {
     },
   );
   await waitForPort(serverPort, START_TIMEOUT_MS);
-  return true;
+  recordRoomServer({ cwd, port: serverPort, launcherPid: child.pid });
 };
 
-const startGameIfNeeded = async (
-  processGroup,
-  { gamePort, env, allowExistingGame },
-) => {
-  const hasExistingGame = await isPortOpen(gamePort);
-  if (hasExistingGame) {
-    if (allowExistingGame) {
-      console.log(`[dev] Reusing existing game on :${gamePort}`);
-      return false;
-    }
-
-    throw new Error(
-      `Port ${gamePort} is already in use. Stop the existing Vite dev server and retry.`,
-    );
-  }
-
+const startGame = async (processGroup, { gamePort, env }) => {
   processGroup.run("game", process.execPath, [viteLauncher], {
     env: {
       ...process.env,
@@ -224,25 +125,11 @@ const startGameIfNeeded = async (
     },
   });
   await waitForPort(gamePort, START_TIMEOUT_MS);
-  return true;
 };
 
-const ensurePreviewManagedServer = async ({ cwd, serverPort, env }) => {
-  const hasExistingServer = await isPortOpen(serverPort);
-  if (hasExistingServer) {
-    const summary = readProcessSummary(readListeningPid(serverPort));
-    await requireAirJamServer(serverPort, summary);
-    console.warn(
-      `[dev] Reusing existing preview-managed server on :${serverPort} (${formatProcessSummary(summary)}). If this looks stale, run "pnpm exec airjam reset local".`,
-    );
-    return false;
-  }
-
-  const airJamDir = path.join(cwd, ".airjam");
-  fs.mkdirSync(airJamDir, { recursive: true });
-
+const startPreviewManagedServer = async ({ cwd, serverPort, env }) => {
   const logFile = path.join(cwd, PREVIEW_MANAGED_SERVER_LOG_RELATIVE_PATH);
-  const stateFile = path.join(cwd, PREVIEW_MANAGED_SERVER_STATE_RELATIVE_PATH);
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const logFd = fs.openSync(logFile, "a");
   const child = crossSpawn(
     resolvePnpmExecutable(),
@@ -261,27 +148,13 @@ const ensurePreviewManagedServer = async ({ cwd, serverPort, env }) => {
 
   child.unref();
   fs.closeSync(logFd);
-
-  fs.writeFileSync(
-    stateFile,
-    `${JSON.stringify(
-      {
-        pid: child.pid,
-        port: serverPort,
-        startedAt: new Date().toISOString(),
-        logFile,
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
+  await waitForPort(serverPort, START_TIMEOUT_MS);
+  recordRoomServer({ cwd, port: serverPort, launcherPid: child.pid });
 
   console.log(
     `[dev] Started preview-managed background server on :${serverPort}`,
   );
   console.log(`[dev] Background server log: ${logFile}`);
-  return true;
 };
 
 const runForegroundGame = ({ cwd, env }) =>
@@ -309,76 +182,13 @@ const runForegroundGame = ({ cwd, env }) =>
     process.on("SIGTERM", () => child.kill("SIGTERM"));
   });
 
-const readPreviewProxyTargetPort = (publicPort) => {
-  try {
-    const lsofOutput = execFileSync(
-      "lsof",
-      ["-nP", `-iTCP:${publicPort}`, "-sTCP:LISTEN", "-Fp"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
-    const pidMatch = lsofOutput.match(/^p(\d+)$/m);
-    if (!pidMatch) {
-      return null;
-    }
-
-    const command = execFileSync("ps", ["-p", pidMatch[1], "-o", "command="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const proxyMatch = command.match(/preview-proxy\.mjs\s+(\d+)\s+(\d+)\b/);
-    if (!proxyMatch) {
-      return null;
-    }
-
-    const proxyPublicPort = Number(proxyMatch[1]);
-    const proxyTargetPort = Number(proxyMatch[2]);
-    if (
-      !Number.isInteger(proxyPublicPort) ||
-      !Number.isInteger(proxyTargetPort) ||
-      proxyPublicPort !== publicPort
-    ) {
-      return null;
-    }
-
-    return proxyTargetPort;
-  } catch {
-    return null;
+/** The port a browser preview's proxy on the public port forwards to, if one is there. */
+const readPreviewProxyTargetPort = async (publicPort) => {
+  for (const { command } of await readPortHolders([publicPort])) {
+    const proxy = command?.match(/preview-proxy\.mjs\s+(\d+)\s+(\d+)\b/);
+    if (Number(proxy?.[1]) === publicPort) return Number(proxy[2]);
   }
-};
-
-const resolvePreviewManagedPorts = async ({ port }) => {
-  const publicPort = port;
-  const publicPortInUse = await isPortOpen(publicPort);
-  if (!publicPortInUse) {
-    return {
-      publicPort,
-      vitePort: publicPort,
-      usesPreviewProxy: false,
-    };
-  }
-
-  const proxyTargetPort = readPreviewProxyTargetPort(publicPort);
-  if (!proxyTargetPort) {
-    throw new Error(
-      `Port ${publicPort} is already in use. Close the existing process or choose a different VITE_PORT before running preview-managed dev.`,
-    );
-  }
-
-  const targetPortInUse = await isPortOpen(proxyTargetPort);
-  if (targetPortInUse) {
-    throw new Error(
-      `Preview proxy port ${publicPort} is already forwarding to ${proxyTargetPort}, but that target port is also busy. Close the existing preview stack and retry.`,
-    );
-  }
-
-  return {
-    publicPort,
-    vitePort: proxyTargetPort,
-    usesPreviewProxy: true,
-  };
+  return null;
 };
 
 export const validateGameDevMode = ({ args }) => {
@@ -408,8 +218,9 @@ export const runGameDevCli = async ({
   argv = process.argv.slice(2),
   env = process.env,
 } = {}) => {
-  loadEnvFile(path.join(cwd, ".env"), env);
+  const shellEnv = { ...env };
   loadEnvFile(path.join(cwd, ".env.local"), env);
+  loadEnvFile(path.join(cwd, ".env"), env);
   const runtimeEnv = loadCreateAirJamRuntimeEnv({
     env,
     boundary: "create-airjam.dev",
@@ -429,12 +240,30 @@ export const runGameDevCli = async ({
   const args = parseGameDevArgs(argv, runtimeEnv);
   validateGameDevMode({ args });
 
-  const requestedGamePort = args.port || DEFAULT_GAME_PORT;
-  const previewManagedPorts = args.previewManaged
-    ? await resolvePreviewManagedPorts({ port: requestedGamePort })
+  const publicGamePort = args.port || DEFAULT_GAME_PORT;
+  const previewProxyTarget = args.previewManaged
+    ? await readPreviewProxyTargetPort(publicGamePort)
     : null;
-  const publicGamePort = previewManagedPorts?.publicPort ?? requestedGamePort;
-  const viteGamePort = previewManagedPorts?.vitePort ?? requestedGamePort;
+  const viteGamePort = previewProxyTarget ?? publicGamePort;
+  const borrowsServer =
+    !args.webOnly && (await ownsRoomServer(cwd, serverPort));
+  const keepsGame =
+    args.allowExistingGame && readLiveDevTopology(cwd)?.port === viteGamePort;
+  const startsServer = !args.webOnly && !borrowsServer;
+  const startsGame = !args.serverOnly && !keepsGame;
+  await assertPortsFree({
+    folder: cwd,
+    ports: [
+      ...(startsGame ? [viteGamePort] : []),
+      ...(startsServer ? [serverPort] : []),
+    ],
+    own: readOwnProcesses(cwd),
+    env: shellEnv,
+  });
+  if (borrowsServer)
+    console.log(
+      `[dev] Using this project's room server that already runs on :${serverPort}.`,
+    );
 
   const processGroup = createProcessGroup();
   processGroup.registerSignalHandlers();
@@ -482,12 +311,9 @@ export const runGameDevCli = async ({
     gameEnv.AIR_JAM_BIND_HOST = runtimeEnv.AIR_JAM_BIND_HOST;
 
     if (args.previewManaged) {
-      await ensurePreviewManagedServer({
-        cwd,
-        serverPort,
-        env: runtimeEnv,
-      });
-      if (previewManagedPorts?.usesPreviewProxy) {
+      if (startsServer)
+        await startPreviewManagedServer({ cwd, serverPort, env: runtimeEnv });
+      if (previewProxyTarget) {
         console.log(
           `[dev] Detected browser preview proxy on :${publicGamePort}; binding Vite to :${viteGamePort} behind it.`,
         );
@@ -502,27 +328,17 @@ export const runGameDevCli = async ({
       process.exit(exitCode);
     }
 
-    let startedServer = false;
-    if (!args.webOnly) {
-      startedServer = await startServerIfNeeded(
-        processGroup,
-        serverPort,
-        runtimeEnv,
-      );
-    } else {
+    if (startsServer)
+      await startServer(processGroup, { cwd, serverPort, env: runtimeEnv });
+    if (args.webOnly)
       console.log(
         "[dev] Web-only mode: skipping local Air Jam server startup.",
       );
-    }
 
-    let startedGame = false;
-    if (!args.serverOnly) {
-      startedGame = await startGameIfNeeded(processGroup, {
-        gamePort: viteGamePort,
-        env: gameEnv,
-        allowExistingGame: args.allowExistingGame,
-      });
-    }
+    if (startsGame)
+      await startGame(processGroup, { gamePort: viteGamePort, env: gameEnv });
+    else if (keepsGame)
+      console.log(`[dev] This project's game already runs on :${viteGamePort}`);
 
     if (args.secure && secureState.mode === SECURE_MODE_TUNNEL) {
       processGroup.run("cloudflared", "cloudflared", [
@@ -536,7 +352,7 @@ export const runGameDevCli = async ({
       console.log(`Cloudflare tunnel: ${secureState.tunnelName}`);
     }
 
-    if (!startedServer && !startedGame) {
+    if (!startsServer && !startsGame) {
       await holdProcessOpen();
     }
   } catch (error) {

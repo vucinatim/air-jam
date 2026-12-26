@@ -492,8 +492,8 @@ export const runSecureInitCli = async ({
     return;
   }
 
-  loadEnvFile(path.join(cwd, ".env"), env);
   loadEnvFile(path.join(cwd, ".env.local"), env);
+  loadEnvFile(path.join(cwd, ".env"), env);
   const runtimeEnv = loadCreateAirJamRuntimeEnv({
     env,
     boundary: "create-airjam.secure-init",

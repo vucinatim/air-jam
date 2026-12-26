@@ -1,27 +1,38 @@
+import { ownsRoomServer, recordRoomServer } from "@air-jam/devtools/live-dev";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import fs from "node:fs";
 import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { requireAirJamServer, validateGameDevMode } from "./game-dev.mjs";
+import { runGameDevCli, validateGameDevMode } from "./game-dev.mjs";
 import { receiveRemoteRoomErrors } from "./remote-room-errors.mjs";
 
-test("the dev server reuses only an Air Jam server on its port", async () => {
-  let health = { ok: true };
+test("the dev server borrows only the room server its own project started", async (context) => {
+  const folders = ["own", "other"].map((name) =>
+    fs.mkdtempSync(path.join(os.tmpdir(), `airjam-${name}-`)),
+  );
+  const [own, other] = folders;
   const server = createServer((_request, response) =>
-    response.end(JSON.stringify(health)),
+    response.end('{"ok":true,"rooms":0,"seats":0}'),
   ).listen(0, "127.0.0.1");
+  context.after(() => {
+    server.close();
+    for (const folder of folders) fs.rmSync(folder, { recursive: true });
+  });
   await once(server, "listening");
   const { port } = server.address();
-  try {
-    await assert.rejects(
-      requireAirJamServer(port, { pid: 7, command: "other", ageSeconds: 1 }),
-      /isn't an Air Jam server \(pid 7.*other\).*AIR_JAM_SERVER_PORT=/,
-    );
-    health = { ok: true, rooms: 0, seats: 0 };
-    await requireAirJamServer(port, null);
-  } finally {
-    server.close();
-  }
+  recordRoomServer({ cwd: own, port, launcherPid: process.pid });
+  assert.equal(await ownsRoomServer(own, port), true);
+  await assert.rejects(
+    runGameDevCli({
+      cwd: other,
+      argv: ["--server-only"],
+      env: { AIR_JAM_SERVER_PORT: String(port) },
+    }),
+    new RegExp(`Port ${port} is taken by process ${process.pid} `),
+  );
 });
 
 test("a page's own Air Jam errors reach the terminal as short plain lines, and nothing larger is read", async () => {

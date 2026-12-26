@@ -649,6 +649,45 @@ describe("inspectMcpProjectSetup", () => {
       registered: false,
     });
   });
+
+  it("adds only our entry to an MCP file that is already there", async () => {
+    const root = await createStandaloneGameRoot();
+    const file = path.join(root, ".mcp.json");
+    const present = async () =>
+      (await inspectMcpProjectSetup({ cwd: root })).portableDeclaration.present;
+    const read = async () => JSON.parse(await readFile(file, "utf8"));
+    const others = {
+      $schema: "https://example.test/mcp.json",
+      mcpServers: { notes: { command: "notes", env: { KEY: "kept" } } },
+      inputs: [{ id: "kept" }],
+    };
+    const withOurs = (airjam: unknown) => ({
+      ...others,
+      mcpServers: { ...others.mcpServers, airjam },
+    });
+    const ours = { command: "pnpm", args: ["exec", "airjam-mcp"] };
+
+    await writeFile(file, JSON.stringify(others));
+    expect(await present()).toBe(false);
+    await writeProjectLocalMcpConfig({ cwd: root });
+    expect(await read()).toEqual(withOurs(ours));
+    expect(await present()).toBe(true);
+
+    const custom = withOurs({ command: "custom" });
+    await writeFile(file, JSON.stringify(custom));
+    await expect(writeProjectLocalMcpConfig({ cwd: root })).rejects.toThrow(
+      "--force",
+    );
+    expect(await read()).toEqual(custom);
+    await writeProjectLocalMcpConfig({ cwd: root, force: true });
+    expect(await read()).toEqual(withOurs(ours));
+
+    await writeFile(file, '{ "secret": oops');
+    await expect(
+      writeProjectLocalMcpConfig({ cwd: root, force: true }),
+    ).rejects.toThrow(/is not valid JSON, so it was left as it is/);
+    expect(await readFile(file, "utf8")).toBe('{ "secret": oops');
+  });
 });
 
 it("selects and lists saved platform logins through the MCP auth contract", async () => {

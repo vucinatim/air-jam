@@ -567,7 +567,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.start_dev": {
       description:
-        "Start the Air Jam local dev stack for the current project and return the managed process id plus resolved topology.",
+        "Start this project's local dev stack, or join its own game when it already runs, and return the managed process id (null for a game started by hand) plus resolved topology. A port taken by anything else fails and names two free ports for .env.local; write those two lines and call this again.",
       inputSchema: startDevInputSchema,
       run: async (input: z.infer<typeof startDevInputSchema>) =>
         withJsonText(await startDev(input)),
@@ -581,7 +581,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.status": {
       description:
-        "List Air Jam dev processes plus unmanaged listeners on known local Air Jam ports.",
+        "List this project's dev processes and everything else that holds its ports, with process, command, folder and whether it is ours.",
       inputSchema: z.object({
         cwd: z.string().optional(),
       }),
@@ -590,7 +590,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.reset_local": {
       description:
-        "Best-effort cleanup for local Air Jam dev state: stop managed dev processes and stale known-port Air Jam listeners.",
+        "Stop this project's own dev processes, including ones a crash left behind. Anything else on its ports is reported and left running.",
       inputSchema: z.object({
         cwd: z.string().optional(),
       }),

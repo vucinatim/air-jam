@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
-const processIdentitySchema = z
+export const processIdentitySchema = z
   .object({
     processId: z.number().int().positive(),
     started: z.string().min(1),
@@ -74,7 +74,37 @@ export function processScopeNamespace() {
       : `darwin:${execFileSync("sysctl", ["-n", "kern.boottime"], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim()}`);
 }
 
-function processTable(): ProcessRow[] {
+/** Clock ticks since boot, or null once the process has ended. */
+function linuxStart(processId: number) {
+  try {
+    const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return { state: fields[0], started: `linux:${fields[19]}` };
+  } catch (error) {
+    if (
+      ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")
+    )
+      return null;
+    throw error;
+  }
+}
+
+function windowsStart(processId: number) {
+  const { stdout } = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `(Get-Process -Id ${processId}).StartTime.ToUniversalTime().Ticks`,
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 10_000 },
+  );
+  const ticks = /^\d+$/.exec(stdout?.trim() ?? "");
+  return ticks ? `windows:${ticks[0]}` : null;
+}
+
+export function processTable(): ProcessRow[] {
   if (process.platform === "win32")
     throw new Error(
       "Process scope verification requires a POSIX process table.",
@@ -85,7 +115,8 @@ function processTable(): ProcessRow[] {
     {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, LC_ALL: "C" },
+      // macOS prints start times in local time, which may change while a record lives.
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
     },
   );
   return source.split("\n").flatMap((line) => {
@@ -102,17 +133,9 @@ function processTable(): ProcessRow[] {
     const processId = Number(match[1]);
     let started = match[4];
     if (process.platform === "linux") {
-      try {
-        const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
-        started = `linux:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`;
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code === "ENOENT" ||
-          (error as NodeJS.ErrnoException).code === "ESRCH"
-        )
-          return [];
-        throw error;
-      }
+      const current = linuxStart(processId);
+      if (!current) return [];
+      started = current.started;
     }
     return [
       processRowSchema.parse({
@@ -126,9 +149,22 @@ function processTable(): ProcessRow[] {
     ];
   });
 }
+/** Which process holds this number now; null when it has ended or cannot be told. */
 export function processIdentity(processId: number) {
+  if (process.platform === "linux") {
+    const current = linuxStart(processId);
+    return current && current.state !== "Z"
+      ? { processId, started: current.started }
+      : null;
+  }
+  if (process.platform === "win32") {
+    const started = windowsStart(processId);
+    return started ? { processId, started } : null;
+  }
   const row = processTable().find((row) => row.processId === processId);
-  return row ? { processId: row.processId, started: row.started } : null;
+  return row && !row.state.startsWith("Z")
+    ? { processId: row.processId, started: row.started }
+    : null;
 }
 function carriesToken(row: ProcessRow, token: string) {
   return row.command.split(/\s+/).includes(processScopeMarker(token));

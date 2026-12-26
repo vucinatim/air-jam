@@ -184,32 +184,35 @@ vi.mock("../src/context.js", () => ({
   })),
 }));
 
+const runningTopology = vi.hoisted(() => ({
+  projectMode: "standalone-game",
+  mode: "standalone-dev",
+  topologyMode: "standalone-dev",
+  gameId: "solo-fixture",
+  secure: false,
+  surfaces: {
+    controller: {
+      appOrigin: "http://127.0.0.1:7777",
+    },
+  },
+  urls: {
+    appOrigin: "http://127.0.0.1:7777",
+    hostUrl: "http://127.0.0.1:7777",
+    controllerBaseUrl: "http://127.0.0.1:7777/controller",
+    publicHost: "http://127.0.0.1:7777",
+    localBuildUrl: null,
+    browserBuildUrl: null,
+  },
+  process: null,
+}));
+
 vi.mock("../src/dev.js", () => ({
+  getTopology: vi.fn(async () => runningTopology),
   startDev: vi.fn(async () => {
     throw new Error("An explicit room must not start development processes");
   }),
   stopDev: vi.fn(),
-  getTopology: vi.fn(async () => ({
-    projectMode: "standalone-game",
-    mode: "standalone-dev",
-    topologyMode: "standalone-dev",
-    gameId: "solo-fixture",
-    secure: false,
-    surfaces: {
-      controller: {
-        appOrigin: "http://127.0.0.1:7777",
-      },
-    },
-    urls: {
-      appOrigin: "http://127.0.0.1:7777",
-      hostUrl: "http://127.0.0.1:7777",
-      controllerBaseUrl: "http://127.0.0.1:7777/controller",
-      publicHost: "http://127.0.0.1:7777",
-      localBuildUrl: null,
-      browserBuildUrl: null,
-    },
-    process: null,
-  })),
+  getRunningTopology: vi.fn(async () => runningTopology),
 }));
 
 vi.mock("../src/managed-process-scope.js", () => ({

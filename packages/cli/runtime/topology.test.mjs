@@ -1,9 +1,9 @@
+import { registerLiveDevTopology } from "@air-jam/devtools/live-dev";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { registerLiveDevTopology } from "./live-dev-topology.mjs";
 import { buildStandaloneGameTopology } from "./runtime-topology.mjs";
 
 import { loadCreateAirJamRuntimeEnv } from "./runtime-env.mjs";
@@ -20,6 +20,7 @@ test("topology uses the running stack's ports instead of the game's env files", 
     path.join(cwd, ".env.local"),
     "VITE_PORT=5173\nAIR_JAM_SERVER_PORT=4000\n",
   );
+  fs.writeFileSync(path.join(cwd, ".env"), "VITE_PORT=6173\n");
   const host = buildStandaloneGameTopology({
     surfaceRole: "host",
     publicHost: "http://10.0.0.2:53417",
@@ -27,6 +28,7 @@ test("topology uses the running stack's ports instead of the game's env files", 
   });
   const cleanup = registerLiveDevTopology({
     cwd,
+    port: 53417,
     serializedTopology: JSON.stringify(host),
   });
   let output = "";

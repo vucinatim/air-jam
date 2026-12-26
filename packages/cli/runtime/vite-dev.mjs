@@ -1,3 +1,4 @@
+import { registerLiveDevTopology } from "@air-jam/devtools/live-dev";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,7 +7,6 @@ import {
   denyGeneratedState,
 } from "./generated-state.mjs";
 import { releaseIdleBundler } from "./idle-bundler.mjs";
-import { registerLiveDevTopology } from "./live-dev-topology.mjs";
 import { remoteRoomErrorsPlugin } from "./remote-room-errors.mjs";
 import { sourceFencePlugin } from "./source-fence.mjs";
 
@@ -30,6 +30,7 @@ await server.listen();
 if (process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY) {
   const cleanup = registerLiveDevTopology({
     cwd: process.cwd(),
+    port: server.httpServer?.address()?.port ?? null,
     serializedTopology: process.env.VITE_AIR_JAM_RUNTIME_TOPOLOGY,
   });
   process.once("exit", cleanup);

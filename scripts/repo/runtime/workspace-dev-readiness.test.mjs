@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { startSharedWorkspaceProcesses } from "../../workspace/commands/dev.mjs";
-import {
-  assertWorkspacePortsAvailable,
-  createWorkspaceProcessGroup,
-} from "../../workspace/lib/workspace-stack.mjs";
+import { createWorkspaceProcessGroup } from "../../workspace/lib/workspace-stack.mjs";
 
 const createTestGroup = (context) => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "airjam-readiness-"));
@@ -85,19 +81,6 @@ test("failed SDK readiness never starts dependent services", async () => {
     /SDK build failed/,
   );
   assert.deepEqual(calls, ["sdk"]);
-});
-
-test("a conflicting port is rejected without stopping its owner", async (context) => {
-  const server = net.createServer((socket) =>
-    socket.end("owner remains alive"),
-  );
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  context.after(() => new Promise((resolve) => server.close(resolve)));
-  await assert.rejects(
-    assertWorkspacePortsAvailable({ ports: [server.address().port] }),
-    /unavailable/,
-  );
-  assert.equal(server.listening, true);
 });
 
 test(
