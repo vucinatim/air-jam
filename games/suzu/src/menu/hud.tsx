@@ -167,6 +167,8 @@ const troubleOf = (status: SessionStatus): string | null => {
   switch (status.phase) {
     case "reconnecting":
       return "Connection lost. Coming back to your seat";
+    case "waiting":
+      return "Whoever invited you left. You’ll play on when they’re back";
     case "refused":
       return `No seat here: ${status.reason}`;
     case "outdated":

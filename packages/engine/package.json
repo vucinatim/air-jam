@@ -29,6 +29,7 @@
     "./line": "./src/hosts/line.ts",
     "./node": "./src/hosts/node.ts",
     "./table": "./src/hosts/table.ts",
+    "./worker": "./src/hosts/worker.ts",
     "./durable-object": "./src/hosts/durable-object.ts",
     "./three": "./src/drawing/three.ts",
     "./three/lamp": "./src/drawing/lamp.ts"

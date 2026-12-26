@@ -4,6 +4,8 @@ import { requireSeats, type Game } from "./game";
 import { Match } from "./match";
 import { Authority, type Connection } from "./net/authority";
 import { Client } from "./net/client";
+import { HeldLine } from "./net/held";
+import type { Link } from "./net/link";
 import { PretendNetwork, type NetworkProfile } from "./net/pretend";
 import type { Bot, Session } from "./play";
 
@@ -55,11 +57,14 @@ export const pretendMatch = (
     network: profile,
     seed,
     framesPerSecond = 60,
+    decides = null,
   }: {
     bots: readonly (Bot | null)[];
     network: NetworkProfile;
     seed: number;
     framesPerSecond?: number;
+    /** Whose own machine decides the match, and whether their line is held back as the others' are. */
+    decides?: { player: PlayerId; fair: boolean } | null;
   },
 ): PretendMatch => {
   requireSeats(game, bots.length);
@@ -91,9 +96,34 @@ export const pretendMatch = (
       waiting: [] as Uint8Array[],
     });
   });
+  const held = new HeldLine();
+  const lineOf = (
+    { id }: (typeof seats)[number],
+    profile: () => NetworkProfile,
+    receive: (message: Uint8Array, at: number) => void,
+  ): Link =>
+    id === decides?.player
+      ? {
+          ordered: true,
+          congested: () => false,
+          send: (message) => held.hold(() => receive(message, now), now),
+        }
+      : network.link(profile, receive);
+  const othersTripMs = () =>
+    Math.max(
+      0,
+      ...seats
+        .filter(({ id }) => id !== decides?.player)
+        .map(({ id }) => authority.tripMs(id) ?? 0),
+    );
+  const deliver = () => {
+    network.advance(now);
+    if (decides?.fair) held.follow(othersTripMs(), now);
+    held.advance(now);
+  };
   const connect = (seat: (typeof seats)[number]) => {
     const { id, bot, client, clock } = seat;
-    const down = network.link(profileNow, (message, at) => {
+    const down = lineOf(seat, profileNow, (message, at) => {
       if (seat.connection !== connection) return;
       seat.down += message.byteLength;
       if (at < seat.frozenUntil) seat.waiting.push(message);
@@ -103,7 +133,8 @@ export const pretendMatch = (
       { id, name: bot ? `Bot ${id}` : "You" },
       down,
     );
-    const up = network.link(
+    const up = lineOf(
+      seat,
       () => match.upload ?? match.network,
       (message, at) => {
         seat.up += message.byteLength;
@@ -158,11 +189,12 @@ export const pretendMatch = (
       for (;;) {
         const next = Math.min(
           nextStep,
+          now + held.msToNext(now),
           ...seats.map(({ nextFrame }) => nextFrame),
         );
         if (next > end) break;
         now = next;
-        network.advance(now);
+        deliver();
         if (nextStep === now) {
           authority.advance(now);
           nextStep += stepMs;
@@ -179,7 +211,7 @@ export const pretendMatch = (
         }
       }
       now = end;
-      network.advance(now);
+      deliver();
     },
   };
   return match;

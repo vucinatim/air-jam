@@ -1,7 +1,11 @@
 import { joinMatch } from "@air-jam/engine/join";
 import type { ClientReport } from "@air-jam/engine/net/client";
 import { playLocally, type Session } from "@air-jam/engine/play";
-import { roomInAddress } from "@air-jam/engine/room";
+import {
+  directRoomInAddress,
+  roomInAddress,
+  type Room,
+} from "@air-jam/engine/room";
 import { practiceOnline, type Practice } from "@air-jam/engine/testing";
 import { createBot } from "./game/bot";
 import { suzu } from "./game/game";
@@ -38,14 +42,29 @@ const bringSeat = (room: string | null) => {
   sessionStorage.removeItem(before);
 };
 
+const startMatchWorker = () =>
+  new Worker(new URL("./match-worker.ts", import.meta.url), { type: "module" });
+
+/** The room the address asks for: `?friend` plays on the server, `?direct` on the machine of whoever invited. */
+const askedRoom = (asked: URLSearchParams): Room | null => {
+  if (asked.has("friend")) {
+    bringSeat(asked.get("friend"));
+    return roomInAddress("friend");
+  }
+  if (!asked.has("direct")) return null;
+  return directRoomInAddress(startMatchWorker, {
+    parameter: "direct",
+    fair: asked.get("fair") !== "no",
+  });
+};
+
 /** Sits down at the match the address asks for. */
 export const takeSeat = (): Seat => {
   const asked = new URLSearchParams(location.search);
   const seed = Date.now() >>> 0;
   const asBefore = asked.get("patience") === "old";
-  if (asked.has("friend")) {
-    bringSeat(asked.get("friend"));
-    const room = roomInAddress("friend");
+  const room = askedRoom(asked);
+  if (room) {
     const session = joinMatch(suzu, room, { name: "Ringer" });
     if (asBefore) waitAsBefore(session.covers);
     return {
