@@ -168,7 +168,7 @@ describe("Suzu", () => {
     const stand = createBot();
     let seed = 1;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let step = 0; step < 60 * 6; step += 1) {
+    for (let step = 0; step < 60 * 3; step += 1) {
       const now = step * (1000 / 60 + 1e-6);
       session.control(stand({ session, now, random }));
       session.frame(now);

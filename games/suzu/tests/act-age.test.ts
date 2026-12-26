@@ -5,11 +5,9 @@ import { suzu } from "../src/game/game";
 import { actAge } from "../src/game/ringer";
 import { DASH, STRIKE } from "../src/game/tuning";
 import { ready, Ringer } from "../src/game/world";
-import { ActClock } from "../src/view/act-clock";
 
 it("shows every dash and strike from its beginning on a screen quicker than the steps", () => {
   const session = playLocally(suzu, { bots: [createBot()], seed: 4 });
-  const clocks = new Map<number, ActClock>();
   const last = new Map<number, { act: string; age: number }>();
   let begun = 0;
   for (let picture = 0; picture < 120 * 8; picture += 1) {
@@ -18,9 +16,7 @@ it("shows every dash and strike from its beginning on a screen quicker than the 
     if (picture === 4) void session.send(ready, {});
     for (const { id, ringer } of session.world.each(Ringer)) {
       const { act } = ringer;
-      const clock = clocks.get(id) ?? new ActClock(act, actAge(ringer));
-      clocks.set(id, clock);
-      const age = clock.read(act, actAge(ringer));
+      const age = actAge(ringer);
       const before = last.get(id);
       last.set(id, { act, age });
       if (act !== "dash" && act !== "strike") continue;

@@ -20,7 +20,6 @@ import {
 import { actAge, isFrozen } from "../game/ringer";
 import { DASH, STRIKE } from "../game/tuning";
 import { Hurt, RingerBody } from "../game/world";
-import { ActClock } from "./act-clock";
 import { approach, approachAngle, clamp01, easeOut, Spring } from "./motion";
 import { PLACE_COLORS } from "./palette";
 import { Ribbon } from "./ribbon";
@@ -113,7 +112,6 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
     let strokeAge = 1;
     let blink = 2;
     let act = self.ringer.act;
-    const clock = new ActClock(self.ringer.act, actAge(self.ringer));
     let lastAge = 0;
     let settled = false;
     const last = { x: 0, y: 0 };
@@ -127,7 +125,7 @@ export const ringerLook = ({ sand, dust, sound }: Scenery) =>
     return {
       object,
       frame({ body: { position, velocity }, ringer }, { dt, time }) {
-        const age = clock.read(ringer.act, actAge(ringer));
+        const age = actAge(ringer);
         const held = isFrozen(ringer);
         const began = ringer.act !== act || age < lastAge - 1;
         if (began && ringer.act === "strike" && act !== "strike")
