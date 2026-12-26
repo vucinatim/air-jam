@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Suzu</title>
+    <style>
+      body {
+        margin: 0;
+        background: #e6d6ba;
+      }
+      #cover {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        display: grid;
+        place-content: center;
+        gap: 0.5rem;
+        text-align: center;
+        font-family: "Zen Antique Soft", serif;
+        color: #241a1c;
+        background: #e6d6ba;
+        transition: opacity 600ms ease-out;
+      }
+      #cover.lifted {
+        opacity: 0;
+        visibility: hidden;
+        transition:
+          opacity 600ms ease-out,
+          visibility 0s 600ms;
+      }
+      #cover h1 {
+        margin: 0;
+        font-size: 6rem;
+        font-weight: 400;
+        line-height: 1;
+      }
+      #cover p {
+        margin: 0;
+        font-size: 1.25rem;
+      }
+      #cover nav:not([hidden]) {
+        display: flex;
+        justify-content: center;
+        gap: 0.75rem;
+        margin-top: 1rem;
+      }
+      #cover a {
+        padding: 0.75rem 1.25rem;
+        border-radius: 999px;
+        color: #fbf3e2;
+        background: #241a1c;
+        text-decoration: none;
+      }
+      #cover a:hover,
+      #cover a:focus-visible {
+        background: #4a3a3c;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="garden"></canvas>
+    <div id="root"></div>
+    <div id="cover">
+      <h1>Suzu</h1>
+      <p role="status">Raking the sand</p>
+      <nav hidden>
+        <a href="?friend">Start a match of your own</a>
+        <a href="?">Fight the bot</a>
+      </nav>
+    </div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

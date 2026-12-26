@@ -106,8 +106,8 @@ export default defineConfig([
       "packages/server/src/room/**/*.ts",
       "packages/sdk/src/protocol/room/**/*.ts",
     ],
-    // Hosts are what gives the engine its time, sockets and randomness.
-    ignores: ["packages/engine/src/hosts/**"],
+    // Hosts are what gives the engine its time, sockets and randomness; drawing lives in a page.
+    ignores: ["packages/engine/src/hosts/**", "packages/engine/src/drawing/**"],
     rules: {
       "no-restricted-imports": ["error", { patterns: ["node:*"] }],
       "no-restricted-globals": [

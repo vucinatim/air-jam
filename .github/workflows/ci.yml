@@ -108,7 +108,7 @@ jobs:
           - name: Slow runtime and repository tests
             command: >-
               pnpm --silent run repo -- check tests --tier slow
-              --project repo cli mcp-server create-airjam server sdk
+              --project repo cli mcp-server create-airjam server engine sdk
           - name: Standalone packages
             command: >-
               mkdir -p .airjam &&

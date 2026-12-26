@@ -96,6 +96,7 @@ export interface NetworkSession extends Session {
  */
 export class Client implements NetworkSession {
   me: PlayerId = 0;
+  run = 0;
   readonly report: ClientReport = {
     roundTripMs: 0,
     aheadSteps: 0,
@@ -737,6 +738,7 @@ export class Client implements NetworkSession {
     const coasting = this.view > this.past.newest!.tick;
     if (coasting) this.report.coastedFrames += 1;
     this.composePicture(this.shown, 0);
+    this.run = this.header!.run;
     this.offsets.draw(this.shown, elapsedMs);
   }
 
