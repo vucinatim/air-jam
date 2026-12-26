@@ -38,6 +38,10 @@ pnpm exec airjam dev stop --dir .
 pnpm exec airjam reset local --dir .
 ```
 
+`dev start` joins this project's own running game and refuses a port that anything
+else holds, with two free ports for `.env.local`. `dev stop` and `reset local` end
+only this project's own processes; `reset local` reports the rest.
+
 `airjam evaluate` is the canonical complete evaluation contract. It runs
 typecheck, lint, tests, and the production build, then returns every gate in one
 stable `air-jam-complete-evaluation/v1` JSON document. The MCP equivalent is
@@ -71,7 +75,8 @@ pnpm exec airjam mcp config --profile claude-desktop --dir .
 
 The portable declaration is `.mcp.json`. Codex and Claude Desktop use their
 own client registration formats; `mcp doctor` reports declarations and actual
-client registrations separately.
+client registrations separately. `mcp init` adds the `airjam` server to an existing
+`.mcp.json` and keeps everything else in it; `--force` renews that one entry.
 
 The Claude Desktop profile targets the selected game's absolute directory.
 Merge its `airjam` entry into Desktop's configuration through **Settings >

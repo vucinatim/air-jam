@@ -13,10 +13,12 @@ import {
   int,
   Match,
   plain,
+  player,
   position2,
   prefab,
   replay,
   rule,
+  stick,
   system,
   type Vec2,
 } from "../src/index";
@@ -330,6 +332,203 @@ it("judges each strike by where the rival stood on the striker's screen just the
   expect(far.at(-1)).toBeLessThan(0.05);
   const bad = agreement(networkProfiles.bad);
   expect(bad[Math.floor(bad.length * 0.8)]).toBeLessThan(0.05);
+});
+
+const reaching = defineAirJamInput({
+  strike: button("pressed"),
+  /** Which strike it is, in hundredths. */
+  count: stick(),
+});
+const Body = component("body", { position: position2() });
+const Fly = component("fly", { nth: int() });
+const RunnerPrefab = prefab("runner", [Body]);
+const FlyPrefab = prefab("fly", [Body, Fly]);
+const Struck = event("struck", {
+  at: position2(),
+  owner: player(),
+  nth: int(),
+  strike: int(),
+});
+const FLIES = 40;
+const orbit = (tick: number, radius: number, x: number, turned = 0) => ({
+  x: x + Math.sin(tick / 20 + turned) * radius,
+  y: Math.cos(tick / 20 + turned) * radius,
+});
+/** The second player circles far from the first, and half of the flies about each. */
+const pond = defineGame({
+  name: "pond",
+  input: reaching,
+  world: [Body, Fly],
+  prefabs: [RunnerPrefab, FlyPrefab],
+  events: [Struck],
+  systems: [
+    rule("arrive", ({ world, tick }) => {
+      if (tick === 1)
+        for (let nth = 0; nth < FLIES; nth += 1)
+          world.spawn(FlyPrefab, { fly: { nth } });
+      for (const { id } of world.players)
+        if (!world.each(Body).some(({ owner }) => owner === id))
+          world.spawn(RunnerPrefab, { owner: id });
+    }),
+    system("move", [Body], ({ self, tick }) => {
+      if (self.owner === 1) self.body.position = { x: tick % 2, y: 0 };
+      if (self.owner === 2) self.body.position = orbit(tick, 8, 30);
+    }),
+    system("fly", [Body, Fly], ({ self, tick }) => {
+      const { nth } = self.fly;
+      self.body.position = orbit(tick, 9, nth % 2 ? 0 : 30, nth);
+    }),
+    system("strike", [Body], ({ self, seen, input: read, emit }) => {
+      const { strike, count } = read(reaching);
+      if (self.owner === null || !strike) return;
+      for (const { id, owner, body } of seen.each(Body)) {
+        const nth = seen.get(id, Fly)?.fly.nth ?? 0;
+        if (owner !== self.owner)
+          emit(Struck, {
+            at: body.position,
+            owner,
+            nth,
+            strike: Math.round(count.x * 100),
+          });
+      }
+    }),
+  ],
+});
+
+it.each([
+  ["on a line that keeps up", { network: networkProfiles.far, everyMs: 200 }],
+  [
+    // The one before is long bent right when the next strike falls into a stall.
+    "while no news comes",
+    {
+      network: {
+        ...networkProfiles.far,
+        pauses: { everyMs: 1500, lastMs: 400 },
+      },
+      everyMs: 1500,
+    },
+  ],
+])(
+  "shows a strike everything nobody owns where the striker's screen drew it, %s",
+  (_line, { network, everyMs }) => {
+    const drawn: Vec2[][] = [];
+    let last = 0;
+    const match = pretendMatch(pond, {
+      bots: [
+        ({ session, now }) => {
+          if (now < 3400 + drawn.length * everyMs) return {};
+          const flies: Vec2[] = [];
+          for (const { body, fly } of session.world.each(Body, Fly))
+            flies[fly.nth] = { x: body.position.x, y: body.position.y };
+          last = drawn.push(flies) - 1;
+          return { strike: true, count: { x: last / 100, y: 0 } };
+        },
+        still,
+      ],
+      network,
+      seed: 5,
+    });
+    match.upload = networkProfiles.far;
+    const apart: number[] = [];
+    const { match: decided } = match.authority;
+    const step = decided.step.bind(decided);
+    decided.step = (arrivals) => {
+      const result = step(arrivals);
+      for (const { values } of result.happenings) {
+        const { at, owner, nth, strike } = values as {
+          at: Vec2;
+          owner: number | null;
+          nth: number;
+          strike: number;
+        };
+        const { x, y } = owner === null ? drawn[strike][nth] : at;
+        if (owner === null) apart.push(Math.hypot(at.x - x, at.y - y));
+      }
+      return result;
+    };
+    match.play(8);
+    expect(apart.length).toBeGreaterThanOrEqual(3 * FLIES);
+    // A fly moves 0.45 a step and was drawn a frame before the strike, which
+    // is up to three steps for one on its way to the player.
+    expect(Math.max(...apart)).toBeLessThan(1.35);
+    const recording = JSON.parse(JSON.stringify(decided.recording()));
+    expect(replay(pond, recording).world.hash()).toBe(decided.world.hash());
+    expect(() => replay(pond, { ...recording, version: 1 })).toThrow(
+      /version 1/,
+    );
+  },
+);
+
+it("takes a coin off the collector's screen at once, and off the other's when it is gone", () => {
+  const Coin = component("coin", {});
+  const CoinPrefab = prefab("coin", [Body, Coin]);
+  const purse = defineGame({
+    name: "purse",
+    input: reaching,
+    world: [Body, Coin],
+    prefabs: [RunnerPrefab, CoinPrefab],
+    systems: [
+      rule("arrive", ({ world, tick }) => {
+        if (tick === 1) world.spawn(CoinPrefab);
+        for (const { id } of world.players)
+          if (!world.each(Body).some(({ owner }) => owner === id))
+            world.spawn(RunnerPrefab, { owner: id });
+      }),
+      system("collect", [Body], ({ self, world, input: read }) => {
+        if (self.owner === null || !read(reaching).strike) return;
+        for (const { id } of world.each(Coin)) world.remove(id);
+      }),
+    ],
+  });
+  let pressed = 0;
+  const match = pretendMatch(purse, {
+    bots: [
+      ({ now }) => {
+        if (now < 3000 || pressed) return {};
+        pressed = now;
+        return { strike: true };
+      },
+      still,
+    ],
+    network: networkProfiles.far,
+    seed: 5,
+  });
+  const lastSeen = new Map<number, number>();
+  match.play(5, ({ player: whose, client, now }) => {
+    if (client.world.each(Coin).length > 0) lastSeen.set(whose, now);
+  });
+  expect(lastSeen.get(1)! - pressed).toBeLessThan(35);
+  expect(lastSeen.get(2)! - pressed).toBeGreaterThan(100);
+});
+
+it("does not let a page choose the moment one rival is judged at", () => {
+  const strikes = (stepsAgo: number) => {
+    const match = new Match(pond, options);
+    const players = [1, 2].map((id) => ({
+      id,
+      name: "",
+      connected: true,
+      leader: id === 1,
+    }));
+    for (let step = 0; step < 40; step += 1) match.step({ players });
+    const { tick } = match.world;
+    const things = match.world
+      .each(Body)
+      .map(({ id }) => [id, tick - stepsAgo] as const);
+    const sight = { others: tick, things };
+    const { happenings } = match.step({
+      controls: new Map([[1, { strike: true, count: { x: 0, y: 0 } }]]),
+      seen: new Map([[1, sight]]),
+    });
+    // The recording holds what was seen, whatever its giver does with it next.
+    sight.others = 0;
+    replay(pond, match.recording());
+    const at = (owner: number | null) =>
+      happenings.find(({ values }) => values.owner === owner)!.values.at;
+    return { fly: at(null), rival: at(2) };
+  };
+  expect(strikes(20).fly).not.toEqual(strikes(0).fly);
+  expect(strikes(20).rival).toEqual(strikes(0).rival);
 });
 
 it("a recording of commands that carry nothing, or what no command can, replays", () => {

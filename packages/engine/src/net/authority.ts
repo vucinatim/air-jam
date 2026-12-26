@@ -10,7 +10,7 @@ import {
 } from "../match";
 import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
-import { paceOf } from "../view";
+import { paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
 import { ByteReader, ByteWriter } from "./bytes";
 import { easeOff, Flight } from "./clock";
@@ -81,6 +81,12 @@ class Seat {
 
   constructor(public player: Player) {}
 }
+
+/** What a screen shows some steps on, as far as anyone knows. */
+const laterBy = (steps: number, { others, things }: Sight): Sight => ({
+  others: others + steps,
+  things: things.map(([id, step]) => [id, step + steps]),
+});
 
 /** One player's connection as its host drives it. */
 export interface Connection {
@@ -366,7 +372,9 @@ export class Authority {
     const base = arrived ?? {
       tick,
       controls: holds ? heldControls(input, seat.last!.controls) : this.atRest,
-      seen: seat.last ? seat.last.seen + (tick - seat.last.tick) : tick,
+      seen: seat.last
+        ? laterBy(tick - seat.last.tick, seat.last.seen)
+        : { others: tick, things: [] },
     };
     seat.last = base;
     // A late press is played now with all that belonged to it: where it aimed
@@ -380,7 +388,7 @@ export class Authority {
   private step(): void {
     const tick = this.match.world.tick + 1;
     const controls = new Map<PlayerId, StepControls>();
-    const seen = new Map<PlayerId, number>();
+    const seen = new Map<PlayerId, Sight>();
     const commands: { seat: Seat; number: number; sent: SentCommand }[] = [];
     for (const [id, seat] of this.seats) {
       if (!seat.player.connected) seat.last = null;

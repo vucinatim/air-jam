@@ -39,7 +39,7 @@ export const runMcpDoctor = async ({
     `MCP script: ${setup.package.scriptPresent ? kleur.green("present") : kleur.yellow("missing")}`,
   );
   console.log(
-    `Portable declaration: ${setup.portableDeclaration.present ? kleur.green(setup.portableDeclaration.configPath) : kleur.yellow(`missing (${AIRJAM_PROJECT_MCP_FILE})`)}`,
+    `Portable declaration: ${setup.portableDeclaration.present ? kleur.green(setup.portableDeclaration.configPath) : kleur.yellow(`missing from ${AIRJAM_PROJECT_MCP_FILE}; add it with airjam mcp init`)}`,
   );
   console.log(
     `Codex registration: ${setup.clients.codex.registered ? kleur.green("present") : kleur.yellow("missing")}`,
@@ -71,7 +71,7 @@ export const runMcpInit = async ({
   } else {
     console.log(
       kleur.green(
-        `Wrote portable MCP declaration to ${inspection.portableDeclaration.configPath}`,
+        `Air Jam is declared in ${inspection.portableDeclaration.configPath}`,
       ),
     );
   }

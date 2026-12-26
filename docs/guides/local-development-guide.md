@@ -37,7 +37,9 @@ session owns them, choose unused ports rather than stopping that session:
 AIR_JAM_SERVER_PORT=4311 VITE_PORT=4310 pnpm run dev -- --game=pong
 ```
 
-Startup checks the requested ports and fails without killing their owners.
+Startup checks the requested ports and fails without killing their owners. The
+message names each owner and gives two free ports as lines for `.env.local`, which
+wins over `.env`; the shell wins over both.
 Stopping this command shuts down only its own child processes. The SDK's first
 successful build must complete before the game starts.
 
@@ -45,8 +47,15 @@ In generated projects, `pnpm run dev` (`airjam dev`) owns the server and game
 processes it launches. Ctrl-C, terminal closure (SIGHUP), and SIGTERM stop them,
 including descendants started through pnpm, so their ports are available for the
 next run. They stay in the caller's process group, so a caller that stops its
-group, such as Studio closing a workspace, stops them too. A server reused from
-another session stays running.
+group, such as Studio closing a workspace, stops them too. `airjam dev` borrows a
+room server only when this project started it, and such a server stays running.
+
+A process counts as this project's only when a record under `.airjam/devtools/`
+holds its number together with its start time (and the boot, on Linux):
+`managed-processes.json`, `dev-topology.json` and `room-server.json`. `status`,
+`dev stop` and `reset:local` go by that alone. They look at the ports the project is
+set to use, end what is recorded, including what a crash left behind, and report
+everything else without stopping it.
 
 Workspace package builds record their process ID and hostname in the build lock.
 A later build immediately reclaims a lock whose process has died on this host

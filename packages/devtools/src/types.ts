@@ -193,6 +193,7 @@ export type BundleLocalReleaseOptions = {
   distDir?: string;
   out?: string;
   skipBuild?: boolean;
+  signal?: AbortSignal;
 };
 
 export type BundleLocalReleaseResult = {
@@ -279,6 +280,8 @@ export type PublishPlatformReleaseOptions = {
   platformUrl?: string;
   token?: string;
   releaseId: string;
+  /** Stops the publish only until its request is sent. */
+  signal?: AbortSignal;
 };
 
 export type UploadPlatformReleaseGenerationOptions = {
@@ -287,6 +290,7 @@ export type UploadPlatformReleaseGenerationOptions = {
   releaseId: string;
   cwd?: string;
   bundlePath: string;
+  signal?: AbortSignal;
 };
 
 export type FinalizePlatformReleaseGenerationOptions = {
@@ -294,6 +298,7 @@ export type FinalizePlatformReleaseGenerationOptions = {
   token?: string;
   releaseId: string;
   generationId: string;
+  signal?: AbortSignal;
 };
 
 export type ExportPlatformReleaseGenerationOptions = {
@@ -303,6 +308,7 @@ export type ExportPlatformReleaseGenerationOptions = {
   generationId: string;
   cwd?: string;
   out?: string;
+  signal?: AbortSignal;
 };
 
 export type ExportPlatformReleaseGenerationResult =
@@ -324,6 +330,8 @@ export type SubmitPlatformReleaseOptions = {
   processingTimeoutMs?: number;
   processingPollIntervalMs?: number;
   publish?: boolean;
+  /** Stops the work at its next step; a publish request already sent is awaited. */
+  signal?: AbortSignal;
 };
 
 export type ListPlatformReleaseTargetsResult =
@@ -462,6 +470,10 @@ export type AirJamManagedDevProcess = {
   logPath: string;
   expectedLogPath: string | null;
   startedAt: string;
+  /** The ports it was started on. */
+  ports: number[];
+  /** Its supervisor first, then what listens on those ports for it. */
+  recorded: import("./recorded-processes.js").RecordedProcess[];
 };
 
 export type AirJamSurfaceUrlSummary = {
@@ -492,7 +504,8 @@ export type StartDevOptions = {
 };
 
 export type StartDevResult = {
-  process: AirJamManagedDevProcess;
+  /** Null when this project's game already runs from its own `airjam dev`. */
+  process: AirJamManagedDevProcess | null;
   reusedExistingProcess: boolean;
   topology: AirJamRuntimeTopology;
 };
@@ -507,13 +520,16 @@ export type StopDevResult = {
   stopped: AirJamManagedDevProcess[];
 };
 
-export type AirJamUnmanagedDevProcess = {
-  pid: number;
+/** Who listens on some of a project's ports, as far as the system tells. */
+export type AirJamPortHolder = {
+  /** Null when the system does not name the process. */
+  pid: number | null;
   ports: number[];
-  command: string | null;
-  startedAt: string | null;
-  ageMs: number | null;
-  managed: false;
+  /** The program's name, never its command line, which may hold secrets. */
+  program: string | null;
+  folder: string | null;
+  /** True only when this project's own records name the process. */
+  ours: boolean;
 };
 
 export type GetDevStatusOptions = {
@@ -526,9 +542,14 @@ export type AirJamDevStatus = {
       typeof import("./game-session-broker.js").getGameSessionBrokerStatus
     >
   >;
+  /** Running dev processes started through devtools. */
   processes: AirJamManagedDevProcess[];
-  unmanagedProcesses: AirJamUnmanagedDevProcess[];
+  /** Everything else on this project's ports, `ours` or not. */
+  unmanagedProcesses: AirJamPortHolder[];
+  /** The ports this project is set to use or is using. */
   knownPorts: number[];
+  /** What to do when a port is held by something that is not ours. */
+  advice: string | null;
 };
 
 export type ResetLocalDevOptions = {
@@ -540,9 +561,12 @@ export type ResetLocalDevResult = {
     ReturnType<typeof import("./game-session-broker.js").stopGameSessionBroker>
   >;
   stoppedManaged: AirJamManagedDevProcess[];
-  stoppedUnmanaged: AirJamUnmanagedDevProcess[];
-  remainingUnmanaged: AirJamUnmanagedDevProcess[];
+  /** This project's own processes that were not started through devtools. */
+  stoppedUnmanaged: AirJamPortHolder[];
+  /** What still holds this project's ports and was left alone. */
+  remainingUnmanaged: AirJamPortHolder[];
   knownPorts: number[];
+  advice: string | null;
 };
 
 export type GetTopologyOptions = {

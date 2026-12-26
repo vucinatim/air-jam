@@ -46,6 +46,10 @@
       "types": "./dist/dev.d.ts",
       "import": "./dist/dev.js"
     },
+    "./live-dev": {
+      "types": "./dist/live-dev.d.ts",
+      "import": "./dist/live-dev.js"
+    },
     "./game-session": {
       "types": "./dist/game-session.d.ts",
       "import": "./dist/game-session.js"

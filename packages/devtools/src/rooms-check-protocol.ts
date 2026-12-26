@@ -33,7 +33,11 @@ export const deviceCommandSchema = z.discriminatedUnion("type", [
     statesPerSecond: z.number().nonnegative(),
     /** False sends no client pings, as a hidden tab's throttled timers do. */
     heartbeat: z.boolean(),
+    /** Also publishes a hand for every seat, which only that seat may see. */
+    hands: z.boolean().optional(),
   }),
+  /** The host locks its room to new players, or opens it again. */
+  z.object({ type: z.literal("lock"), locked: z.boolean() }),
   z.object({
     type: z.literal("phone"),
     link: linkSchema,
@@ -193,7 +197,15 @@ export const deviceEventSchema = z.discriminatedUnion("type", [
     presses: z.number(),
   }),
   z.object({ type: z.literal("published"), at: z.number(), tick: z.number() }),
-  z.object({ type: z.literal("state"), at: z.number(), tick: z.number() }),
+  z.object({
+    type: z.literal("state"),
+    at: z.number(),
+    tick: z.number(),
+    /** The hands this phone can see, by the seat they belong to. */
+    hands: z.record(z.string(), z.string()).optional(),
+  }),
+  /** The host asked for the lock; everything it publishes later follows it. */
+  z.object({ type: z.literal("lock"), at: z.number() }),
   z.object({
     type: z.literal("ready"),
     at: z.number(),
@@ -224,6 +236,9 @@ export const ROOMS_CHECK_SCENARIOS = [
   "network-switch",
   "network-stall",
   "duplicate-join",
+  "wrong-host-key",
+  "locked-room",
+  "private-state",
   "host-reload",
   "host-gone",
   "background-host",

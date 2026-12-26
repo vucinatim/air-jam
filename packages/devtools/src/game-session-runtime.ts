@@ -127,6 +127,8 @@ export function createGameSessionRuntime(ownerInstanceId = randomUUID()) {
       mode: options.mode,
       secure: options.secure,
     });
+    // A game its person started by hand is joined, and never ours to stop.
+    if (!started.process) return null;
     const processId = started.process.id;
     const existing = devProcessLeases.get(processId);
     devProcessLeases.set(processId, {

@@ -62,10 +62,7 @@ import {
   uploadPlatformReleaseGeneration,
   validateLocalRelease,
 } from "@air-jam/devtools/release";
-import type {
-  CallToolResult,
-  ToolExecution,
-} from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import toolContract from "../tool-contract.json" with { type: "json" };
 
@@ -79,11 +76,15 @@ type AirJamQualityGate =
   | "scaffold-smoke"
   | "release-check";
 
+export type AirJamMcpToolCall = { signal?: AbortSignal };
+
 export type AirJamMcpToolDefinition = {
   description: string;
   inputSchema: z.ZodTypeAny;
-  run: (args: never) => Promise<Pick<CallToolResult, "content">>;
-  execution?: ToolExecution;
+  run: (
+    args: never,
+    call?: AirJamMcpToolCall,
+  ) => Promise<Pick<CallToolResult, "content">>;
 };
 
 const withJsonText = <T>(value: T) => ({
@@ -349,23 +350,24 @@ export const buildToolDefinitions = ({
     },
     "airjam.release_bundle": {
       description:
-        "Build and bundle a hosted release zip from a standalone Air Jam game project.",
+        "Build and bundle a hosted release zip from a standalone Air Jam game project. A running build cannot be interrupted: a cancel takes effect when it ends, and writes no zip. If your client gave up during a long build, call again with skipBuild to reuse its output.",
       inputSchema: RELEASE_BUNDLE_INPUT_SCHEMA,
-      execution: {
-        taskSupport: "required",
-      },
-      run: async ({
-        cwd,
-        distDir,
-        out,
-        skipBuild,
-      }: z.infer<typeof RELEASE_BUNDLE_INPUT_SCHEMA>) =>
+      run: async (
+        {
+          cwd,
+          distDir,
+          out,
+          skipBuild,
+        }: z.infer<typeof RELEASE_BUNDLE_INPUT_SCHEMA>,
+        { signal }: AirJamMcpToolCall = {},
+      ) =>
         withJsonText(
           await bundleLocalRelease({
             cwd,
             distDir,
             out,
             skipBuild,
+            signal,
           }),
         ),
     },
@@ -415,18 +417,18 @@ export const buildToolDefinitions = ({
     },
     "airjam.release_upload": {
       description:
-        "Upload an existing hosted release zip as a new immutable generation and return the exact generation needed for resumable finalization.",
+        "Upload an existing hosted release zip as a new immutable generation and return the exact generation needed for resumable finalization. A cancelled or timed-out call returns nothing; airjam.release_inspect shows which generations the release has.",
       inputSchema: RELEASE_UPLOAD_INPUT_SCHEMA,
-      execution: {
-        taskSupport: "required",
-      },
-      run: async ({
-        platformUrl,
-        environment,
-        releaseId,
-        cwd,
-        bundle,
-      }: z.infer<typeof RELEASE_UPLOAD_INPUT_SCHEMA>) =>
+      run: async (
+        {
+          platformUrl,
+          environment,
+          releaseId,
+          cwd,
+          bundle,
+        }: z.infer<typeof RELEASE_UPLOAD_INPUT_SCHEMA>,
+        { signal }: AirJamMcpToolCall = {},
+      ) =>
         withJsonText(
           await uploadPlatformReleaseGeneration({
             platformUrl: resolveExplicitPlatformUrl({
@@ -436,6 +438,7 @@ export const buildToolDefinitions = ({
             releaseId,
             cwd,
             bundlePath: bundle,
+            signal,
           }),
         ),
     },
@@ -462,19 +465,19 @@ export const buildToolDefinitions = ({
     },
     "airjam.release_export": {
       description:
-        "Download one exact immutable hosted release generation without overwriting an existing local archive.",
+        "Download one exact immutable hosted release generation without overwriting an existing local archive. A cancelled or failed download leaves no partial file behind.",
       inputSchema: RELEASE_EXPORT_INPUT_SCHEMA,
-      execution: {
-        taskSupport: "required",
-      },
-      run: async ({
-        platformUrl,
-        environment,
-        releaseId,
-        generationId,
-        cwd,
-        out,
-      }: z.infer<typeof RELEASE_EXPORT_INPUT_SCHEMA>) =>
+      run: async (
+        {
+          platformUrl,
+          environment,
+          releaseId,
+          generationId,
+          cwd,
+          out,
+        }: z.infer<typeof RELEASE_EXPORT_INPUT_SCHEMA>,
+        { signal }: AirJamMcpToolCall = {},
+      ) =>
         withJsonText(
           await exportPlatformReleaseGeneration({
             platformUrl: resolveExplicitPlatformUrl({
@@ -485,29 +488,30 @@ export const buildToolDefinitions = ({
             generationId,
             cwd,
             out,
+            signal,
           }),
         ),
     },
     "airjam.release_submit": {
       description:
-        "Bundle a standalone Air Jam game if needed, upload it as a hosted release draft, enqueue durable processing, optionally wait, and optionally publish after readiness.",
+        "Bundle a standalone Air Jam game if needed, upload it as a hosted release draft, enqueue durable processing, optionally wait, and optionally publish after readiness. Waiting and publishing can take minutes, and many clients cancel a call by themselves after 60 seconds. If yours might, leave out waitForProcessing and publish, follow the release with airjam.release_inspect, and call airjam.release_publish once it is ready. A cancelled call returns nothing. It stops at the next step and publishes nothing, unless the publish request was already sent: that can still take effect, or the platform may refuse it. What was already uploaded stays. So after a cancel, never assume and never submit again blindly: find the release with airjam.release_list, look at it with airjam.release_inspect, and go on from there.",
       inputSchema: RELEASE_SUBMIT_INPUT_SCHEMA,
-      execution: {
-        taskSupport: "required",
-      },
-      run: async ({
-        platformUrl,
-        environment,
-        game,
-        versionLabel,
-        cwd,
-        distDir,
-        bundle,
-        skipBuild,
-        waitForProcessing,
-        processingTimeoutSeconds,
-        publish,
-      }: z.infer<typeof RELEASE_SUBMIT_INPUT_SCHEMA>) =>
+      run: async (
+        {
+          platformUrl,
+          environment,
+          game,
+          versionLabel,
+          cwd,
+          distDir,
+          bundle,
+          skipBuild,
+          waitForProcessing,
+          processingTimeoutSeconds,
+          publish,
+        }: z.infer<typeof RELEASE_SUBMIT_INPUT_SCHEMA>,
+        { signal }: AirJamMcpToolCall = {},
+      ) =>
         withJsonText(
           await submitPlatformRelease({
             platformUrl: resolveExplicitPlatformUrl({
@@ -525,17 +529,22 @@ export const buildToolDefinitions = ({
               ? {}
               : { processingTimeoutMs: processingTimeoutSeconds * 1_000 }),
             publish,
+            signal,
           }),
         ),
     },
     "airjam.release_publish": {
-      description: "Publish one ready hosted release on the Air Jam platform.",
+      description:
+        "Publish one ready hosted release on the Air Jam platform. Once sent, a publish cannot be called back, not even by cancelling. If this call is cancelled, times out or loses its answer, the game may be live: look with airjam.release_inspect before publishing again.",
       inputSchema: RELEASE_MUTATION_INPUT_SCHEMA,
-      run: async ({
-        platformUrl,
-        environment,
-        releaseId,
-      }: z.infer<typeof RELEASE_MUTATION_INPUT_SCHEMA>) =>
+      run: async (
+        {
+          platformUrl,
+          environment,
+          releaseId,
+        }: z.infer<typeof RELEASE_MUTATION_INPUT_SCHEMA>,
+        { signal }: AirJamMcpToolCall = {},
+      ) =>
         withJsonText(
           await publishPlatformRelease({
             platformUrl: resolveExplicitPlatformUrl({
@@ -543,6 +552,7 @@ export const buildToolDefinitions = ({
               environment,
             }),
             releaseId,
+            signal,
           }),
         ),
     },
@@ -567,7 +577,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.start_dev": {
       description:
-        "Start the Air Jam local dev stack for the current project and return the managed process id plus resolved topology.",
+        "Start this project's local dev stack, or join its own game when it already runs, and return the managed process id (null for a game started by hand) plus resolved topology. A port taken by anything else fails and names two free ports for .env.local; write those two lines and call this again.",
       inputSchema: startDevInputSchema,
       run: async (input: z.infer<typeof startDevInputSchema>) =>
         withJsonText(await startDev(input)),
@@ -581,7 +591,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.status": {
       description:
-        "List Air Jam dev processes plus unmanaged listeners on known local Air Jam ports.",
+        "List this project's dev processes and everything else that holds its ports, with process number, program, folder and whether it is ours.",
       inputSchema: z.object({
         cwd: z.string().optional(),
       }),
@@ -590,7 +600,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.reset_local": {
       description:
-        "Best-effort cleanup for local Air Jam dev state: stop managed dev processes and stale known-port Air Jam listeners.",
+        "Stop this project's own dev processes, including ones a crash left behind. Anything else on its ports is reported and left running.",
       inputSchema: z.object({
         cwd: z.string().optional(),
       }),

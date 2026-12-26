@@ -12,6 +12,7 @@ module that owns their operation. There is no catch-all root import.
 | `context`             | Discover and inspect a game or declared workspace                 |
 | `games`               | Inspect games and their available capabilities                    |
 | `dev`                 | Start, inspect, reset and stop managed development                |
+| `live-dev`            | Record this project's dev processes and check its ports           |
 | `logs`                | Read the unified development log stream                           |
 | `controller`          | Connect virtual controllers, send input and inspect runtime state |
 | `agent`               | Inspect semantic game contracts and invoke actions                |

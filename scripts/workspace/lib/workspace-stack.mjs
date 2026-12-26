@@ -41,27 +41,6 @@ const killProcessGroup = (pid, reason, signal = "SIGTERM") => {
   }
 };
 
-export const assertWorkspacePortsAvailable = async ({ ports }) => {
-  for (const port of ports) {
-    for (const host of ["127.0.0.1", "0.0.0.0", "::1", "::"]) {
-      await new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.once("error", (error) =>
-          reject(
-            new Error(
-              `Workspace port ${port} is unavailable; inspect status and stop only the owning session before restarting.`,
-              { cause: error },
-            ),
-          ),
-        );
-        server.listen({ port, host, ipv6Only: host === "::" }, () =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      });
-    }
-  }
-};
-
 export const findAvailablePort = async () =>
   new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -381,5 +360,6 @@ export const createWorkspaceProcessGroup = ({
   return {
     run,
     shutdown,
+    pidOf: (name) => children.find((entry) => entry.name === name)?.child.pid,
   };
 };
