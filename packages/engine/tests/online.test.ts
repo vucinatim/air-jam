@@ -321,6 +321,50 @@ describe("an online match", () => {
     expect(report.poor).toBe(true);
   });
 
+  it("never walks on for long after the keys are let go, however the line fills and empties", () => {
+    const { good } = networkProfiles;
+    const behind = (waitMs: number, bytesPerSecond = 60_000) => ({
+      ...good,
+      busy: { waitMs, bytesPerSecond },
+    });
+    const evening = [
+      (ms: number) => (ms % 3000 < 700 ? behind(900) : good),
+      (ms: number) => behind(1200 * (ms / 4500)),
+      () => behind(300, 3000),
+    ];
+    const restless: Bot = ({ now }) =>
+      now % 1500 < 700
+        ? { move: { x: Math.floor(now / 1500) % 2 ? 1 : -1, y: 0 } }
+        : {};
+    const match = pretendMatch(ballArena, {
+      bots: [restless, still],
+      network: good,
+      seed: 4,
+    });
+    const play = (ms: number, line: (ms: number) => NetworkProfile) => {
+      let walkedOnMs = 0;
+      let walked = 0;
+      for (let passed = 0; passed < ms; passed += 50) {
+        match.upload = line(passed);
+        match.play(0.05);
+        const { body } = match.authority.match.world
+          .each(Body, Fighter)
+          .find(({ owner }) => owner === 1)!;
+        if (Math.hypot(body.velocity.x, body.velocity.y) < 0.5) continue;
+        walked += 50;
+        const letGoMs = (match.now % 1500) - 700;
+        walkedOnMs = Math.max(walkedOnMs, letGoMs);
+      }
+      return { walkedOnMs, share: walked / ms };
+    };
+    for (const line of evening) {
+      expect(play(4500, line).walkedOnMs).toBeLessThan(700);
+      play(1200, () => good);
+      expect(match.clients.get(1)!.report.poor).toBe(false);
+    }
+    expect(play(1500, () => good).share).toBeGreaterThan(0.4);
+  });
+
   it("does not take its own page standing still for a slow line", () => {
     const match = pretendMatch(ballArena, {
       bots: [ballChaser(), ballChaser()],
