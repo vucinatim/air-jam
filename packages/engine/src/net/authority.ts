@@ -1,5 +1,5 @@
 import type { PlayerId } from "../fields";
-import type { Game } from "../game";
+import { MAX_PLAYERS, type Game } from "../game";
 import type { StepControls } from "../input";
 import {
   controlsAtRest,
@@ -19,6 +19,7 @@ import type { Link } from "./link";
 import {
   MAX_COMMANDS_OPEN,
   readClientMessage,
+  runMeant,
   writeBroken,
   writeSnapshotHeader,
   type ClientMessage,
@@ -30,7 +31,6 @@ import { knowledgeOf, writeSnapshot } from "./snapshot";
 const MAX_STEPS_AHEAD = 180;
 /** How late a press may come and still count, played at the next step. */
 const MAX_PRESS_LATE_STEPS = 30;
-const MAX_PLAYER = 255;
 /** Without word from a player for this long they are told only so often. */
 const UNHEARD_STEPS = 90;
 const UNHEARD_EVERY_STEPS = 16;
@@ -78,8 +78,14 @@ class Seat {
   /** Snapshots under way, by step. */
   flight = new Flight();
   lateMs = 0;
+  /** Whether the page has shown that it follows this very run. */
+  follows = false;
 
-  constructor(public player: Player) {}
+  constructor(
+    public player: Player,
+    /** Whether anybody has followed the match from here, before a restart or since. */
+    public played = false,
+  ) {}
 }
 
 /** What a screen shows some steps on, as far as anyone knows. */
@@ -99,17 +105,19 @@ export interface Connection {
   closed(): boolean;
 }
 
-/**
- * Decides one match for players elsewhere: takes their controls, steps the
- * match on the clock it is given and tells each player what they may know.
- */
+/** Who has a seat now, which the world only learns with its next step. */
 interface SavedSeat {
-  readonly id: PlayerId;
+  readonly player: Player;
+  readonly played: boolean;
   readonly page: number | null;
   readonly commandsDone: number;
   readonly answers: Seat["answers"];
 }
 
+/**
+ * Decides one match for players elsewhere: takes their controls, steps the
+ * match on the clock it is given and tells each player what they may know.
+ */
 export class Authority {
   readonly game: Game;
   private readonly fingerprint: number;
@@ -134,15 +142,12 @@ export class Authority {
     this.game = match.game;
     this.atRest = controlsAtRest(match.game);
     this.fingerprint = fingerprintOf(match.game);
-    // Everyone seated before a restart keeps their seat and may come back to it.
-    for (const player of match.world.players)
-      this.seats.set(player.id, new Seat({ ...player, connected: false }));
-    this.seatsChanged = this.seats.size > 0;
   }
 
   /**
-   * Goes on from a save: the match, and which commands are already in it, so
-   * a page that asks again is answered rather than obeyed twice.
+   * Goes on from a save: the match, who has a seat to come back to, and which
+   * commands are already in it, so a page that asks again is answered rather
+   * than obeyed twice.
    */
   static resume(
     game: Game,
@@ -159,12 +164,14 @@ export class Authority {
     const match = Match.resume(game, reader.rest(), options);
     const authority = new Authority(match, run, onFault);
     authority.lastPlayer = lastPlayer;
-    for (const { id, page, commandsDone, answers } of seats) {
-      const seat = authority.seats.get(id);
-      if (!seat) continue;
+    for (const { player, played, page, commandsDone, answers } of seats) {
+      const away = { connected: false, ready: false, slow: false };
+      const seat = new Seat({ ...player, ...away }, played);
       Object.assign(seat, { page, commandsDone, answers });
       seat.commandsSeen = commandsDone;
+      authority.seats.set(player.id, seat);
     }
+    authority.seatsChanged = true;
     return authority;
   }
 
@@ -173,9 +180,10 @@ export class Authority {
     const writer = new ByteWriter();
     writer.json({
       lastPlayer: this.lastPlayer,
-      seats: [...this.seats].map(
-        ([id, { page, commandsDone, answers }]): SavedSeat => ({
-          id,
+      seats: [...this.seats.values()].map(
+        ({ player, played, page, commandsDone, answers }): SavedSeat => ({
+          player,
+          played,
           page,
           commandsDone,
           answers,
@@ -195,8 +203,8 @@ export class Authority {
     const { world } = this.match;
     const owners = new Set<PlayerId>();
     for (const slot of world.living()) owners.add(world.owners.array[slot]);
-    for (let tried = 0; tried < MAX_PLAYER; tried += 1) {
-      this.lastPlayer = (this.lastPlayer % MAX_PLAYER) + 1;
+    for (let tried = 0; tried < MAX_PLAYERS; tried += 1) {
+      this.lastPlayer = (this.lastPlayer % MAX_PLAYERS) + 1;
       const id = this.lastPlayer;
       if (!this.seats.has(id) && !world.player(id) && !owners.has(id))
         return id;
@@ -213,7 +221,14 @@ export class Authority {
     const leads = !this.players.some(({ leader }) => leader);
     const seat =
       this.seats.get(id) ??
-      new Seat({ id, name, leader: leads, connected: true });
+      new Seat({
+        id,
+        name,
+        leader: leads,
+        connected: true,
+        ready: false,
+        slow: false,
+      });
     this.seats.set(id, seat);
     seat.player = { ...seat.player, name, connected: true };
     seat.link = link;
@@ -226,12 +241,29 @@ export class Authority {
       receive: (message, now) => {
         if (seat.link !== link) return;
         if (this.match.broken) return this.tellBroken(link);
-        this.receive(seat, readClientMessage(message, this.game), now);
+        let read: ClientMessage;
+        try {
+          read = readClientMessage(message, this.game);
+        } catch (error) {
+          // A page left open since another version may say what this one does
+          // not know. It is answered, which tells it to reload.
+          const run = runMeant(message);
+          if (!run || run === this.run) throw error;
+          seat.heardAt = now;
+          seat.follows = false;
+          return;
+        }
+        this.receive(seat, read, now);
       },
       closed: () => {
         if (seat.link !== link) return false;
         seat.link = null;
-        seat.player = { ...seat.player, connected: false };
+        seat.player = {
+          ...seat.player,
+          connected: false,
+          ready: false,
+          slow: false,
+        };
         this.seatsChanged = true;
         return true;
       },
@@ -261,6 +293,11 @@ export class Authority {
   msToNextStep(now: number): number {
     const steps = this.match.world.tick + 1 - this.exactTick(now);
     return Math.max(1, Math.ceil((steps * 1000) / this.game.stepsPerSecond));
+  }
+
+  /** Whether somebody has followed the match from this seat, so it is worth keeping for them. */
+  hasPlayed(player: PlayerId): boolean {
+    return this.seats.get(player)?.played ?? false;
   }
 
   controlsReport(player: PlayerId): ControlsReport | undefined {
@@ -313,9 +350,16 @@ export class Authority {
     }
     seat.echo = message.sentAt;
     seat.heardAt = now;
+    const { ready, slow } = message;
+    if (ready !== seat.player.ready || slow !== seat.player.slow) {
+      seat.player = { ...seat.player, ready, slow };
+      this.seatsChanged = true;
+    }
     this.takeCommands(seat, message);
+    seat.follows = message.run === this.run;
+    seat.played ||= seat.follows;
     // Steps counted in an earlier run would stand in the way of this one's.
-    if (message.run !== this.run) return;
+    if (!seat.follows) return;
     seat.lateMs = message.lateMs;
     // It could not follow, so it is told everything from the start.
     if (message.confirmed === 0 && seat.confirmed > 0)
@@ -431,6 +475,9 @@ export class Authority {
       const pace = paceOf(world) * easeOff(Math.max(seat.lateMs, waited));
       if (seat.told > 0 && world.tick - seat.told < pace) continue;
       const { ordered } = seat.link;
+      // One picture is enough to answer. A page of another version could not
+      // read what follows, and a new one misses nothing by it.
+      if (ordered && !seat.follows && seat.told > 0) continue;
       // Someone who has confirmed nothing for a while is told less often: each
       // snapshot is then a whole one.
       if (
@@ -469,9 +516,14 @@ export class Authority {
         slack: seat.slack,
         made: world.counterOf(id),
         answers: seat.answers,
-        happenings: this.happenings.filter(
-          ({ tick, to }) => tick > baseline && (to === null || to.includes(id)),
-        ),
+        // Nothing of the game's own before the page follows: of another version,
+        // it could not read as far as being told so.
+        happenings: seat.follows
+          ? this.happenings.filter(
+              ({ tick, to }) =>
+                tick > baseline && (to === null || to.includes(id)),
+            )
+          : [],
       });
       writeSnapshot(writer, { world, knowledge }, before);
       seat.link.send(writer.finish());

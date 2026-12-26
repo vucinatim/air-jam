@@ -3,8 +3,9 @@ import { joinRoom, matchObject } from "../src/hosts/durable-object";
 import { MatchTable } from "../src/hosts/table";
 import { ballArena } from "./ball-arena";
 
-const ROOM = "room/r";
-const MATCH = "match/r/0";
+const CODE = "gardenroom";
+const ROOM = `room/${CODE}`;
+const MATCH = `match/${CODE}/0`;
 const ANA = JSON.stringify({ seat: "ana".padEnd(22, "-"), name: "Ana" });
 const BOR = JSON.stringify({ seat: "bor".padEnd(22, "-"), name: "Bor" });
 
@@ -66,11 +67,14 @@ const newCloud = () => {
   return {
     diskOf,
     tickOf: (name: string) => running.get(name)?.authority?.match.world.tick,
-    async join(hello: string): Promise<Socket> {
-      const request = new Request("https://arena.example/", {
-        headers: { upgrade: "websocket" },
+    ask(path: string, origin: string): Promise<Response> {
+      const request = new Request(`https://arena.example${path}`, {
+        headers: { upgrade: "websocket", origin },
       });
-      await joinRoom(request as Parameters<typeof joinRoom>[0], namespace, "r");
+      return joinRoom(request as Parameters<typeof joinRoom>[0], namespace);
+    },
+    async join(hello: string): Promise<Socket> {
+      await this.ask(`/match/${CODE}`, "https://arena.example");
       const socket = Socket.newest;
       socket.tell("message", hello);
       return socket;
@@ -156,4 +160,13 @@ it("goes on with a match that lies on the disk as its table saved it", async () 
   cloud.diskOf(MATCH).kept.set("match", table.save());
   await cloud.join(ANA);
   expect(cloud.tickOf(MATCH)).toBeGreaterThanOrEqual(tick);
+});
+
+it("opens a match only for a page of its own site, and only at a room", async () => {
+  const cloud = newCloud();
+  const statusOf = async (path: string, origin: string) =>
+    (await cloud.ask(path, origin)).status;
+  expect(await statusOf(`/match/${CODE}`, "https://other.example")).toBe(403);
+  expect(await statusOf("/match/short", "https://arena.example")).toBe(404);
+  expect(cloud.tickOf(MATCH)).toBeUndefined();
 });

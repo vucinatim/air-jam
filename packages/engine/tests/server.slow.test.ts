@@ -1,8 +1,12 @@
 import { setTimeout as rest } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { joinMatch, newSeatKey, type OnlineSession } from "../src/hosts/join";
+import { overWebSocket } from "../src/hosts/line";
 import { serveMatch, serveMatches } from "../src/hosts/node";
+import { defineGame } from "../src/index";
 import { ballArena, Body, Fighter } from "./ball-arena";
+
+const duel = defineGame({ ...ballArena, players: 2 });
 
 const until = async (holds: () => boolean, sessions: OnlineSession[]) => {
   const deadline = performance.now() + 30_000;
@@ -17,12 +21,13 @@ const until = async (holds: () => boolean, sessions: OnlineSession[]) => {
 };
 
 it("serves a match over real sockets, turns strangers away and goes on after a restart", async () => {
-  let server = await serveMatch(ballArena, { maxPlayers: 2 });
+  let server = await serveMatch(duel);
   const { port } = server;
   const url = `ws://127.0.0.1:${port}`;
+  const at = (seat = newSeatKey()) => ({ reach: overWebSocket(url), seat });
   const seat = newSeatKey();
-  const ana = joinMatch(ballArena, url, { name: "Ana", seat });
-  const bor = joinMatch(ballArena, url, { name: "Bor" });
+  const ana = joinMatch(duel, at(seat), { name: "Ana" });
+  const bor = joinMatch(duel, at(), { name: "Bor" });
   const fighters = (session: OnlineSession) =>
     session.world.each(Body, Fighter);
   const mine = () => fighters(ana).find(({ owner }) => owner === ana.me);
@@ -32,7 +37,7 @@ it("serves a match over real sockets, turns strangers away and goes on after a r
       [ana, bor],
     );
     const id = mine()!.id;
-    const late = joinMatch(ballArena, url, { name: "Cene" });
+    const late = joinMatch(duel, at(), { name: "Cene" });
     await until(() => late.status.phase === "refused", [ana, bor, late]);
 
     const garbage = new WebSocket(url);
@@ -45,12 +50,20 @@ it("serves a match over real sockets, turns strangers away and goes on after a r
     const saved = server.save();
     await server.close();
     await until(() => ana.status.phase === "reconnecting", [ana, bor]);
-    server = await serveMatch(ballArena, { port, saved, maxPlayers: 2 });
+    server = await serveMatch(duel, { port, saved });
     await until(
       () => ana.status.phase === "playing" && bor.status.phase === "playing",
       [ana, bor],
     );
     await until(() => mine()?.id === id, [ana, bor]);
+
+    const again = joinMatch(duel, at(seat), { name: "Ana" });
+    await until(
+      () => ana.status.phase === "refused" && again.status.phase === "playing",
+      [ana, bor, again],
+    );
+    expect(again.me).toBe(ana.me);
+    again.leave();
   } finally {
     ana.leave();
     bor.leave();
@@ -59,9 +72,16 @@ it("serves a match over real sockets, turns strangers away and goes on after a r
 });
 
 it("plays a match of its own at each address", async () => {
-  const server = await serveMatches(ballArena, { maxPlayers: 2 });
+  const server = await serveMatches(duel);
   const join = (room: string, name: string) =>
-    joinMatch(ballArena, `ws://127.0.0.1:${server.port}/${room}`, { name });
+    joinMatch(
+      duel,
+      {
+        reach: overWebSocket(`ws://127.0.0.1:${server.port}/${room}`),
+        seat: newSeatKey(),
+      },
+      { name },
+    );
   const sessions = [
     join("one", "Ana"),
     join("one", "Bor"),

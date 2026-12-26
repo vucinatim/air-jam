@@ -24,6 +24,8 @@ export interface GameDeclaration {
   commands?: readonly Command[];
   events?: readonly GameEvent[];
   stepsPerSecond?: number;
+  /** How many it is for at most; whoever comes after them is turned away. */
+  players?: number;
   /**
    * Which entities a player is told about, such as those near them. Everything
    * when left out. A player always knows their own.
@@ -46,7 +48,21 @@ const requireUnique = (kind: string, names: readonly string[]) => {
   if (twice) throw new Error(`Two ${kind} are named ${twice}.`);
 };
 
+/** A player's number travels as one byte, and 0 is nobody. */
+export const MAX_PLAYERS = 255;
+
 const RESERVED_NAMES = new Set(["id", "owner", "prefab"]);
+
+/** Checks that so many can play a game at once. */
+export const requireSeats = (
+  { name, players }: Pick<Game, "name" | "players">,
+  count: number,
+): void => {
+  if (!Number.isInteger(players) || players < 1 || players > MAX_PLAYERS)
+    throw new Error(`${name} is for 1 to ${MAX_PLAYERS} players.`);
+  if (count > players)
+    throw new Error(`${name} is for ${players} players, not ${count}.`);
+};
 
 /** Puts a game together and checks that its parts know each other. */
 export const defineGame = (declaration: GameDeclaration): Game => {
@@ -55,11 +71,13 @@ export const defineGame = (declaration: GameDeclaration): Game => {
     commands: [],
     events: [],
     stepsPerSecond: 60,
+    players: 30,
     sight: undefined,
     ...declaration,
     components: declaration.world.filter((one) => one.type === "component"),
     facts: declaration.world.filter((one) => one.type === "facts"),
   };
+  requireSeats(game, 1);
   const nameOf = ({ name }: { name: string }) => name;
   requireUnique("components or facts", game.world.map(nameOf));
   requireUnique("prefabs", game.prefabs.map(nameOf));

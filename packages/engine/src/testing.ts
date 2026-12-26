@@ -1,6 +1,6 @@
 import { sharedChance } from "./chance";
 import type { PlayerId } from "./fields";
-import type { Game } from "./game";
+import { requireSeats, type Game } from "./game";
 import { Match } from "./match";
 import { Authority, type Connection } from "./net/authority";
 import { Client } from "./net/client";
@@ -62,6 +62,7 @@ export const pretendMatch = (
     framesPerSecond?: number;
   },
 ): PretendMatch => {
+  requireSeats(game, bots.length);
   const network = new PretendNetwork(seed);
   const secret = seed.toString(16).padStart(64, "0");
   const decide = (match: Match, run: number) =>
@@ -79,6 +80,7 @@ export const pretendMatch = (
     const drift = bot ? 1 + (random() - 0.5) * 2e-4 : 1;
     const clock = (at: number) => offset + at * drift;
     const client = new Client(game, id);
+    if (bot) client.ready();
     const seat = { id, bot, random, clock, client, down: 0, up: 0 };
     return Object.assign(seat, {
       nextFrame: bot
@@ -235,6 +237,7 @@ export const practiceOnline = (
         match.play(passed / 1000);
         client.frame(match.now);
       },
+      ready: () => client.ready(),
       control: (state) => client.control(state),
       send: (command, payload) => client.send(command, payload),
       on: (event, listener) => client.on(event, listener),

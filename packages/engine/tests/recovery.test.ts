@@ -20,11 +20,14 @@ import {
   rule,
   stick,
   system,
+  type Game,
   type Vec2,
 } from "../src/index";
 import { ByteWriter } from "../src/net/bytes";
 import { Client } from "../src/net/client";
 import type { Link } from "../src/net/link";
+import { readAuthorityMessage } from "../src/net/messages";
+import { fingerprintOf } from "../src/saved";
 import { networkProfiles, pretendMatch, type Bot } from "../src/testing";
 
 const still: Bot = () => ({});
@@ -214,6 +217,7 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   const TowerPrefab = prefab("tower", [Tower]);
   const towers = defineGame({
     name: "towers",
+    players: 1,
     input: {},
     world: [Tower],
     prefabs: [TowerPrefab],
@@ -228,7 +232,7 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   let now = 0;
   const table = new MatchTable(
     towers,
-    { maxPlayers: 1, keepSeatMs: 1000 },
+    { keepSeatMs: 1000 },
     (numbers) => numbers.map((_, index) => index + 1),
     now,
   );
@@ -259,6 +263,206 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   expect(first).toBeGreaterThan(0);
   expect(second).toBeGreaterThan(0);
   expect(second).not.toBe(first);
+});
+
+it("begins another match when the game has changed, and tells a page left open to reload", () => {
+  const Opened = event("opened", { at: int() });
+  const changed = defineGame({
+    ...counting,
+    players: 1,
+    commands: [],
+    events: [Opened],
+    world: [
+      facts("score", {
+        points: int(),
+        names: plain(z.array(z.string()), []),
+        best: int(),
+      }),
+    ],
+    systems: [
+      // Happens before any page is there, and an old one cannot read it.
+      rule("open", ({ tick, emit }) => emit(Opened, { at: tick })),
+    ],
+  });
+  let now = 0;
+  const lay = (game: Game, run: number, saved?: string) =>
+    new MatchTable(
+      game,
+      { saved },
+      (numbers) => numbers.map((_, index) => index + run),
+      now,
+    );
+  const replies: Uint8Array[] = [];
+  const sit = (table: MatchTable, client: Client, seat: string) => {
+    const link: Link = {
+      ordered: true,
+      send: () => {},
+      congested: () => false,
+    };
+    const closed: string[] = [];
+    const guest = table.accept(
+      {
+        ...link,
+        close: (_code, reason) => closed.push(reason),
+        send: (bytes) => {
+          replies.push(bytes);
+          client.receive(bytes, now);
+        },
+      },
+      now,
+    );
+    guest.receive(JSON.stringify({ seat, name: "Ana" }), now);
+    client.connect({ ...link, send: (bytes) => guest.receive(bytes, now) });
+    const play = () => {
+      for (let frame = 0; frame < 60; frame += 1) {
+        now += 1000 / 60;
+        client.frame(now);
+        table.advance(now);
+      }
+      expect(closed).toEqual([]);
+    };
+    return { play, leave: () => guest.closed(now) };
+  };
+  const seat = newSeatKey();
+  const before = lay(counting, 1);
+  const open = new Client(counting, 1);
+  sit(before, open, seat).play();
+  expect(open.status.phase).toBe("playing");
+
+  const after = lay(changed, 2, before.save());
+  // It says something the changed game does not know any more.
+  void open.send(add, undefined);
+  replies.length = 0;
+  const old = sit(after, open, seat);
+  old.play();
+  expect(open.status.phase).toBe("outdated");
+  // Pages from before this was so read all of the first reply, so nothing of
+  // the changed game's own may be in it.
+  const first = readAuthorityMessage(
+    replies[0],
+    changed,
+    fingerprintOf(changed),
+  );
+  expect(first).toMatchObject({ header: { baseline: 0, happenings: [] } });
+
+  // Of what comes after it the page could not read a thing.
+  expect(replies).toHaveLength(1);
+
+  // A server that stops in between knows no more seats than were left.
+  const whileOpen = after.save();
+  old.leave();
+  expect(after.deserted).toBe(true);
+  const onceLeft = after.save();
+  for (const [run, saved] of [whileOpen, onceLeft].entries()) {
+    const again = lay(changed, 3 + run, saved);
+    const reloaded = new Client(changed, 2 + run);
+    // The link opened anew, with another key, in a game for one.
+    sit(again, reloaded, newSeatKey()).play();
+    expect(reloaded.status.phase).toBe("playing");
+    expect(reloaded.world.players).toMatchObject([{ connected: true }]);
+  }
+});
+
+it("hears that a player is ready in whatever match their page finds itself", () => {
+  const match = pretendMatch(counting, {
+    bots: [still, null],
+    network: networkProfiles.good,
+    seed: 2,
+  });
+  const watching = match.clients.get(1)!;
+  const readiness = () => watching.world.players.map(({ ready }) => ready);
+  const page = match.clients.get(2)!;
+  const play = () =>
+    match.play(1, ({ player }) => {
+      if (player === 1) page.frame(match.now);
+    });
+  play();
+  expect(readiness()).toEqual([true, false]);
+  page.ready();
+  play();
+  expect(readiness()).toEqual([true, true]);
+  match.disconnect(2);
+  play();
+  expect(readiness()).toEqual([true, false]);
+  match.reconnect(2);
+  play();
+  expect(readiness()).toEqual([true, true]);
+  match.restart();
+  play();
+  expect(readiness()).toEqual([true, true]);
+});
+
+it("keeps the seat of a player whose page is hidden, and does not tell them everything they missed at once", () => {
+  const Beat = event("beat", { count: int() });
+  const beating = defineGame({
+    name: "beating",
+    input: {},
+    world: [Score],
+    events: [Beat],
+    systems: [
+      rule("beat", ({ world, emit }) => {
+        world.facts(Score).points += 1;
+        emit(Beat, { count: world.facts(Score).points });
+      }),
+    ],
+  });
+  let now = 0;
+  const table = new MatchTable(
+    beating,
+    {},
+    (numbers) => numbers.map((_, index) => index + 1),
+    now,
+  );
+  const closed: string[] = [];
+  const join = (name: string) => {
+    const client = new Client(beating, name.length);
+    const link: Link = {
+      ordered: true,
+      send: () => {},
+      congested: () => false,
+    };
+    const guest = table.accept(
+      {
+        ...link,
+        close: (_code, reason) => closed.push(reason),
+        send: (bytes) => client.receive(bytes, now),
+      },
+      now,
+    );
+    guest.receive(JSON.stringify({ seat: newSeatKey(), name }), now);
+    client.connect({ ...link, send: (bytes) => guest.receive(bytes, now) });
+    return client;
+  };
+  const ana = join("Ana");
+  const eva = join("Evelyn");
+  const play = (seconds: number, screens: Client[], watch = () => {}) => {
+    for (const end = now + seconds * 1000; now < end; now += 1000 / 60) {
+      for (const screen of screens) screen.frame(now);
+      table.advance(now);
+      watch();
+    }
+  };
+  let heard = 0;
+  ana.on(Beat, () => (heard += 1));
+  play(2, [ana, eva]);
+  expect(heard).toBeGreaterThan(60);
+
+  ana.turnAway(true, now);
+  // Longer than the table waits for anybody silent.
+  let blamed = 0;
+  play(12, [eva], () => {
+    if (eva.world.players.some(({ connected, slow }) => !connected || slow))
+      blamed += 1;
+  });
+  expect(blamed).toBe(0);
+  expect(closed).toEqual([]);
+  ana.turnAway(false, now);
+  heard = 0;
+  play(0.1, [ana, eva]);
+  expect(heard).toBeLessThan(20);
+  play(1, [ana, eva]);
+  expect(heard).toBeGreaterThan(40);
+  expect(ana.world.tick).toBeGreaterThan(14 * 60);
 });
 
 it("judges each strike by where the rival stood on the striker's screen just then", () => {
@@ -508,6 +712,8 @@ it("does not let a page choose the moment one rival is judged at", () => {
       id,
       name: "",
       connected: true,
+      ready: true,
+      slow: false,
       leader: id === 1,
     }));
     for (let step = 0; step < 40; step += 1) match.step({ players });
@@ -534,7 +740,16 @@ it("does not let a page choose the moment one rival is judged at", () => {
 it("a recording of commands that carry nothing, or what no command can, replays", () => {
   const match = new Match(counting, options);
   match.step({
-    players: [{ id: 1, name: "Ana", connected: true, leader: true }],
+    players: [
+      {
+        id: 1,
+        name: "Ana",
+        connected: true,
+        ready: true,
+        slow: false,
+        leader: true,
+      },
+    ],
   });
   const { answers } = match.step({
     commands: [

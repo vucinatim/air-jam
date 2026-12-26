@@ -1,8 +1,7 @@
 import type { SessionStatus } from "@air-jam/engine/play";
 import { createRoot } from "react-dom/client";
 import { createBot } from "./game/bot";
-import { line, ready, Ringer } from "./game/world";
-import { LineWatch } from "./line-watch";
+import { Ringer } from "./game/world";
 import { Hud } from "./menu/hud";
 import { Beat } from "./menu/watch";
 import { takeSeat } from "./seat";
@@ -20,8 +19,7 @@ const LONGEST_WARMING_MS = 6000;
 const cover = createCover();
 const canvas = document.querySelector<HTMLCanvasElement>("#garden")!;
 const watching = new URLSearchParams(location.search).has("watch");
-const { way, session, practice, report } = takeSeat();
-const watch = new LineWatch();
+const { way, session, practice, invitation, report } = takeSeat();
 const stand = createBot();
 
 const stage = await createStage(canvas, () =>
@@ -40,7 +38,8 @@ createRoot(document.querySelector("#root")!).render(
     beat={beat}
     way={way}
     practice={practice}
-    watch={watch}
+    invitation={invitation}
+    report={report}
     onQuiet={sound.mute}
   />,
 );
@@ -64,7 +63,7 @@ const waitingFor = (status: SessionStatus) => {
 };
 
 /** Draws under the cover until frames come quickly, so the first round starts smooth. */
-const warm = { since: 0, quick: 0, done: false, shown: false };
+const warm = { since: 0, quick: 0, done: false };
 const warmUp = (tookMs: number) => {
   const mine = session.world
     .each(Ringer)
@@ -80,26 +79,8 @@ const warmUp = (tookMs: number) => {
   if (warm.quick < 10 && !late) return;
   warm.done = true;
   if (!stage.shows()) return cover.say(NOT_DRAWN);
-  warm.shown = true;
+  session.ready();
   cover.lift();
-};
-
-const SAY_AGAIN_MS = 1000;
-let saidAt = Number.NEGATIVE_INFINITY;
-/**
- * Keeps the match knowing that this player can see the garden and how their
- * line is. A lost match starts anew and has heard neither.
- */
-const keepTold = (now: number) => {
-  const mine = session.world
-    .each(Ringer)
-    .find(({ owner }) => owner === session.me);
-  if (!mine || now - saidAt < SAY_AGAIN_MS) return;
-  if (!mine.ringer.ready) void session.send(ready, {});
-  else if (mine.ringer.slowLine !== watch.slow)
-    void session.send(line, { slow: watch.slow });
-  else return;
-  saidAt = now;
 };
 
 let running = true;
@@ -111,8 +92,6 @@ const frame = (now: number) => {
   else hands.drive();
   show(now);
   if (!warm.done) warmUp(took);
-  if (report && session.status.phase === "playing") watch.look(now, report);
-  if (warm.shown) keepTold(now);
 };
 requestAnimationFrame(frame);
 
