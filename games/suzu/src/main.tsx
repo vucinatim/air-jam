@@ -58,7 +58,7 @@ const waitingFor = (status: SessionStatus) => {
   if (status.phase === "refused")
     return `You can’t join: ${status.reason[0].toLowerCase()}${status.reason.slice(1)}`;
   if (status.phase === "waiting")
-    return "Whoever invited you isn’t here. You’ll join when they are";
+    return "Your friend isn’t here right now. You’ll join as soon as they are";
   if (status.phase === "outdated")
     return "The game has changed. Reload the page to play.";
   return way === "friend" ? "Looking for the match" : "Raking the sand";

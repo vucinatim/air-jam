@@ -1,7 +1,9 @@
 import type { EntityId, PlayerId } from "../fields";
 import type { Game } from "../game";
+import { Hash } from "../hash";
 import type { StepControls } from "../input";
 import type { Answer } from "../match";
+import { fingerprintOf } from "../saved";
 import type { Happening } from "../step";
 import type { Sight } from "../view";
 import { ByteReader, type ByteWriter } from "./bytes";
@@ -42,6 +44,13 @@ export interface ClientMessage {
   /** Every command up to this number has its answer. */
   readonly answered: number;
 }
+
+/** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
+const WIRE_VERSION = 1;
+
+/** What a page and a match must agree on to understand each other: the game's data, and these messages. */
+export const languageOf = (game: Game): number =>
+  new Hash().text(JSON.stringify([WIRE_VERSION, fingerprintOf(game)])).value;
 
 const CLIENT_MESSAGE = 1;
 /** Told in the first byte, beside what kind of message it is. */
@@ -196,12 +205,14 @@ export interface SnapshotHeader {
   /** The snapshot this one is the difference from; 0 for none. */
   readonly baseline: number;
   readonly you: PlayerId;
+  /** See `Session.decidedBy`. */
+  readonly decidedBy: PlayerId | null;
   /** Drawn at random by each run of the authority: one restarted from a save begins anew. */
   readonly run: number;
-  /** Told, like the fingerprint, only with a snapshot that has no baseline. */
+  /** Told, like the language, only with a snapshot that has no baseline. */
   readonly seed: number;
-  /** See `fingerprintOf`: the client must be the same version of the game. */
-  readonly fingerprint: number;
+  /** See `languageOf`: a page of another version is told to reload. */
+  readonly language: number;
   /** The client's clock in its latest message, and the milliseconds since that arrived. */
   readonly echo: number;
   readonly heldMs: number;
@@ -235,7 +246,7 @@ export const writeSnapshotHeader = (
   writer.u32(header.run);
   if (header.baseline === 0) {
     writer.u32(header.seed);
-    writer.u32(header.fingerprint);
+    writer.u32(header.language);
   }
   writer.u32(header.echo);
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
@@ -248,6 +259,7 @@ export const writeSnapshotHeader = (
           Math.min(NO_SLACK - 1, Math.round(header.slack * SLACK_PARTS)),
         ),
   );
+  writer.u8(header.decidedBy ?? 0);
   writer.count(header.made);
   writer.count(header.answers.length);
   for (const { number, answer } of header.answers) {
@@ -278,7 +290,7 @@ export type AuthorityMessage =
 export const readAuthorityMessage = (
   bytes: Uint8Array,
   game: Game,
-  fingerprint: number,
+  language: number,
 ): AuthorityMessage => {
   const reader = new ByteReader(bytes);
   const kind = reader.u8();
@@ -291,20 +303,20 @@ export const readAuthorityMessage = (
   const you = reader.u8();
   const run = reader.u32();
   const seed = baseline === 0 ? reader.u32() : 0;
-  if (baseline === 0 && reader.u32() !== fingerprint)
-    return { type: "outdated" };
+  if (baseline === 0 && reader.u32() !== language) return { type: "outdated" };
   const start = {
     tick,
     baseline,
     you,
     run,
     seed,
-    fingerprint,
+    language,
     echo: reader.u32(),
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
   };
   const slack = reader.i16();
+  const decidedBy = reader.u8() || null;
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
     const number = reader.count();
@@ -333,6 +345,7 @@ export const readAuthorityMessage = (
     header: {
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
+      decidedBy,
       made,
       answers,
       happenings,

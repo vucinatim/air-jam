@@ -173,7 +173,9 @@ slow just now to play well, on everybody's screen alike; the words are the game'
 It is what their own page says of how long moves go unanswered, and that page says
 nothing while it is hidden or hardly draws. Nobody else can tell: a player who falls
 silent may have a cut line or a page that stands still. After ten seconds they are
-no longer `connected`.
+no longer `connected`. When `session.decidedBy` names a player, the match runs on that
+player's own machine and every line leads there. A slow one is then between the two,
+and nobody can say whose fault it is.
 
 **Another way in.** `joinMatch` needs a place: a seat, and `reach`, which makes one
 attempt to reach whoever decides and gives back a `Line` (`@air-jam/engine/line`).
@@ -244,8 +246,9 @@ every room of a page beside it. A match is over when nobody's seat waits any mor
 goes on from there: the world, the clock, the seats, the chance and the past that
 aiming looks back on. When the game has since declared other data, that match cannot
 go on, so another begins in its place. A page still open from before is told to
-reload (`outdated`), and comes into the new match. The text holds the match's
-secret, so it belongs where players cannot read it.
+reload (`outdated`), and comes into the new match. When only what a page and a match
+say to each other has changed, the page reloads as well, but into the same match.
+The text holds the match's secret, so it belongs where players cannot read it.
 
 The recording of a served match reaches back between one and two minutes, from a
 save on the way, so a long match costs no more memory than a short one.

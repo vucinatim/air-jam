@@ -469,6 +469,24 @@ describe("an online match", () => {
       expect(blamed(0.5)).toEqual([[], []]);
     });
 
+    it("lies between a player and whoever's machine decides, which both know", () => {
+      const match = pretendMatch(ballArena, {
+        bots: [still, still],
+        network: { ...networkProfiles.good, delayMs: 300 },
+        seed: 6,
+        decides: { player: 1, fair: true },
+      });
+      match.play(8);
+      for (const client of match.clients.values()) {
+        expect(client.decidedBy).toBe(1);
+        expect(client.world.players.map(({ slow }) => slow)).toEqual([
+          false,
+          true,
+        ]);
+      }
+      expect(start().match.clients.get(1)!.decidedBy).toBe(null);
+    });
+
     it("is not said of a game that steps seldom, unless its line is slow", () => {
       const slowIn = (stepsPerSecond: number, delayMs: number) => {
         const match = pretendMatch(
