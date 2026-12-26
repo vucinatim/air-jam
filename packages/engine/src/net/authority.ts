@@ -8,7 +8,6 @@ import {
   type MatchOptions,
   type SentCommand,
 } from "../match";
-import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
 import { paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
@@ -17,6 +16,7 @@ import { easeOff, Flight } from "./clock";
 import { heldControls, pressesAny } from "./controls";
 import type { Link } from "./link";
 import {
+  languageOf,
   MAX_COMMANDS_OPEN,
   readClientMessage,
   runMeant,
@@ -120,7 +120,7 @@ interface SavedSeat {
  */
 export class Authority {
   readonly game: Game;
-  private readonly fingerprint: number;
+  private readonly language: number;
   private readonly seats = new Map<PlayerId, Seat>();
   private readonly atRest: StepControls;
   private readonly writer = new ByteWriter();
@@ -143,7 +143,7 @@ export class Authority {
   ) {
     this.game = match.game;
     this.atRest = controlsAtRest(match.game);
-    this.fingerprint = fingerprintOf(match.game);
+    this.language = languageOf(match.game);
   }
 
   /**
@@ -517,7 +517,7 @@ export class Authority {
         decidedBy: this.decidedBy,
         run: this.run,
         seed: options.seed,
-        fingerprint: this.fingerprint,
+        language: this.language,
         echo: seat.echo,
         heldMs: this.now - seat.heardAt,
         stepsReceived: seat.stepsReceived,

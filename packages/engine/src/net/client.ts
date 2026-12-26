@@ -11,7 +11,6 @@ import {
 } from "../input";
 import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
-import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
 import { paceOf, PastWorlds, type Sight } from "../view";
 import { World, type ReadWorld } from "../world";
@@ -21,6 +20,7 @@ import { roundControls } from "./controls";
 import { LineWatch } from "./line-watch";
 import type { Link } from "./link";
 import {
+  languageOf,
   MAX_COMMANDS_OPEN,
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
@@ -168,7 +168,7 @@ export class Client implements NetworkSession {
   /** A snapshot came that builds on one this page does not have. */
   private lostTrack = false;
   private lead = 0;
-  private readonly fingerprint: number;
+  private readonly language: number;
   private seed = 0;
 
   private header: SnapshotHeader | null = null;
@@ -216,7 +216,7 @@ export class Client implements NetworkSession {
     /** A random number of this page's. */
     private readonly page: number,
   ) {
-    this.fingerprint = fingerprintOf(game);
+    this.language = languageOf(game);
     this.stepMs = 1000 / game.stepsPerSecond;
     this.shown = new World(game);
     this.sight = new World(game);
@@ -345,7 +345,7 @@ export class Client implements NetworkSession {
 
   receive(bytes: Uint8Array, now: number): void {
     if (this.ended) return;
-    const message = readAuthorityMessage(bytes, this.game, this.fingerprint);
+    const message = readAuthorityMessage(bytes, this.game, this.language);
     if (message.type === "outdated") {
       this.end({ phase: "outdated" });
       return;

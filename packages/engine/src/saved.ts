@@ -7,8 +7,7 @@ import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
 import type { World } from "./world";
 
-/** Raised whenever the engine changes what a save holds or what a page and a match say to each other. */
-const FORMAT = 3;
+const SAVE_VERSION = 2;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
 
@@ -25,13 +24,11 @@ const layoutOf = (fields: Fields): unknown =>
 
 /**
  * A number that changes when a game declares its data, controls, commands or
- * events differently, or the engine writes them differently: a save or a page
- * of one version does not fit another.
+ * events differently: a save or a page of one version does not fit another.
  */
 export const fingerprintOf = (game: Game): number =>
   new Hash().text(
     JSON.stringify([
-      FORMAT,
       game.name,
       game.stepsPerSecond,
       game.input,
@@ -62,6 +59,7 @@ export const saveMatch = (
   past: PastWorlds,
 ): Uint8Array => {
   const writer = new ByteWriter();
+  writer.u8(SAVE_VERSION);
   writer.u32(fingerprintOf(game));
   writer.u32(seed);
   writer.json(secret);
@@ -92,7 +90,7 @@ export const loadMatch = (
   past: PastWorlds,
 ): SavedMatch => {
   const reader = new ByteReader(bytes);
-  if (reader.u32() !== fingerprintOf(game))
+  if (reader.u8() !== SAVE_VERSION || reader.u32() !== fingerprintOf(game))
     throw new OtherVersion(
       `This match was saved by another version of ${game.name} and cannot go on.`,
     );

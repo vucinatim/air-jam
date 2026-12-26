@@ -26,8 +26,7 @@ import {
 import { ByteWriter } from "../src/net/bytes";
 import { Client } from "../src/net/client";
 import type { Link } from "../src/net/link";
-import { readAuthorityMessage } from "../src/net/messages";
-import { fingerprintOf } from "../src/saved";
+import { languageOf, readAuthorityMessage } from "../src/net/messages";
 import { networkProfiles, pretendMatch, type Bot } from "../src/testing";
 
 const still: Bot = () => ({});
@@ -338,11 +337,7 @@ it("begins another match when the game has changed, and tells a page left open t
   expect(open.status.phase).toBe("outdated");
   // Pages from before this was so read all of the first reply, so nothing of
   // the changed game's own may be in it.
-  const first = readAuthorityMessage(
-    replies[0],
-    changed,
-    fingerprintOf(changed),
-  );
+  const first = readAuthorityMessage(replies[0], changed, languageOf(changed));
   expect(first).toMatchObject({ header: { baseline: 0, happenings: [] } });
 
   // Of what comes after it the page could not read a thing.

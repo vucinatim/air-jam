@@ -246,8 +246,9 @@ every room of a page beside it. A match is over when nobody's seat waits any mor
 goes on from there: the world, the clock, the seats, the chance and the past that
 aiming looks back on. When the game has since declared other data, that match cannot
 go on, so another begins in its place. A page still open from before is told to
-reload (`outdated`), and comes into the new match. The text holds the match's
-secret, so it belongs where players cannot read it.
+reload (`outdated`), and comes into the new match. When only what a page and a match
+say to each other has changed, the page reloads as well, but into the same match.
+The text holds the match's secret, so it belongs where players cannot read it.
 
 The recording of a served match reaches back between one and two minutes, from a
 save on the way, so a long match costs no more memory than a short one.
