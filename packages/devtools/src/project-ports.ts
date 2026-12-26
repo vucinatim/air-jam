@@ -111,7 +111,10 @@ const listOpenFiles = (pid: number): string[] => {
 
 const LINUX_LISTENING = "0A";
 
-const readLinuxListeners = (ports: number[]): Array<[number, number]> => {
+/** A process number, or null where the system names none, and a port it listens on. */
+type Listening = [pid: number | null, port: number];
+
+const readLinuxListeners = (ports: number[]): Listening[] => {
   const sockets = new Map<string, number>();
   for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
     if (!existsSync(file)) continue;
@@ -123,29 +126,37 @@ const readLinuxListeners = (ports: number[]): Array<[number, number]> => {
     }
   }
   if (sockets.size === 0) return [];
-  return linuxProcessIds().flatMap((pid) =>
-    listOpenFiles(pid).flatMap((file): Array<[number, number]> => {
+  const unnamed = new Map(sockets);
+  const named = linuxProcessIds().flatMap((pid) =>
+    listOpenFiles(pid).flatMap((file): Listening[] => {
       const port = sockets.get(file);
-      return port === undefined ? [] : [[pid, port]];
+      if (port === undefined) return [];
+      unnamed.delete(file);
+      return [[pid, port]];
     }),
   );
+  // Another user's process may share a port with ours, on another address.
+  return [
+    ...named,
+    ...[...unnamed.values()].map((port): Listening => [null, port]),
+  ];
 };
 
-const readLsofListeners = (ports: number[]): Array<[number, number]> => {
+const readLsofListeners = (ports: number[]): Listening[] => {
   let pid = 0;
   return readLsof([
     ...ports.map((port) => `-iTCP:${port}`),
     "-sTCP:LISTEN",
     "-Fpn",
-  ]).flatMap((line): Array<[number, number]> => {
+  ]).flatMap((line): Listening[] => {
     if (line.startsWith("p")) pid = Number(line.slice(1));
     const port = Number(/^n.*:(\d+)$/.exec(line)?.[1]);
     return pid > 0 && ports.includes(port) ? [[pid, port]] : [];
   });
 };
 
-const listListeners = (ports: number[]): Map<number, Set<number>> => {
-  const listeners = new Map<number, Set<number>>();
+const listListeners = (ports: number[]): Map<number | null, Set<number>> => {
+  const listeners = new Map<number | null, Set<number>>();
   if (ports.length === 0) return listeners;
   for (const [pid, port] of process.platform === "linux"
     ? readLinuxListeners(ports)
@@ -209,7 +220,7 @@ const findListeners = async (
     ([pid, held]) => ({
       pid,
       ports: [...held].sort((left, right) => left - right),
-      ours: ownPids.includes(pid),
+      ours: pid !== null && ownPids.includes(pid),
     }),
   );
   const named = new Set(listeners.flatMap((listener) => listener.ports));

@@ -4,6 +4,7 @@ import {
 } from "@air-jam/sdk/runtime-topology";
 import crossSpawn from "cross-spawn";
 import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -19,8 +20,8 @@ import {
 } from "./helper-scripts.js";
 import {
   devtoolsPath,
+  isReady,
   ownsRoomServer,
-  readAnswer,
   readDevRecord,
   readFolderProcesses,
   readLiveDevTopology,
@@ -473,35 +474,44 @@ const buildUrlSummary = ({
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-const isReady = async (url: string): Promise<boolean> => {
-  const answer = await readAnswer(url);
-  return answer !== null && answer.status < 500;
-};
-
-/** The port of an address on this computer, or null for one elsewhere. */
-const localPort = (address: string | null): number | null => {
-  if (!address) return null;
+/** The port of an address whose name leads only to this computer, or null for one that may lead elsewhere. */
+const localPort = async (address: string): Promise<number | null> => {
   const { hostname, port, protocol } = new URL(address);
   const host = hostname.replace(/^\[|\]$/g, "");
+  const targets =
+    host === "localhost" || host.endsWith(".localhost")
+      ? ["127.0.0.1"]
+      : await lookup(host, { all: true }).then(
+          (found) => found.map((target) => target.address),
+          () => [],
+        );
+  const own = Object.values(networkInterfaces())
+    .flatMap((entries) => entries ?? [])
+    .map((entry) => entry.address)
+    .concat("0.0.0.0", "::");
   const local =
-    host === "localhost" ||
-    host.startsWith("127.") ||
-    Object.values(networkInterfaces())
-      .flatMap((entries) => entries ?? [])
-      .some((entry) => entry.address === host);
+    targets.length > 0 &&
+    targets.every(
+      (target) => target.startsWith("127.") || own.includes(target),
+    );
   if (!local) return null;
   return Number(port) || (protocol === "https:" ? 443 : 80);
 };
 
-const localPorts = (addresses: Array<string | null>): number[] => [
-  ...new Set(addresses.map(localPort).filter((port) => port !== null)),
-];
+const localPorts = async (
+  addresses: Array<string | null>,
+): Promise<number[]> => {
+  const ports = await Promise.all(
+    addresses.filter((address) => address !== null).map(localPort),
+  );
+  return [...new Set(ports.filter((port) => port !== null))];
+};
 
 /** The ports a start will need, before anything listens on them. */
-const resolveStartPorts = (
+const resolveStartPorts = async (
   context: AirJamProjectContext,
   topology: AirJamRuntimeTopology,
-): number[] => {
+): Promise<number[]> => {
   const scripts = context.packageJson?.scripts;
   if (
     context.mode === "standalone-game" &&
@@ -519,7 +529,7 @@ const resolveStartPorts = (
   );
 };
 
-const gameUrls = ({ urls }: AirJamRuntimeTopology): string[] =>
+const gamePages = ({ urls }: AirJamRuntimeTopology): string[] =>
   [urls.hostUrl, urls.controllerBaseUrl].filter((url) => url !== null);
 
 /** Who listens on these ports, marking what this managed process started. */
@@ -529,59 +539,103 @@ const readManagedListeners = (
 ): Promise<PortListener[]> =>
   readPortListeners(ports, processFamilies([managed.pid]));
 
-const everyUrl = async (
-  urls: string[],
-  holds: (url: string) => Promise<boolean>,
-): Promise<boolean> => (await Promise.all(urls.map(holds))).every(Boolean);
+type OwnGame =
+  | { state: "running"; listeners: PortListener[] | null }
+  | { state: "silent" }
+  | { state: "unproven"; reasons: string[] };
+
+const toOwnGame = (
+  reasons: Array<string | null>,
+  listeners: PortListener[] | null,
+): OwnGame => {
+  const given = reasons.filter((reason) => reason !== null);
+  return given.length > 0
+    ? { state: "unproven", reasons: given }
+    : { state: "running", listeners };
+};
 
 /**
- * The one answer to "does this project's game run where this topology says": its addresses answer,
- * and either name the id of this project's record or are listened on only by what we started.
- * Null when not; otherwise the listeners it had to look up, if any.
+ * The one answer to "does this project's game run where this topology says". Every origin it hands
+ * out is proven by itself: it names the id of this project's record, or it leads to this computer
+ * and only what we started listens there.
  */
 const findOwnGame = async (
   topology: AirJamRuntimeTopology,
   folder: string,
   managed: AirJamManagedDevProcess | null,
-  extraPorts: number[] = [],
-): Promise<{ listeners: PortListener[] | null } | null> => {
-  const urls = gameUrls(topology);
-  if (urls.length === 0 || !(await everyUrl(urls, isReady))) return null;
+): Promise<OwnGame> => {
+  const pages = gamePages(topology);
   const game =
     topology.mode === "standalone-dev" ? readLiveDevTopology(folder) : null;
+  if (pages.length === 0 || (!game && !managed)) return { state: "silent" };
+  if (!(await Promise.all(pages.map(isReady))).every(Boolean))
+    return { state: "silent" };
+
+  const origins = [
+    ...new Set(
+      Object.values(topology.urls)
+        .filter((url) => url !== null)
+        .map((url) => new URL(url).origin),
+    ),
+  ];
   if (game)
-    return (await everyUrl(urls, (url) => servesGame(game, url)))
-      ? { listeners: null }
-      : null;
-  if (!managed) return null;
-  const ports = localPorts(urls);
+    return toOwnGame(
+      await Promise.all(
+        origins.map(async (origin) =>
+          (await servesGame(game, origin))
+            ? null
+            : `${origin} does not answer with this project's game id`,
+        ),
+      ),
+      null,
+    );
+  if (!managed) return { state: "silent" };
+
+  const ports = await Promise.all(origins.map(localPort));
   const listeners = await readManagedListeners(managed, [
-    ...new Set([...ports, ...extraPorts]),
+    ...new Set([...ports.filter((port) => port !== null), ...managed.ports]),
   ]);
-  const serving = listeners.filter((listener) =>
-    listener.ports.some((port) => ports.includes(port)),
+  return toOwnGame(
+    origins.map((origin, index) => {
+      const port = ports[index];
+      if (port === null)
+        return `${origin} leads away from this computer, where only a game started with \`airjam dev\` can prove itself`;
+      const serving = listeners.filter((listener) =>
+        listener.ports.includes(port),
+      );
+      return serving.length > 0 && serving.every(({ ours }) => ours)
+        ? null
+        : `port ${port} of ${origin} is not served by this project's own processes alone`;
+    }),
+    listeners,
   );
-  return serving.length > 0 && serving.every(({ ours }) => ours)
-    ? { listeners }
-    : null;
 };
 
+const describeUnproven = (reasons: string[]): string =>
+  `Air Jam cannot show that all of this game's addresses belong to this project: ${reasons.join("; ")}.`;
+
+/** Returns the listeners it had to look up, if any, once the game runs. */
 const waitForOwnGame = async (
   topology: AirJamRuntimeTopology,
   folder: string,
   managed: AirJamManagedDevProcess,
-): Promise<{ listeners: PortListener[] | null }> => {
+): Promise<PortListener[] | null> => {
   const startedAt = Date.now();
+  let wasUnproven = false;
   while (Date.now() - startedAt < START_TIMEOUT_MS) {
-    const game = await findOwnGame(topology, folder, managed, managed.ports);
-    if (game) return game;
+    const game = await findOwnGame(topology, folder, managed);
+    if (game.state === "running") return game.listeners;
+    // One look may fall between two steps of a starting game.
+    if (game.state === "unproven" && wasUnproven)
+      throw new Error(describeUnproven(game.reasons));
+    wasUnproven = game.state === "unproven";
     await wait(500);
     if (!mayStillRun(managed.recorded[0]))
       throw new Error("Managed dev supervisor ended before it was ready.");
   }
 
   throw new Error(
-    `Timed out waiting for this project's own game at ${gameUrls(topology).join(", ")}.`,
+    `Timed out waiting for this project's own game at ${gamePages(topology).join(", ")}.`,
   );
 };
 
@@ -707,17 +761,18 @@ const describeSilentGame = (
   { process: { processId } }: LiveGame,
   topology: AirJamRuntimeTopology,
 ): string =>
-  `This project's game process ${processId} still runs, but this project's game does not answer at ${gameUrls(topology).join(" and ")}. airjam.reset_local over MCP, or \`pnpm exec airjam reset local\`, ends it.`;
+  `This project's game process ${processId} still runs, but this project's game does not answer at ${gamePages(topology).join(" and ")}. airjam.reset_local over MCP, or \`pnpm exec airjam reset local\`, ends it.`;
 
 /** The addresses of this project's game while it runs; fails rather than naming someone else's. */
 export const getRunningTopology = async (
   options: GetTopologyOptions = {},
 ): Promise<AirJamRuntimeTopology> => {
   const { context, folder, topology } = await resolveTopology(options);
-  if (await findOwnGame(topology, folder, topology.process)) return topology;
+  const game = await findOwnGame(topology, folder, topology.process);
+  if (game.state === "running") return topology;
   const managed = listManagedProcesses(context.rootDir);
   const holders = await readPortHolders(
-    localPorts([topology.urls.hostUrl]),
+    await localPorts(Object.values(topology.urls)),
     listOwnPids(await listProjectFolders(context), managed),
   );
   const advice = await adviseOn(context.rootDir, holders);
@@ -726,7 +781,9 @@ export const getRunningTopology = async (
     [
       silent
         ? describeSilentGame(silent, topology)
-        : `This project's game is not running at ${topology.urls.hostUrl ?? "its address"}. Start it with airjam.start_dev or \`pnpm run dev\`, or pass the full controllerJoinUrl of a room that is already open.`,
+        : game.state === "unproven"
+          ? describeUnproven(game.reasons)
+          : `This project's game is not running at ${topology.urls.hostUrl ?? "its address"}. Start it with airjam.start_dev or \`pnpm run dev\`, or pass the full controllerJoinUrl of a room that is already open.`,
       ...(advice ? [advice] : []),
     ].join("\n"),
   );
@@ -761,7 +818,7 @@ export const startDev = async ({
       `Air Jam devtools already manages ${existingProcesses.length} running dev process(es) in ${context.rootDir}. Stop them first with airjam.stop_dev (\`pnpm exec airjam dev stop\`).`,
     );
   }
-  if (await findOwnGame(topology, folder, null))
+  if ((await findOwnGame(topology, folder, null)).state === "running")
     return { process: null, reusedExistingProcess: true, topology };
   const silent = readLiveDevTopology(folder);
   if (silent)
@@ -769,7 +826,7 @@ export const startDev = async ({
       `Nothing was started. ${describeSilentGame(silent, topology)}`,
     );
 
-  const ports = resolveStartPorts(context, topology);
+  const ports = await resolveStartPorts(context, topology);
   const { server } = readProjectPorts(context.rootDir);
   const borrowsServer =
     context.mode === "standalone-game" &&
@@ -859,7 +916,7 @@ export const startDev = async ({
 
   try {
     topology.process = managedProcess;
-    const game = await Promise.race([
+    const known = await Promise.race([
       waitForOwnGame(topology, folder, managedProcess),
       childExited.then(({ code, signal }) => {
         throw new Error(
@@ -870,7 +927,7 @@ export const startDev = async ({
       }),
     ]);
     const listeners =
-      game.listeners ?? (await readManagedListeners(managedProcess, ports));
+      known ?? (await readManagedListeners(managedProcess, ports));
     managedProcess.recorded.push(
       ...listeners.flatMap(({ pid, ours }) =>
         pid !== null && ours ? [recordProcess(pid)] : [],

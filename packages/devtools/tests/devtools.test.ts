@@ -171,6 +171,7 @@ const writeOwnPorts = async (root: string, port: number) =>
 
 const createStandaloneDevFixture = async (
   takenPort?: number,
+  controllerPort?: number,
 ): Promise<{
   root: string;
   port: number;
@@ -220,6 +221,13 @@ const server = http.createServer((request, response) => {
 });
 
 server.listen(port, "127.0.0.1");
+${
+  controllerPort
+    ? `const controller = http.createServer((_request, response) => response.end("controller"));
+controller.listen(${controllerPort}, "127.0.0.1");
+process.on("SIGUSR2", () => { controller.close(); controller.closeAllConnections(); });`
+    : ""
+}
 
 const shutdown = () => {
   server.close(() => process.exit(0));
@@ -247,7 +255,7 @@ console.log(JSON.stringify({
     controller: {
       runtimeMode: "standalone-dev",
       surfaceRole: "controller",
-      appOrigin: \`http://127.0.0.1:\${port}\`,
+      appOrigin: "http://127.0.0.1:${controllerPort ?? port}",
       backendOrigin: \`http://127.0.0.1:\${port}\`,
       publicHost: \`http://127.0.0.1:\${port}\`
     }
@@ -1112,6 +1120,32 @@ if (command === "topology") {
     } finally {
       game.close();
       forget();
+    }
+  }, 30_000);
+
+  it("proves every address by itself and names the one somebody else serves", async () => {
+    const controllerPort = await getAvailablePort();
+    const { root } = await createStandaloneDevFixture(
+      undefined,
+      controllerPort,
+    );
+    const started = await startDev({ cwd: root });
+    const website = createServer((_request, response) => response.end("ok"));
+    try {
+      expect((await getRunningTopology({ cwd: root })).urls).toEqual(
+        started.topology.urls,
+      );
+      process.kill(started.process!.recorded.at(-1)!.processId, "SIGUSR2");
+      await waitForHttpClosed(controllerPort);
+      await new Promise<void>((resolve) =>
+        website.listen(controllerPort, "127.0.0.1", resolve),
+      );
+      await expect(getRunningTopology({ cwd: root })).rejects.toThrow(
+        `port ${controllerPort} of http://127.0.0.1:${controllerPort} is not served by`,
+      );
+    } finally {
+      website.close();
+      await stopDev({ cwd: root });
     }
   }, 30_000);
 

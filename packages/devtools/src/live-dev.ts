@@ -105,41 +105,56 @@ export const readLiveDevTopology = (folder: string) => {
 
 export type LiveGame = NonNullable<ReturnType<typeof readLiveDevTopology>>;
 
-const ANSWER_LIMIT = 1_000;
+/** Holds for the whole request, also while the other side keeps sending. */
+const ANSWER_DEADLINE_MS = 10_000;
 
-/** What answers at an address: its status and the start of its text, or null. */
-export const readAnswer = (
+/** What `read` makes of the answer at an address, or null when none came in time. */
+const askAddress = <Answer>(
   url: string | URL,
-): Promise<{ status: number; text: string } | null> =>
+  read: (response: http.IncomingMessage) => Answer | Promise<Answer>,
+): Promise<Answer | null> =>
   new Promise((resolve) => {
     const address = new URL(url);
     const client = address.protocol === "https:" ? https : http;
     const request = client.get(
       address,
-      // A local certificate is self-signed; what the address answers is what counts.
-      { rejectUnauthorized: false, timeout: 2_500 },
-      (response) => {
-        let text = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk: string) => {
-          if (text.length < ANSWER_LIMIT) text += chunk;
-        });
-        response.on("end", () =>
-          resolve({ status: response.statusCode ?? 500, text }),
-        );
+      {
+        // A local certificate is self-signed; what the address answers is what counts.
+        rejectUnauthorized: false,
+        signal: AbortSignal.timeout(ANSWER_DEADLINE_MS),
+      },
+      async (response) => {
         response.on("error", () => resolve(null));
+        try {
+          resolve(await read(response));
+        } catch {
+          resolve(null);
+        } finally {
+          request.destroy();
+        }
       },
     );
-    request.on("timeout", () => request.destroy());
     request.on("error", () => resolve(null));
   });
 
+/** Whether an address answers without a server error; its headers are enough. */
+export const isReady = async (url: string): Promise<boolean> =>
+  (await askAddress(url, ({ statusCode = 500 }) => statusCode < 500)) ?? false;
+
 /** Whether this very game answers at this address, through any proxy or tunnel. */
 export const servesGame = async (
-  game: LiveGame,
+  { id }: LiveGame,
   url: string,
 ): Promise<boolean> =>
-  (await readAnswer(new URL(GAME_ID_PATH, url)))?.text === game.id;
+  (await askAddress(new URL(GAME_ID_PATH, url), async (response) => {
+    let text = "";
+    response.setEncoding("utf8");
+    for await (const chunk of response) {
+      text += chunk;
+      if (text.length > id.length) break;
+    }
+    return text === id;
+  })) ?? false;
 
 /** Remembers the room server this folder started, wrapper processes included. */
 export const recordRoomServer = ({
