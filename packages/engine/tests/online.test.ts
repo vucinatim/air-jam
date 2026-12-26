@@ -305,6 +305,13 @@ describe("an online match", () => {
     }
     match.play(2);
     expect(report.behindMs).toBeLessThan(60);
+    // Nor when it draws hardly a picture a second.
+    for (let picture = 0; picture < 8; picture += 1) {
+      match.freeze(1, 0.8);
+      match.play(0.8);
+      expect(report.poor).toBe(false);
+    }
+    match.play(2);
     expect(report.aheadSteps).toBeLessThan(14);
   });
 

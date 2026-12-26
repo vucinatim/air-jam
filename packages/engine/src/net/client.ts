@@ -360,6 +360,8 @@ export class Client implements NetworkSession {
     this.lastFrameAt = now;
     this.now = now;
     const stoodStill = elapsedMs > STOOD_STILL_MS;
+    // Answers wait for a page that stands still, and say nothing of the line.
+    if (stoodStill) this.reachedAt = now;
     const { newest } = this.past;
     const quickest = this.quickest.within(1);
     if (newest && !this.ended && quickest !== null) {
