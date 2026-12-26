@@ -273,7 +273,10 @@ const createStrangerOnOwnPort = async () => {
   await writeJson(path.join(root, "package.json"), {
     dependencies: { "@air-jam/sdk": "^1.0.0" },
   });
-  await writeFile(path.join(root, ".env.local"), `VITE_PORT=${port}\n`);
+  await writeFile(
+    path.join(root, ".env.local"),
+    `VITE_PORT=${port}\nAIR_JAM_SERVER_PORT=${await getAvailablePort()}\n`,
+  );
   const scriptPath = path.join(root, "vite-website.mjs");
   await writeFile(
     scriptPath,
