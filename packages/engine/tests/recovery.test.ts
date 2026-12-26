@@ -61,13 +61,23 @@ describe("a command and its answer", () => {
       .send(add, undefined)
       .then((given) => (answer = given));
     const points = () => match.authority.match.world.facts(Score).points;
+    const untilCounted = () => {
+      for (let step = 0; step < 120 && points() === 0; step += 1)
+        match.play(1 / 60);
+      expect(points()).toBe(1);
+    };
     const settle = () => new Promise((resolve) => setImmediate(resolve));
-    return { match, points, answered: async () => (await settle(), answer) };
+    return {
+      match,
+      points,
+      untilCounted,
+      answered: async () => (await settle(), answer),
+    };
   };
 
   it("survive a connection lost for longer than snapshots are kept", async () => {
-    const { match, points, answered } = start();
-    while (points() === 0) match.play(1 / 60);
+    const { match, points, untilCounted, answered } = start();
+    untilCounted();
     match.disconnect(1);
     match.play(3);
     expect(await answered()).toBe("none");
@@ -78,8 +88,8 @@ describe("a command and its answer", () => {
   });
 
   it("count once when the server restarts between the two", async () => {
-    const { match, points, answered } = start();
-    while (points() === 0) match.play(1 / 60);
+    const { match, points, untilCounted, answered } = start();
+    untilCounted();
     match.restart(match.authority.save());
     match.play(2);
     expect(await answered()).toEqual({ accepted: true });
@@ -87,9 +97,9 @@ describe("a command and its answer", () => {
   });
 
   it("come from the page again when the server restarts from before it", async () => {
-    const { match, points, answered } = start();
+    const { match, points, untilCounted, answered } = start();
     const saved = match.authority.save();
-    while (points() === 0) match.play(1 / 60);
+    untilCounted();
     match.restart(saved);
     expect(points()).toBe(0);
     match.play(2);
@@ -97,6 +107,86 @@ describe("a command and its answer", () => {
     expect(points()).toBe(1);
   });
 });
+
+it("carries out every one of many commands sent at once", async () => {
+  const match = pretendMatch(counting, {
+    bots: [still],
+    network: networkProfiles.far,
+    seed: 3,
+  });
+  match.play(2);
+  const answers = Promise.all(
+    Array.from({ length: 100 }, () =>
+      match.clients.get(1)!.send(add, undefined),
+    ),
+  );
+  match.play(4);
+  expect(match.authority.match.world.facts(Score).points).toBe(100);
+  expect((await answers).every(({ accepted }) => accepted)).toBe(true);
+});
+
+it.each(["the line is full", "the connection is lost"])(
+  "does not save up what is pressed while %s",
+  (trouble) => {
+    let struck = 0;
+    const input = defineAirJamInput({ strike: button("pressed") });
+    const Hand = component("hand", { strikes: int() });
+    const HandPrefab = prefab("hand", [Hand]);
+    const drum = defineGame({
+      name: "drum",
+      input,
+      world: [Hand],
+      prefabs: [HandPrefab],
+      systems: [
+        rule("seat", ({ world }) => {
+          for (const { id } of world.players)
+            if (world.each(Hand).length === 0)
+              world.spawn(HandPrefab, { owner: id });
+        }),
+        system("strike", [Hand], ({ self, input: read }) => {
+          if (read(input).strike) self.hand.strikes += 1;
+        }),
+      ],
+    });
+    let tapping = false;
+    const match = pretendMatch(drum, {
+      bots: [
+        ({ now }) => {
+          const strike = tapping && Math.floor(now / 150) % 2 === 0;
+          return { strike };
+        },
+      ],
+      network: networkProfiles.good,
+      seed: 3,
+    });
+    const strikes = () =>
+      match.authority.match.world.each(Hand)[0].hand.strikes;
+    match.play(2);
+    tapping = true;
+    match.play(1);
+    tapping = false;
+    match.play(0.5);
+    struck = strikes();
+    expect(struck).toBeGreaterThan(2);
+
+    if (trouble === "the line is full") match.upload = networkProfiles.crowded;
+    else match.disconnect(1);
+    match.play(3);
+    tapping = true;
+    match.play(2);
+    tapping = false;
+    match.play(0.5);
+    match.upload = null;
+    if (trouble !== "the line is full") match.reconnect(1);
+    match.play(4);
+    expect(match.clients.get(1)!.report.poor).toBe(false);
+    expect(strikes()).toBe(struck);
+
+    tapping = true;
+    match.play(1);
+    expect(strikes()).toBeGreaterThan(struck);
+  },
+);
 
 it("a saved match comes back as owned data, and only to a game that declares the same", () => {
   const match = new Match(counting, options);

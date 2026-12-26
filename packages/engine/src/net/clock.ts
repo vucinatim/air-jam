@@ -24,6 +24,18 @@ export class RecentSamples {
   }
 }
 
+/** Answers later than the quickest by this much more, each time, halve the pace, then more. */
+const EASE_EVERY_MS = 150;
+const SLOWEST = 4;
+
+/**
+ * How many times longer to wait between messages on a line whose answers come
+ * this much later than the quickest. A message bundles what it waited for, so
+ * fewer of them take less of a line that has little left.
+ */
+export const easeOff = (delayedMs: number): number =>
+  Math.min(SLOWEST, 1 + Math.floor(Math.max(0, delayedMs) / EASE_EVERY_MS));
+
 /** What is under way on a line, and how long there and back takes at best. */
 export class Flight {
   private readonly sent: { mark: number; at: number }[] = [];

@@ -19,6 +19,11 @@ export interface NetworkProfile {
    * A line somebody else is filling, as a video being sent beside the game:
    * every message waits behind theirs and then leaves at what is left over.
    */
+  /**
+   * A radio that goes away again and again, as a Mac's does for AirDrop: what
+   * is sent meanwhile leaves when it is back.
+   */
+  readonly pauses?: { readonly everyMs: number; readonly lastMs: number };
   readonly busy?: { readonly waitMs: number; readonly bytesPerSecond: number };
 }
 
@@ -31,6 +36,14 @@ export const networkProfiles = {
   good: { delayMs: 20, jitterMs: 5, loss: 0.001, carries: "stream" },
   far: { delayMs: 75, jitterMs: 15, loss: 0, carries: "stream" },
   bad: { delayMs: 75, jitterMs: 25, loss: 0.02, carries: "stream" },
+  /** Tim's Mac on his own Wi-Fi to a match in the nearest city, measured. */
+  macWifi: {
+    delayMs: 11,
+    jitterMs: 4,
+    loss: 0,
+    carries: "stream",
+    pauses: { everyMs: 512, lastMs: 85 },
+  },
   /** What Tim first called barely playable: stalls run into one another. */
   awful: { delayMs: 75, jitterMs: 75, loss: 0.075, carries: "stream" },
   /** A good line on which somebody sends a video beside the game. */
@@ -89,6 +102,12 @@ export class PretendNetwork {
           lastLeft =
             Math.max(lastLeft, this.now + waitMs) +
             ((message.byteLength + HEADER_BYTES) * 1000) / bytesPerSecond;
+        }
+        if (profile.pauses) {
+          const { everyMs, lastMs } = profile.pauses;
+          const into = this.now % everyMs;
+          if (into < lastMs)
+            lastLeft = Math.max(lastLeft, this.now - into + lastMs);
         }
         let at = Math.max(lastLeft, this.now) + travel();
         const lost = () => this.random() < profile.loss;

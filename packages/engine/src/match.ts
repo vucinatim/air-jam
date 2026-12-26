@@ -14,7 +14,7 @@ import {
   runSystems,
   type Happening,
 } from "./step";
-import { PastWorlds, SNAPSHOT_STEPS } from "./view";
+import { paceOf, PastWorlds } from "./view";
 import { World, type Player, type ReadWorld } from "./world";
 
 /** A command as it arrived; `from` is stamped by the room, never by the sender. */
@@ -192,7 +192,7 @@ export class Match {
         seen: (player) => this.seenBy(player, arrivals),
         happenings,
       });
-      if (world.tick % SNAPSHOT_STEPS === 0) this.past.keep(world);
+      if (world.tick % paceOf(world) === 0) this.past.keep(world);
       return { happenings, answers, faults };
     } catch (error) {
       if (!(error instanceof GameFault)) throw error;

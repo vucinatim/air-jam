@@ -45,6 +45,8 @@ const BROKEN_MESSAGE = 3;
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024;
 export const MAX_STEPS_PER_MESSAGE = 64;
 export const MAX_COMMANDS_PER_MESSAGE = 16;
+/** Commands of one player the authority holds, from their arrival until the page has the answer. */
+export const MAX_COMMANDS_OPEN = 32;
 /** The longest payload a command may carry, and the most of them one message does. */
 export const MAX_PAYLOAD_LENGTH = 2_000;
 

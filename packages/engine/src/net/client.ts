@@ -13,13 +13,14 @@ import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
 import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
-import { KEPT_SNAPSHOTS, PastWorlds, SNAPSHOT_STEPS } from "../view";
+import { paceOf, PastWorlds } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
-import { Flight, GentleClock, RecentSamples } from "./clock";
+import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
 import type { Link } from "./link";
 import {
+  MAX_COMMANDS_OPEN,
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
   MAX_STEPS_PER_MESSAGE,
@@ -40,6 +41,8 @@ const SPARE_STEPS = 1;
 /** Furthest the others are shown in the past, and the own controls sent ahead of need. */
 const MAX_COVER_MS = 400;
 const REMEMBER_MS = 8000;
+/** Steps a guessed event is remembered for, to be claimed by the authority's own. */
+const REMEMBERED_STEPS = 128;
 const REMEMBER_LEAD_MS = 5000;
 /** A round trip this much longer than the quickest, and controls come too late to count. */
 const OUT_OF_REACH_MS = MAX_COVER_MS;
@@ -107,8 +110,8 @@ export class Client implements NetworkSession {
    * by themselves when something comes later than that.
    */
   readonly covers = {
-    others: 0.9,
-    own: 1,
+    others: 0.8,
+    own: 0.95,
     /** Steps the others go on by themselves when nothing new comes, slowing to a rest. */
     coast: 8,
     /** Milliseconds a small mistake in the picture takes to bend right, four times over. */
@@ -363,7 +366,7 @@ export class Client implements NetworkSession {
         Math.min(
           this.lateness.within(this.covers.others)!,
           MAX_COVER_MS / this.stepMs,
-        ) + SNAPSHOT_STEPS;
+        ) + this.pace;
       const view = this.viewClock.follow(serverNow - behind, now);
       this.report.behindMs = (serverNow - view) * this.stepMs;
       this.watchLine(now);
@@ -400,7 +403,7 @@ export class Client implements NetworkSession {
       this.report.aheadSteps = this.tick - newest.tick;
       this.draw(elapsedMs);
       this.playUpcoming(view);
-    }
+    } else this.sampler.forget(this.held);
     this.sendDue(now);
   }
 
@@ -462,6 +465,10 @@ export class Client implements NetworkSession {
     this.lateness.add(this.lateMs / this.stepMs, now);
   }
 
+  private get pace(): number {
+    return this.past.newest ? paceOf(this.past.newest) : 2;
+  }
+
   /** Whether an entity is worked out here rather than shown as it was. */
   private isHere(world: World, slot: number): boolean {
     return (
@@ -473,6 +480,8 @@ export class Client implements NetworkSession {
   /** Takes one new step with the controls held now. */
   private stepOnce(view: number): void {
     const tick = this.tick + 1;
+    // What is pressed while nothing gets through is not saved up for later.
+    if (this.report.poor) this.sampler.forget(this.held);
     const stamped: StampedControls = {
       tick,
       controls: this.report.poor
@@ -695,7 +704,7 @@ export class Client implements NetworkSession {
     }
     while (
       this.played.length > 0 &&
-      this.played[0].happening.tick < this.tick - KEPT_SNAPSHOTS * 2
+      this.played[0].happening.tick < this.tick - REMEMBERED_STEPS
     )
       this.played.shift();
   }
@@ -727,13 +736,14 @@ export class Client implements NetworkSession {
     const { link } = this;
     if (!link || this.ended) return;
     const sinceSent = now - this.lastSentAt;
-    const everyMs = SNAPSHOT_STEPS * this.stepMs;
+    const everySteps = this.pace * easeOff(this.delayedMs(now));
+    const everyMs = everySteps * this.stepMs;
     // Before the first word on a connection there are no steps to go by.
     if (this.quickest.within(1) === null) {
       if (sinceSent < (link.ordered ? JOIN_AGAIN_MS : everyMs)) return;
     } else if (this.report.poor) {
       if (sinceSent < everyMs) return;
-    } else if (this.stepsSinceSent < SNAPSHOT_STEPS) return;
+    } else if (this.stepsSinceSent < everySteps) return;
     if (link.congested() || this.lineIsFull(now)) return;
     this.stepsSinceSent = 0;
     this.lastSentAt = now;
@@ -744,10 +754,14 @@ export class Client implements NetworkSession {
     const steps = ordered
       ? this.stepsToSend.filter(({ tick }) => tick > this.saidStep)
       : this.stepsToSend;
+    // They are answered in their order.
+    const answered = (this.commands[0]?.number ?? this.commandNumber + 1) - 1;
     const commands = fitting(
-      ordered
-        ? this.commands.filter(({ number }) => number > this.saidCommand)
-        : this.commands,
+      this.commands.filter(
+        ({ number }) =>
+          number <= answered + MAX_COMMANDS_OPEN &&
+          (!ordered || number > this.saidCommand),
+      ),
     );
     this.saidStep = steps.at(-1)?.tick ?? this.saidStep;
     this.saidCommand = commands.at(-1)?.number ?? this.saidCommand;
@@ -760,8 +774,7 @@ export class Client implements NetworkSession {
       confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
       steps,
       commands,
-      // They are answered in their order.
-      answered: (this.commands[0]?.number ?? this.commandNumber + 1) - 1,
+      answered,
     });
     this.flight.sends(Math.floor(now), now);
     link.send(writer.finish());

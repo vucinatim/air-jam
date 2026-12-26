@@ -244,6 +244,16 @@ export class ControlSampler {
 
   constructor(private readonly input: AirJamInput) {}
 
+  /** Lets go of every press made so far: nobody took it, and later is too late. */
+  forget(state: AirJamInputState): void {
+    for (const control of Object.values(this.input))
+      if (control.kind === "button")
+        this.consumed.set(
+          control.name,
+          (state[control.name] as AirJamButtonState).presses,
+        );
+  }
+
   sample(state: AirJamInputState): StepControls {
     const values: Record<string, boolean | number | AirJamVector> = {};
     for (const control of Object.values(this.input)) {

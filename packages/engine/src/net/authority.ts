@@ -10,13 +10,14 @@ import {
 } from "../match";
 import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
-import { KEPT_SNAPSHOTS, SNAPSHOT_STEPS } from "../view";
+import { paceOf } from "../view";
 import type { Knowledge, Player } from "../world";
 import { ByteReader, ByteWriter } from "./bytes";
-import { Flight } from "./clock";
+import { easeOff, Flight } from "./clock";
 import { heldControls, pressesAny } from "./controls";
 import type { Link } from "./link";
 import {
+  MAX_COMMANDS_OPEN,
   readClientMessage,
   writeBroken,
   writeSnapshotHeader,
@@ -30,8 +31,6 @@ const MAX_STEPS_AHEAD = 180;
 /** How late a press may come and still count, played at the next step. */
 const MAX_PRESS_LATE_STEPS = 30;
 const MAX_PLAYER = 255;
-/** Commands of one player waiting for the next step, or whose answers wait to be fetched. */
-const MAX_COMMANDS_WAITING = 32;
 /** Without word from a player for this long they are told only so often. */
 const UNHEARD_STEPS = 90;
 const UNHEARD_EVERY_STEPS = 16;
@@ -281,7 +280,8 @@ export class Authority {
           if (link) this.tellBroken(link);
         return;
       }
-      if (this.match.world.tick % SNAPSHOT_STEPS === 0) this.sendSnapshots();
+      const { world } = this.match;
+      if (world.tick % paceOf(world) === 0) this.sendSnapshots();
     }
   }
 
@@ -342,7 +342,7 @@ export class Authority {
     seat.answers = seat.answers.filter(({ number }) => number > answered);
     for (const { number, ...command } of commands) {
       if (number <= seat.commandsSeen) continue;
-      if (seat.commands.length + seat.answers.length >= MAX_COMMANDS_WAITING)
+      if (seat.commands.length + seat.answers.length >= MAX_COMMANDS_OPEN)
         break;
       seat.commandsSeen = number;
       seat.commands.push({
@@ -411,13 +411,17 @@ export class Authority {
 
   private sendSnapshots(): void {
     const { world, past, options } = this.match;
-    const oldest = world.tick - KEPT_SNAPSHOTS * SNAPSHOT_STEPS;
+    const oldest = (past.oldest?.tick ?? 0) - 1;
     while (this.happenings.length > 0 && this.happenings[0].tick <= oldest)
       this.happenings.shift();
     for (const [id, seat] of this.seats) {
       if (!seat.link || seat.heardAt === null || seat.link.congested())
         continue;
       if (this.lineIsFull(seat)) continue;
+      const waited =
+        seat.flight.waitedMs(this.now) - (seat.flight.quickestMs ?? 0);
+      const pace = paceOf(world) * easeOff(Math.max(seat.lateMs, waited));
+      if (seat.told > 0 && world.tick - seat.told < pace) continue;
       const { ordered } = seat.link;
       // Someone who has confirmed nothing for a while is told less often: each
       // snapshot is then a whole one.

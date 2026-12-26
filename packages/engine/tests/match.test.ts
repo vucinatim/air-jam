@@ -4,6 +4,7 @@ import {
   defineGame,
   float,
   Match,
+  oneOf,
   prefab,
   replay,
   rule,
@@ -13,6 +14,7 @@ import {
   type StepArrivals,
 } from "../src/index";
 import { playLocally } from "../src/play";
+import { networkProfiles, pretendMatch } from "../src/testing";
 import * as arena from "./arena";
 
 const seated = (...names: string[]): Player[] =>
@@ -241,5 +243,50 @@ describe("playing on one machine", () => {
         expect(value - read[first]).toBeCloseTo(index / 120, 5),
       );
     expect(read[first]).toBeLessThan(1 / 100);
+  });
+
+  it("never shows an act with the stopwatch of the one before", () => {
+    const Dancer = component("dancer", {
+      act: oneOf("rest", "leap"),
+      began: stopwatch(),
+    });
+    const DancerPrefab = prefab("dancer", [Dancer]);
+    const stage = defineGame({
+      name: "stage",
+      input: {},
+      world: [Dancer],
+      prefabs: [DancerPrefab],
+      systems: [
+        rule("enter", ({ world, tick }) => {
+          // One nobody owns, and one worked out on its player's own machine.
+          if (tick === 1)
+            for (const owner of [null, 1])
+              world.spawn(DancerPrefab, { owner, dancer: { began: 0 } });
+        }),
+        system("leap", [Dancer], ({ self, tick }) => {
+          // A long rest, then a short leap that would show the rest's age.
+          const act = tick % 51 < 41 ? "rest" : "leap";
+          if (self.dancer.act === act) return;
+          self.dancer.act = act;
+          self.dancer.began = 0;
+        }),
+      ],
+    });
+    const oldest = { rest: 0, leap: 0 };
+    const match = pretendMatch(stage, {
+      // So many that snapshots are two steps apart.
+      bots: Array.from({ length: 9 }, () => () => ({})),
+      framesPerSecond: 144,
+      network: networkProfiles.good,
+      seed: 2,
+    });
+    match.play(1);
+    match.play(2, ({ client, player }) => {
+      if (player > 2) return;
+      for (const { dancer } of client.world.each(Dancer))
+        oldest[dancer.act] = Math.max(oldest[dancer.act], dancer.began);
+    });
+    expect(oldest.rest).toBeGreaterThan(30 / 60);
+    expect(oldest.leap).toBeLessThan(12 / 60);
   });
 });
