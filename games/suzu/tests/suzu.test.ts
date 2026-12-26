@@ -1,6 +1,8 @@
 import { Match, replay, type Vec2 } from "@air-jam/engine";
 import type { HeldControls } from "@air-jam/engine/input";
-import { playLocally, type Session } from "@air-jam/engine/play";
+import { Authority } from "@air-jam/engine/net/authority";
+import { Client } from "@air-jam/engine/net/client";
+import { playLocally } from "@air-jam/engine/play";
 import { describe, expect, it } from "vitest";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
@@ -9,7 +11,6 @@ import {
   Bell,
   Body,
   Hurt,
-  ready,
   Ringer,
   Round,
   Slipped,
@@ -22,29 +23,15 @@ type Held = { move?: Vec2; aim?: Vec2 };
 
 /** Steps a match by hand, holding the controls of every seat. */
 const play = (seats: 1 | 2) => {
-  const said = new Set<number>();
-  const sayReady = (seat: Session) => {
-    if (said.has(seat.me) || seat.world.each(Ringer).length < seats) return;
-    said.add(seat.me);
-    void seat.send(ready, {});
-  };
   const hands: Record<number, HeldControls> = { 1: {}, 2: {} };
   const session = playLocally(suzu, {
     seed: 7,
-    bots:
-      seats === 2
-        ? [
-            (seat) => {
-              sayReady(seat.session);
-              return hands[2];
-            },
-          ]
-        : [],
+    bots: seats === 2 ? [() => hands[2]] : [],
   });
+  session.ready();
   let now = 0;
   const step = (count = 1) => {
     for (let index = 0; index < count; index += 1) {
-      sayReady(session);
       session.control(hands[1]);
       session.frame(now);
       now += 1000 / 60 + 1e-6;
@@ -196,6 +183,41 @@ describe("Suzu", () => {
     replay(suzu, session.recording());
   });
 
+  it("opens a round once both see the garden, and again in a match that had to begin anew", () => {
+    const pages = [new Client(suzu, 1), new Client(suzu, 2)];
+    let now = 0;
+    const seatAt = (run: number) => {
+      const secret = "0".repeat(64);
+      const match = new Match(suzu, { seed: run, secret });
+      const authority = new Authority(match, run);
+      const quiet = { ordered: true, congested: () => false };
+      for (const page of pages) {
+        const id = pages.indexOf(page) + 1;
+        const connection = authority.connect(
+          { id, name: `${id}` },
+          { ...quiet, send: (bytes) => page.receive(bytes, now) },
+        );
+        page.connect({
+          ...quiet,
+          send: (bytes) => connection.receive(bytes, now),
+        });
+      }
+      return (seconds: number) => {
+        for (const end = now + seconds * 1000; now < end; now += 1000 / 60) {
+          for (const page of pages) page.frame(now);
+          authority.advance(now);
+        }
+        return pages.map(({ world }) => world.facts(Round).phase);
+      };
+    };
+    const play = seatAt(1);
+    pages[0].ready();
+    expect(play(3)).toEqual(["practice", "practice"]);
+    pages[1].ready();
+    expect(play(3)).toEqual(["fight", "fight"]);
+    expect(seatAt(2)(3)).toEqual(["fight", "fight"]);
+  });
+
   it("gives whoever comes after somebody left the free side", () => {
     const match = new Match(suzu, { seed: 1, secret: "0".repeat(64) });
     const seated = (...ids: number[]) => {
@@ -204,6 +226,7 @@ describe("Suzu", () => {
           id,
           name: `${id}`,
           connected: true,
+          ready: true,
           slow: false,
           leader: false,
         })),

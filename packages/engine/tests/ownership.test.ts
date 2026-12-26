@@ -58,6 +58,7 @@ const ana: Player = {
   id: 1,
   name: "Ana",
   connected: true,
+  ready: true,
   slow: false,
   leader: true,
 };

@@ -98,6 +98,7 @@ export const joinMatch = (
     report: client.report,
     covers: client.covers,
     frame: (now) => client.frame(now),
+    ready: () => client.ready(),
     control: (held) => client.control(held),
     send: (command, payload) => client.send(command, payload),
     on: (event, listener) => client.on(event, listener),

@@ -33,8 +33,8 @@ export interface ClientMessage {
   readonly lateMs: number;
   /** Its line is too slow to play well. */
   readonly slow: boolean;
-  /** The page itself is hidden or hardly draws, so its line is not to blame when controls stay away. */
-  readonly struggles: boolean;
+  /** Its player can see the game and play. */
+  readonly ready: boolean;
   /** The newest snapshot it has; 0 when it needs a whole one. */
   readonly confirmed: number;
   readonly steps: readonly StampedControls[];
@@ -46,7 +46,7 @@ export interface ClientMessage {
 const CLIENT_MESSAGE = 1;
 /** Told in the first byte, beside what kind of message it is. */
 const CLIENT_IS_SLOW = 0x80;
-const CLIENT_STRUGGLES = 0x40;
+const CLIENT_IS_READY = 0x40;
 const SNAPSHOT_MESSAGE = 2;
 const BROKEN_MESSAGE = 3;
 
@@ -77,7 +77,7 @@ export const writeClientMessage = (
   writer.u8(
     CLIENT_MESSAGE |
       (message.slow ? CLIENT_IS_SLOW : 0) |
-      (message.struggles ? CLIENT_STRUGGLES : 0),
+      (message.ready ? CLIENT_IS_READY : 0),
   );
   writer.u32(message.page);
   writer.u32(message.run);
@@ -113,6 +113,9 @@ export const writeClientMessage = (
   }
 };
 
+const isClientMessage = (kind: number): boolean =>
+  (kind & ~(CLIENT_IS_SLOW | CLIENT_IS_READY)) === CLIENT_MESSAGE;
+
 /** Reads what a client sent; anything malformed throws a `RangeError` or `SyntaxError`. */
 export const readClientMessage = (
   bytes: Uint8Array,
@@ -122,8 +125,7 @@ export const readClientMessage = (
     throw new RangeError("The message is too large.");
   const reader = new ByteReader(bytes);
   const kind = reader.u8();
-  if ((kind & ~(CLIENT_IS_SLOW | CLIENT_STRUGGLES)) !== CLIENT_MESSAGE)
-    throw new RangeError("Not a client's message.");
+  if (!isClientMessage(kind)) throw new RangeError("Not a client's message.");
   const page = reader.u32();
   const run = reader.u32();
   const sentAt = reader.u32();
@@ -172,12 +174,20 @@ export const readClientMessage = (
     sentAt,
     lateMs,
     slow: (kind & CLIENT_IS_SLOW) !== 0,
-    struggles: (kind & CLIENT_STRUGGLES) !== 0,
+    ready: (kind & CLIENT_IS_READY) !== 0,
     confirmed,
     steps,
     commands,
     answered,
   };
+};
+
+/** The run a client's message was meant for, whatever version of a game wrote it; null when it is none. */
+export const runMeant = (bytes: Uint8Array): number | null => {
+  const reader = new ByteReader(bytes);
+  if (bytes.byteLength < 9 || !isClientMessage(reader.u8())) return null;
+  reader.u32();
+  return reader.u32();
 };
 
 /** What comes with every snapshot besides the world. */

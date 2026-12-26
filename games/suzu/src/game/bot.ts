@@ -1,7 +1,7 @@
 import type { Vec2 } from "@air-jam/engine";
 import type { Bot } from "@air-jam/engine/testing";
 import { BELL, STRIKE } from "./tuning";
-import { Bell, Body, ready, Ringer, Round, Seed } from "./world";
+import { Bell, Body, Ringer, Round, Seed } from "./world";
 
 const sub = (a: Readonly<Vec2>, b: Readonly<Vec2>): Vec2 => ({
   x: a.x - b.x,
@@ -16,7 +16,6 @@ const unit = (v: Vec2): Vec2 => {
 /** Plays a seat through its controls alone, seeing what a player would. */
 export const createBot = (): Bot => {
   const pressed = new Set<"strike" | "dash" | "seed">();
-  let asked = false;
   let thinkAt = 0;
   let restUntil = 0;
   let circling = 1;
@@ -32,10 +31,6 @@ export const createBot = (): Bot => {
       .each(Body, Ringer)
       .find(({ owner, ringer }) => owner !== player && ringer.act !== "out");
     if (!me) return {};
-    if (!me.ringer.ready && !asked) {
-      asked = true;
-      void session.send(ready, {});
-    }
     if (tick >= thinkAt) {
       // Decides ten times a second, about as often as a person changes their mind.
       thinkAt = tick + 6;

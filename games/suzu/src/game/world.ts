@@ -1,7 +1,6 @@
 import {
   angle,
   button,
-  command,
   component,
   defineAirJamInput,
   event,
@@ -13,12 +12,10 @@ import {
   player,
   position2,
   prefab,
-  refuse,
   stick,
   stopwatch,
   vec2,
 } from "@air-jam/engine";
-import { z } from "zod";
 import { RINGER } from "./tuning";
 
 export const controls = defineAirJamInput({
@@ -57,8 +54,6 @@ export const Ringer = component("ringer", {
   sown: stopwatch(),
   health: int(RINGER.health),
   wins: int(),
-  /** Whether their garden is drawn and they can see what happens. */
-  ready: flag(),
 });
 
 export const Bell = component("bell", {
@@ -79,17 +74,6 @@ export const Round = facts("round", {
   entered: stopwatch(),
   number: int(),
   winner: player(),
-});
-
-/** Said once by each player when they can see the garden; no round opens before that. */
-export const ready = command("ready", {
-  accepts: z.object({}),
-  from: "anyone",
-  run: ({ world, from }) => {
-    const mine = world.each(Ringer).find(({ owner }) => owner === from);
-    if (!mine) return refuse("The garden is still being laid out.");
-    mine.ringer.ready = true;
-  },
 });
 
 export const RingerBody = prefab("ringer", [Body, Ringer]);

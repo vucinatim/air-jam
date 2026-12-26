@@ -41,6 +41,12 @@ export interface Session {
   /** The world as it looks at the last frame: smooth between steps, and only to read. */
   readonly world: ReadWorld;
   frame(now: number): void;
+  /**
+   * Says that the player can see the game and play, for rules to read from
+   * `Player.ready`. Once is enough: it holds through lost connections and in
+   * whatever match this page finds itself.
+   */
+  ready(): void;
   /** The controls held from now on; those left out are released or centred. */
   control(held: HeldControls): void;
   send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer>;
@@ -96,6 +102,9 @@ export const playLocally = (
     listeners: new Map<string, Set<(happening: Happening) => void>>(),
   }));
   const waiting: { sent: SentCommand; answer: (answer: Answer) => void }[] = [];
+  // Bots see the game from the start.
+  const ready = new Set(seats.filter(({ bot }) => bot).map(({ id }) => id));
+  let seatsChanged = true;
   let playedMs = 0;
   let lastFrameAt: number | null = null;
   let owed = 0;
@@ -104,12 +113,13 @@ export const playLocally = (
     before.copy(match.world);
     const commands = waiting.splice(0);
     const { answers, happenings } = match.step({
-      ...(match.world.tick === 0 && {
+      ...(seatsChanged && {
         players: seats.map(
           ({ id, bot }): Player => ({
             id,
             name: bot ? `Bot ${id - 1}` : name,
             connected: true,
+            ready: ready.has(id),
             slow: false,
             leader: !bot,
           }),
@@ -120,6 +130,7 @@ export const playLocally = (
       ),
       commands: commands.map(({ sent }) => sent),
     });
+    seatsChanged = false;
     commands.forEach(({ answer }, index) =>
       answer(
         answers[index] ?? { accepted: false, reason: "The match has ended." },
@@ -142,6 +153,10 @@ export const playLocally = (
       return match.broken
         ? { phase: "broken", reason: match.broken.message }
         : { phase: "playing" };
+    },
+    ready() {
+      seatsChanged ||= !ready.has(seat.id);
+      ready.add(seat.id);
     },
     control(held) {
       seat.held = holdControls(game.input, seat.held, held);

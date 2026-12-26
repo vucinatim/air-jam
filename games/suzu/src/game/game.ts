@@ -13,7 +13,6 @@ import {
   Dashed,
   Hurt,
   Rang,
-  ready,
   Ringer,
   RingerBody,
   Round,
@@ -32,7 +31,6 @@ export const suzu = defineGame({
   world: [Body, Ringer, Bell, Seed, Round],
   prefabs: [RingerBody, BellBody, SeedBody],
   systems: [seat, referee, act, lean, strike, roll, drift],
-  commands: [ready],
   events: [Dashed, Swung, Sown, Burst, Hurt, Slipped, Smashed, Rang],
   stepsPerSecond: STEPS_PER_SECOND,
 });

@@ -29,9 +29,11 @@ export interface Player {
   readonly name: string;
   /** False while their connection is lost and their seat is kept. */
   readonly connected: boolean;
+  /** Whether their page said they can see the game and play; see `Session.ready`. */
+  readonly ready: boolean;
   /**
-   * Whether their connection is too slow just now to play well. Their page
-   * says so, since only it can tell a slow line from a slow page.
+   * Whether their connection is too slow just now to play well. Only their own
+   * page can tell that from a page that stands still, so it is what that says.
    */
   readonly slow: boolean;
   /** Whether they lead the room. */

@@ -1,7 +1,7 @@
 import type { SessionStatus } from "@air-jam/engine/play";
 import { createRoot } from "react-dom/client";
 import { createBot } from "./game/bot";
-import { ready, Ringer } from "./game/world";
+import { Ringer } from "./game/world";
 import { Hud } from "./menu/hud";
 import { Beat } from "./menu/watch";
 import { takeSeat } from "./seat";
@@ -63,7 +63,7 @@ const waitingFor = (status: SessionStatus) => {
 };
 
 /** Draws under the cover until frames come quickly, so the first round starts smooth. */
-const warm = { since: 0, quick: 0, done: false, shown: false };
+const warm = { since: 0, quick: 0, done: false };
 const warmUp = (tookMs: number) => {
   const mine = session.world
     .each(Ringer)
@@ -79,20 +79,8 @@ const warmUp = (tookMs: number) => {
   if (warm.quick < 10 && !late) return;
   warm.done = true;
   if (!stage.shows()) return cover.say(NOT_DRAWN);
-  warm.shown = true;
+  session.ready();
   cover.lift();
-};
-
-const SAY_AGAIN_MS = 1000;
-let saidAt = Number.NEGATIVE_INFINITY;
-/** Keeps the match knowing that this player can see the garden: a lost one starts anew and has not heard. */
-const keepTold = (now: number) => {
-  const mine = session.world
-    .each(Ringer)
-    .find(({ owner }) => owner === session.me);
-  if (!mine || mine.ringer.ready || now - saidAt < SAY_AGAIN_MS) return;
-  void session.send(ready, {});
-  saidAt = now;
 };
 
 let running = true;
@@ -104,7 +92,6 @@ const frame = (now: number) => {
   else hands.drive();
   show(now);
   if (!warm.done) warmUp(took);
-  if (warm.shown) keepTold(now);
 };
 requestAnimationFrame(frame);
 

@@ -162,13 +162,17 @@ seat waits a minute for its player, then it is free and the lead passes on. When
 two pages have the same seat, as in a duplicated tab, the newer one plays and the
 older is `refused`.
 
+**Ready.** A page that still loads should not lose a round. `session.ready()` says that
+the player can see the game, and rules read `world.player(id)?.ready`. Once is enough:
+the engine says it again after a lost connection, and to a match that had to begin anew.
+When a round starts stays the game's to decide, and a game with no such moment leaves it.
+
 **A slow line.** `world.player(id)?.slow` says whether somebody's connection is too
 slow just now to play well, on everybody's screen alike; the words are the game's.
-Only the player's own page can tell a slow line from a slow page, so it says so, and
-says nothing while it hardly draws itself. The match adds a player whose controls have
-not come in time for two seconds, because a full line brings the page's word late and
-a cut one never. A page tells when it is hidden or hardly draws, and is not called slow
-for falling silent then.
+It is what their own page says of how long moves go unanswered, and that page says
+nothing while it is hidden or hardly draws. Nobody else can tell: a player who falls
+silent may have a cut line or a page that stands still. After ten seconds they are
+no longer `connected`.
 
 **Another way in.** `joinMatch` needs a place: a seat, and `reach`, which makes one
 attempt to reach whoever decides and gives back a `Line` (`@air-jam/engine/line`).
@@ -194,9 +198,10 @@ every room of a page beside it. A match is over when nobody's seat waits any mor
 
 `save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
 goes on from there: the world, the clock, the seats, the chance and the past that
-aiming looks back on. A save made by a version of the game that declares other data
-is refused. The text holds the match's secret, so it belongs where players cannot
-read it.
+aiming looks back on. When the game has since declared other data, that match cannot
+go on, so another begins in its place. A page still open from before is told to
+reload (`outdated`), and comes into the new match. The text holds the match's
+secret, so it belongs where players cannot read it.
 
 The recording of a served match reaches back between one and two minutes, from a
 save on the way, so a long match costs no more memory than a short one.

@@ -1,6 +1,6 @@
 /** How long moves go unanswered before a line counts as slow, and before it is well again. */
-const SLOW_MS = 500;
-const WELL_MS = 380;
+const SLOW_MS = 480;
+const WELL_MS = 360;
 /** Weighs about the last second and a half, so one late packet says nothing. */
 const MEMORY_MS = 1500;
 /** What was waited for meanwhile waited for the page as well. */

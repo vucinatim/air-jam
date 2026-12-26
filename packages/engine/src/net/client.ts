@@ -199,6 +199,7 @@ export class Client implements NetworkSession {
   private own = 0;
   private lastFrameAt: number | null = null;
   private readonly lineWatch = new LineWatch();
+  private isReady = false;
   /** See `turnAway`. */
   private away = false;
   /** Milliseconds between this page's own frames lately. */
@@ -283,6 +284,10 @@ export class Client implements NetworkSession {
 
   get world(): ReadWorld {
     return this.shown;
+  }
+
+  ready(): void {
+    this.isReady = true;
   }
 
   control(held: HeldControls): void {
@@ -429,7 +434,7 @@ export class Client implements NetworkSession {
       this.report.aheadSteps = this.tick - newest.tick;
       if (this.link) {
         this.lineWatch.look(now, {
-          unansweredMs: this.report.aheadSteps * this.stepMs,
+          unansweredMs: this.unansweredMs,
           isFull: this.report.poor,
           struggles: this.struggles,
         });
@@ -483,6 +488,18 @@ export class Client implements NetworkSession {
     // What has no answer yet has taken at least this long.
     const waited = this.flight.waitedMs(now) - ANSWER_MS;
     return Math.max(this.report.roundTripMs, waited) - quickestMs;
+  }
+
+  /**
+   * How long moves go unanswered because of the line: how much earlier than
+   * the news of a step its controls have to leave, and how late that news comes.
+   * Counted in parts of steps, so it is the same however seldom a game steps.
+   */
+  private get unansweredMs(): number {
+    const needed = this.leadNeeded.within(this.covers.own);
+    if (needed === null) return this.report.roundTripMs;
+    const late = this.lateness.within(this.covers.others) ?? 0;
+    return (needed - SPARE_STEPS + late) * this.stepMs;
   }
 
   /**
@@ -881,7 +898,7 @@ export class Client implements NetworkSession {
       sentAt: Math.floor(now),
       lateMs: Math.max(0, this.lateMs),
       slow: this.report.slow && !this.away,
-      struggles: this.away || this.struggles,
+      ready: this.isReady,
       confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
       steps,
       commands,

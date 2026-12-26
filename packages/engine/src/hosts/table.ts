@@ -2,7 +2,7 @@ import type { PlayerId } from "../fields";
 import type { Game } from "../game";
 import { Match } from "../match";
 import { Authority, type Connection } from "../net/authority";
-import { fromBase64, toBase64 } from "../saved";
+import { fromBase64, OtherVersion, toBase64 } from "../saved";
 import type { GameFault } from "../step";
 import { closeCodes, helloSchema } from "./hello";
 
@@ -17,7 +17,10 @@ const LOOK_ROUND_EVERY_MS = 1_000;
 const RECORD_SECONDS = 60;
 
 export interface TableOptions {
-  /** What `save` returned earlier, to go on with that match. */
+  /**
+   * What `save` returned earlier, to go on with that match. When the game has
+   * changed since, it cannot go on, and another begins in its place.
+   */
   saved?: string;
   /** How long a lost player's seat waits for them. */
   keepSeatMs?: number;
@@ -74,24 +77,31 @@ export class MatchTable {
     random: (numbers: Uint32Array) => Uint32Array,
     now: number,
   ) {
-    const before = saved ? (JSON.parse(saved) as SavedTable) : null;
-    const recordSteps = RECORD_SECONDS * game.stepsPerSecond;
     const [run, seed, ...secret] = random(new Uint32Array(10));
-    this.authority = before
-      ? Authority.resume(game, fromBase64(before.authority), run, onFault, {
-          recordSteps,
-        })
-      : new Authority(
-          new Match(game, {
-            seed,
-            secret: secret
-              .map((part) => part.toString(16).padStart(8, "0"))
-              .join(""),
-            recordSteps,
-          }),
-          run,
-          onFault,
-        );
+    const options = { recordSteps: RECORD_SECONDS * game.stepsPerSecond };
+    const goOn = ({ authority }: SavedTable) => {
+      const bytes = fromBase64(authority);
+      return Authority.resume(game, bytes, run, onFault, options);
+    };
+    const begin = () => {
+      const match = new Match(game, {
+        ...options,
+        seed,
+        secret: secret
+          .map((part) => part.toString(16).padStart(8, "0"))
+          .join(""),
+      });
+      return new Authority(match, run, onFault);
+    };
+    let before = saved ? (JSON.parse(saved) as SavedTable) : null;
+    let authority: Authority | null = null;
+    try {
+      authority = before && goOn(before);
+    } catch (error) {
+      if (!(error instanceof OtherVersion)) throw error;
+      before = null;
+    }
+    this.authority = authority ?? begin();
     this.keepSeatMs = keepSeatMs;
     for (const [key, player] of before?.seats ?? []) {
       this.seats.set(key, player);

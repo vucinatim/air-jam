@@ -20,6 +20,7 @@ import {
   rule,
   stick,
   system,
+  type Game,
   type Vec2,
 } from "../src/index";
 import { ByteWriter } from "../src/net/bytes";
@@ -260,6 +261,99 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   expect(first).toBeGreaterThan(0);
   expect(second).toBeGreaterThan(0);
   expect(second).not.toBe(first);
+});
+
+it("begins another match when the game has changed, and tells a page left open to reload", () => {
+  const changed = defineGame({
+    ...counting,
+    commands: [],
+    world: [
+      facts("score", {
+        points: int(),
+        names: plain(z.array(z.string()), []),
+        best: int(),
+      }),
+    ],
+  });
+  let now = 0;
+  const lay = (game: Game, run: number, saved?: string) =>
+    new MatchTable(
+      game,
+      { saved },
+      (numbers) => numbers.map((_, index) => index + run),
+      now,
+    );
+  const sit = (table: MatchTable, client: Client, seat: string) => {
+    const link: Link = {
+      ordered: true,
+      send: () => {},
+      congested: () => false,
+    };
+    const closed: string[] = [];
+    const guest = table.accept(
+      {
+        ...link,
+        close: (_code, reason) => closed.push(reason),
+        send: (bytes) => client.receive(bytes, now),
+      },
+      now,
+    );
+    guest.receive(JSON.stringify({ seat, name: "Ana" }), now);
+    client.connect({ ...link, send: (bytes) => guest.receive(bytes, now) });
+    return () => {
+      for (let frame = 0; frame < 60; frame += 1) {
+        now += 1000 / 60;
+        client.frame(now);
+        table.advance(now);
+      }
+      expect(closed).toEqual([]);
+    };
+  };
+  const seat = newSeatKey();
+  const before = lay(counting, 1);
+  const open = new Client(counting, 1);
+  sit(before, open, seat)();
+  expect(open.status.phase).toBe("playing");
+
+  const after = lay(changed, 2, before.save());
+  // It says something the changed game does not know any more.
+  void open.send(add, undefined);
+  sit(after, open, seat)();
+  expect(open.status.phase).toBe("outdated");
+
+  const reloaded = new Client(changed, 2);
+  sit(after, reloaded, seat)();
+  expect(reloaded.status.phase).toBe("playing");
+  expect(reloaded.world.players).toMatchObject([{ connected: true }]);
+});
+
+it("hears that a player is ready in whatever match their page finds itself", () => {
+  const match = pretendMatch(counting, {
+    bots: [still, null],
+    network: networkProfiles.good,
+    seed: 2,
+  });
+  const watching = match.clients.get(1)!;
+  const readiness = () => watching.world.players.map(({ ready }) => ready);
+  const page = match.clients.get(2)!;
+  const play = () =>
+    match.play(1, ({ player }) => {
+      if (player === 1) page.frame(match.now);
+    });
+  play();
+  expect(readiness()).toEqual([true, false]);
+  page.ready();
+  play();
+  expect(readiness()).toEqual([true, true]);
+  match.disconnect(2);
+  play();
+  expect(readiness()).toEqual([true, false]);
+  match.reconnect(2);
+  play();
+  expect(readiness()).toEqual([true, true]);
+  match.restart();
+  play();
+  expect(readiness()).toEqual([true, true]);
 });
 
 it("keeps the seat of a player whose page is hidden, and does not tell them everything they missed at once", () => {
@@ -582,6 +676,7 @@ it("does not let a page choose the moment one rival is judged at", () => {
       id,
       name: "",
       connected: true,
+      ready: true,
       slow: false,
       leader: id === 1,
     }));
@@ -610,7 +705,14 @@ it("a recording of commands that carry nothing, or what no command can, replays"
   const match = new Match(counting, options);
   match.step({
     players: [
-      { id: 1, name: "Ana", connected: true, slow: false, leader: true },
+      {
+        id: 1,
+        name: "Ana",
+        connected: true,
+        ready: true,
+        slow: false,
+        leader: true,
+      },
     ],
   });
   const { answers } = match.step({

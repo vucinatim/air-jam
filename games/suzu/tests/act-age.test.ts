@@ -4,7 +4,7 @@ import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
 import { actAge } from "../src/game/ringer";
 import { DASH, STRIKE } from "../src/game/tuning";
-import { ready, Ringer } from "../src/game/world";
+import { Ringer } from "../src/game/world";
 
 it("shows every dash and strike from its beginning on a screen quicker than the steps", () => {
   const session = playLocally(suzu, { bots: [createBot()], seed: 4 });
@@ -13,7 +13,7 @@ it("shows every dash and strike from its beginning on a screen quicker than the 
   for (let picture = 0; picture < 120 * 8; picture += 1) {
     session.control({ dash: picture % 240 === 0, move: { x: 1, y: 0 } });
     session.frame((picture * 1000) / 120);
-    if (picture === 4) void session.send(ready, {});
+    if (picture === 4) session.ready();
     for (const { id, ringer } of session.world.each(Ringer)) {
       const { act } = ringer;
       const age = actAge(ringer);
