@@ -6,6 +6,8 @@ const SLOW_MS = 500;
 const WELL_MS = 380;
 /** Weighs about the last second and a half, so one late packet says nothing. */
 const MEMORY_MS = 1500;
+/** A page that takes longer than this for a picture is slow itself and cannot judge its line. */
+const DRAWS_WITHIN_MS = 100;
 /** Once said, it stays a while: a sign that flickers is worse than none. */
 const STAYS_MS = 4000;
 
@@ -23,8 +25,9 @@ export class LineWatch {
     { aheadSteps, poor }: Pick<ClientReport, "aheadSteps" | "poor">,
   ): void {
     this.full = poor;
-    const elapsed = Math.min(MEMORY_MS, now - (this.lastAt ?? now));
+    const elapsed = now - (this.lastAt ?? now);
     this.lastAt = now;
+    if (elapsed > DRAWS_WITHIN_MS) return;
     const unanswered = (aheadSteps * 1000) / STEPS_PER_SECOND;
     this.unansweredMs +=
       (unanswered - this.unansweredMs) * (1 - Math.exp(-elapsed / MEMORY_MS));

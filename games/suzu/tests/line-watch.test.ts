@@ -29,3 +29,10 @@ it("calls a line slow when answers stay away, not for one late packet, and never
   expect(live(watch, 20_000, 10, () => 15)).toBe(1);
   expect(watch.slow).toBe(false);
 });
+
+it("does not blame the line where the page itself hardly draws", () => {
+  const watch = new LineWatch();
+  for (let now = 0; now < 20_000; now += 250)
+    watch.look(now, { aheadSteps: 50, poor: false });
+  expect(watch.slow).toBe(false);
+});
