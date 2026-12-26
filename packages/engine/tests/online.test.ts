@@ -291,6 +291,36 @@ describe("an online match", () => {
     );
   });
 
+  it("knows a full line on a page that hitches or draws slowly", () => {
+    const match = pretendMatch(ballArena, {
+      bots: [ballChaser(), still],
+      network: networkProfiles.good,
+      seed: 6,
+    });
+    const { report } = match.clients.get(1)!;
+    match.play(2);
+    match.upload = networkProfiles.crowded;
+    match.play(4);
+    expect(report.poor).toBe(true);
+    for (const hitch of [0.18, 0.6]) {
+      match.freeze(1, hitch);
+      match.play(hitch + 0.1);
+      expect(report.poor).toBe(true);
+    }
+    const drawSlowly = (seconds: number) => {
+      for (let picture = 0; picture < seconds * 8; picture += 1) {
+        match.freeze(1, 0.125);
+        match.play(0.125);
+      }
+    };
+    match.upload = networkProfiles.good;
+    drawSlowly(6);
+    expect(report.poor).toBe(false);
+    match.upload = networkProfiles.crowded;
+    drawSlowly(4);
+    expect(report.poor).toBe(true);
+  });
+
   it("does not take its own page standing still for a slow line", () => {
     const match = pretendMatch(ballArena, {
       bots: [ballChaser(), ballChaser()],

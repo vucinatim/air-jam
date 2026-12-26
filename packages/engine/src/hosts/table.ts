@@ -13,6 +13,8 @@ const HELLO_WITHIN_MS = 5_000;
 /** A connection that says nothing for this long is gone, whatever TCP believes. */
 const SILENT_FOR_MS = 10_000;
 const LOOK_ROUND_EVERY_MS = 1_000;
+/** How long a lost player's seat waits for them, unless a game says otherwise. */
+export const KEEP_SEAT_MS = 60_000;
 /** The recording reaches back at least this far when the game breaks. */
 const RECORD_SECONDS = 60;
 
@@ -70,7 +72,12 @@ export class MatchTable {
 
   constructor(
     game: Game,
-    { saved, maxPlayers = 30, keepSeatMs = 60_000, onFault }: TableOptions,
+    {
+      saved,
+      maxPlayers = 30,
+      keepSeatMs = KEEP_SEAT_MS,
+      onFault,
+    }: TableOptions,
     /** Fills an array with random numbers nobody can foresee. */
     random: (numbers: Uint32Array) => Uint32Array,
     now: number,
