@@ -1,6 +1,6 @@
 import { secretChance } from "./chance";
 import type { Sender } from "./declarations";
-import type { PlayerId } from "./fields";
+import type { EntityId, PlayerId } from "./fields";
 import type { Game } from "./game";
 import { completeInputState, ControlSampler, type StepControls } from "./input";
 import { ownJson } from "./owned";
@@ -14,7 +14,7 @@ import {
   runSystems,
   type Happening,
 } from "./step";
-import { paceOf, PastWorlds } from "./view";
+import { paceOf, PastWorlds, type Sight } from "./view";
 import { World, type Player, type ReadWorld } from "./world";
 
 /** A command as it arrived; `from` is stamped by the room, never by the sender. */
@@ -34,10 +34,10 @@ export interface StepArrivals {
   /** Each player's controls for this step; at rest when left out. */
   readonly controls?: ReadonlyMap<PlayerId, StepControls>;
   /**
-   * The step each player's screen was showing of everyone else when they
-   * acted, with its fraction; the present when left out.
+   * What each player's screen was showing when they acted; the present when
+   * left out.
    */
-  readonly seen?: ReadonlyMap<PlayerId, number>;
+  readonly seen?: ReadonlyMap<PlayerId, Sight>;
   readonly commands?: readonly SentCommand[];
 }
 
@@ -71,9 +71,6 @@ const COMMAND_CHANCE = 0x10000;
  * has to lead their target, rather than others being hit long after they left.
  */
 const MAX_REWIND_STEPS = 45;
-
-const isRival = (owner: PlayerId, player: PlayerId): boolean =>
-  owner !== 0 && owner !== player;
 
 /** A payload as the match and its recording hold it: owned, or known to be unfit. */
 export const takePayload = (
@@ -208,26 +205,35 @@ export class Match {
   }
 
   /**
-   * The rivals as the player's screen showed them, and the rest as it is:
-   * their own, and what nobody owns, which is shown now where it is near them.
+   * The world as the player's screen showed it: everything at the moment of
+   * the others but what it names a moment for, and their own as it is.
    */
   private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
-    const tick = player === null ? undefined : seen?.get(player);
-    if (player === null || tick === undefined || this.past.newest === null)
-      return this.world;
+    const { world, past } = this;
+    const sight = player === null ? undefined : seen?.get(player);
+    if (player === null || !sight || past.newest === null) return world;
+    const oldest = world.tick - MAX_REWIND_STEPS;
     const view = this.views.get(player) ?? new World(this.game);
     this.views.set(player, view);
-    if (view.tick !== this.world.tick) {
-      this.past.show(view, Math.max(tick, this.world.tick - MAX_REWIND_STEPS));
-      view.tick = this.world.tick;
-      view.takeFacts(this.world);
+    if (view.tick !== world.tick) {
+      past.show(view, Math.max(sight.others, oldest));
+      for (const [id, step] of sight.things)
+        past.takeUnowned(view, id, Math.max(step, oldest));
+      view.tick = world.tick;
+      view.takeFacts(world);
     }
+    // What is shown now may have changed since the last look in this step.
+    const now = new Set<EntityId>();
+    for (const [id, step] of sight.things) if (step >= world.tick) now.add(id);
+    const isNow = ({ owners, ids }: World, slot: number) =>
+      owners.array[slot] === player ||
+      // A page may name anything, but a moment only for what nobody owns.
+      (owners.array[slot] === 0 && now.has(ids.array[slot]));
     for (const slot of [...view.living()])
-      if (!isRival(view.owners.array[slot], player)) view.removeAt(slot);
+      if (isNow(view, slot)) view.removeAt(slot);
     view.sweep();
-    for (const slot of this.world.living())
-      if (!isRival(this.world.owners.array[slot], player))
-        view.take(this.world, slot);
+    for (const slot of world.living())
+      if (isNow(world, slot)) view.take(world, slot);
     return view;
   }
 

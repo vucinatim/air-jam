@@ -16,14 +16,14 @@ export interface NetworkProfile {
    */
   readonly carries: "stream" | "packets";
   /**
-   * A line somebody else is filling, as a video being sent beside the game:
-   * every message waits behind theirs and then leaves at what is left over.
-   */
-  /**
    * A radio that goes away again and again, as a Mac's does for AirDrop: what
    * is sent meanwhile leaves when it is back.
    */
   readonly pauses?: { readonly everyMs: number; readonly lastMs: number };
+  /**
+   * A line somebody else is filling, as a video being sent beside the game:
+   * every message waits behind theirs and then leaves at what is left over.
+   */
   readonly busy?: { readonly waitMs: number; readonly bytesPerSecond: number };
 }
 

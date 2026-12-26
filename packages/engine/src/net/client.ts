@@ -13,7 +13,7 @@ import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
 import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
-import { paceOf, PastWorlds } from "../view";
+import { paceOf, PastWorlds, type Sight } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
 import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
@@ -131,6 +131,7 @@ export class Client implements NetworkSession {
   private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
   private readonly spareWorlds: World[] = [];
+  private readonly sight: World;
   private readonly pictureBefore: MovingPicture;
   private readonly pictureAfter: MovingPicture;
   private offsets: Offsets;
@@ -168,7 +169,10 @@ export class Client implements NetworkSession {
   private compared = 0;
   private shared = new SharedEntities();
   /** Others' entities the player removed as a guess, with the step. */
-  private guessedGone = new Map<EntityId, number>();
+  private guessedGone = new Map<
+    EntityId,
+    { readonly tick: number; agreedAt: number | null }
+  >();
   private stepsToSend: StampedControls[] = [];
   private stepsSinceSent = 0;
   private lastSentAt = Number.NEGATIVE_INFINITY;
@@ -201,6 +205,7 @@ export class Client implements NetworkSession {
     this.fingerprint = fingerprintOf(game);
     this.stepMs = 1000 / game.stepsPerSecond;
     this.shown = new World(game);
+    this.sight = new World(game);
     this.pictureBefore = { now: new World(game), earlier: new World(game) };
     this.pictureAfter = { now: new World(game), earlier: new World(game) };
     this.atRest = controlsAtRest(game);
@@ -394,7 +399,7 @@ export class Client implements NetworkSession {
           drawn: this.shown,
           me: this.me,
           speeds: this.speeds,
-          view,
+          view: this.othersAt(view),
           own: own - 1,
           now,
           passed: elapsedMs / this.stepMs,
@@ -500,7 +505,14 @@ export class Client implements NetworkSession {
       controls: this.report.poor
         ? this.atRest
         : roundControls(this.game.input, this.sampler.sample(this.held)),
-      seen: roundSeen(tick, Math.min(tick, this.othersAt(view))),
+      seen: {
+        others: roundSeen(tick, Math.min(tick, this.othersAt(view))),
+        things: this.shared.apart().map(({ id, at, isNow }) => [
+          id,
+          // The step before is the last there is to look up.
+          isNow ? tick : roundSeen(tick, Math.min(tick - 1, at)),
+        ]),
+      },
     };
     if (!this.report.poor) this.stepsToSend.push(stamped);
     this.stepsSinceSent += 1;
@@ -544,7 +556,7 @@ export class Client implements NetworkSession {
     const { tick, controls, seen } = stamped;
     const world = this.guesses.get(tick)?.world ?? this.blankWorld();
     this.guesses.set(tick, { world, stamped });
-    this.compose(world, seen, this.guesses.get(tick - 1)?.world ?? null);
+    this.compose(world, seen.others, this.guesses.get(tick - 1)?.world ?? null);
     world.tick = tick;
     world.guessed = true;
     world.touches.slots.clear();
@@ -558,23 +570,39 @@ export class Client implements NetworkSession {
       seed: this.seed,
       secret: null,
       controls: (player) => (player === this.me ? controls : this.atRest),
-      seen: () => world,
+      seen: () => this.sightOf(world, seen),
       moves: ({ id, owner }) => owner === this.me || this.shared.has(id),
       watch: this.me,
       happenings,
     });
     this.playGuessed(happenings, first);
     for (const id of others)
-      if (world.slotOf(id) === undefined) this.guessedGone.set(id, tick);
+      if (world.slotOf(id) === undefined)
+        this.guessedGone.set(id, { tick, agreedAt: null });
 
     let touched = false;
     for (const slot of world.touches.slots) {
       const id = world.ids.array[slot];
       if (id === 0 || world.owners.array[slot] !== 0) continue;
       if (!this.shared.has(id)) touched = true;
-      this.shared.touch(id, this.now, this.view);
+      this.shared.touch(id, this.now, this.othersAt(this.view));
     }
     return touched;
+  }
+
+  /** The world a step sees, as the authority will put it together: see `Match`. */
+  private sightOf(world: World, { others, things }: Sight): World {
+    const { sight } = this;
+    const steps = new Map(things);
+    sight.copy(world);
+    sight.tick = world.tick;
+    for (const slot of world.living()) {
+      const id = world.ids.array[slot];
+      if (world.owners.array[slot] !== 0 || !this.shared.has(id)) continue;
+      const step = steps.get(id) ?? others;
+      if (step < world.tick) this.takeAt(sight, id, step);
+    }
+    return sight;
   }
 
   /** Puts together the world a step starts from. */
@@ -599,8 +627,13 @@ export class Client implements NetworkSession {
   private takeNews(newest: World): void {
     if (newest.tick === this.compared) return;
     this.compared = newest.tick;
-    for (const [id, tick] of this.guessedGone)
-      if (tick <= newest.tick) this.guessedGone.delete(id);
+    for (const [id, gone] of this.guessedGone) {
+      if (gone.tick > newest.tick) continue;
+      if (newest.slotOf(id) !== undefined) this.guessedGone.delete(id);
+      // The past still shown has it, until that comes to the moment it went.
+      else if (this.view >= (gone.agreedAt ??= newest.tick))
+        this.guessedGone.delete(id);
+    }
     if (this.tick <= newest.tick) {
       // The match went on without us, as after a pause of this page.
       this.tick = newest.tick;
@@ -642,7 +675,7 @@ export class Client implements NetworkSession {
         const stamped = this.guesses.get(tick)?.stamped ?? {
           tick,
           controls: this.atRest,
-          seen: newest.tick,
+          seen: { others: newest.tick, things: [] },
         };
         touched = this.guess(stamped, false) || touched;
         this.report.stepsRunAgain += 1;
@@ -659,18 +692,29 @@ export class Client implements NetworkSession {
   private composePicture(target: World, back: number): void {
     const { past, shared } = this;
     const newest = past.newest!;
-    past.show(target, this.othersAt(this.view - back));
+    const others = this.othersAt(this.view - back);
+    past.show(target, others);
     for (const slot of target.living())
-      if (this.isHere(target, slot)) target.removeAt(slot);
+      if (
+        this.isHere(target, slot) ||
+        // A rival's end waits for the authority; nobody's thing goes at once.
+        (target.owners.array[slot] === 0 &&
+          this.guessedGone.has(target.ids.array[slot]))
+      )
+        target.removeAt(slot);
     target.sweep();
     const latest = this.guesses.get(this.tick)?.world ?? newest;
     // Steps are drawn from one behind the newest, so there is always a next.
-    const now = this.own - 1;
+    const now = this.own - 1 - back;
     for (const slot of latest.living()) {
       if (!this.isHere(latest, slot)) continue;
       const id = latest.ids.array[slot];
-      const at = shared.atOf(id) ?? now;
-      this.takeAt(target, id, Math.min(this.tick, at - back));
+      let at = now;
+      if (latest.owners.array[slot] !== this.me) {
+        const apart = shared.apartAt(id);
+        at = apart === null ? others : Math.max(others, apart - back);
+      }
+      this.takeAt(target, id, Math.min(this.tick, at));
     }
   }
 
