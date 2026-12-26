@@ -27,8 +27,8 @@
     "./join": "./src/hosts/join.ts",
     "./node": "./src/hosts/node.ts",
     "./durable-object": "./src/hosts/durable-object.ts",
-    "./three": "./src/three.ts",
-    "./three/lamp": "./src/three-lamp.ts"
+    "./three": "./src/drawing/three.ts",
+    "./three/lamp": "./src/drawing/lamp.ts"
   },
   "scripts": {
     "feel": "tsx tools/feel.ts",

@@ -1,8 +1,8 @@
 /// <reference types="@webgpu/types" />
 import type { Object3D } from "three";
-import type { Component, Entity, Prefab, ReadonlyWith } from "./declarations";
-import type { Session } from "./play";
-import type { ReadWorld } from "./world";
+import type { Component, Entity, Prefab, ReadonlyWith } from "../declarations";
+import type { Session } from "../play";
+import type { ReadWorld } from "../world";
 
 /** One drawn frame. */
 export interface Frame {
