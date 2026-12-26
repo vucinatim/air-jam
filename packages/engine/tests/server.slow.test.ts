@@ -1,7 +1,7 @@
 import { setTimeout as rest } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { joinMatch, newSeatKey, type OnlineSession } from "../src/hosts/join";
-import { serveMatch } from "../src/hosts/node";
+import { serveMatch, serveMatches } from "../src/hosts/node";
 import { ballArena, Body, Fighter } from "./ball-arena";
 
 const until = async (holds: () => boolean, sessions: OnlineSession[]) => {
@@ -54,6 +54,30 @@ it("serves a match over real sockets, turns strangers away and goes on after a r
   } finally {
     ana.leave();
     bor.leave();
+    await server.close();
+  }
+});
+
+it("plays a match of its own at each address", async () => {
+  const server = await serveMatches(ballArena, { maxPlayers: 2 });
+  const join = (room: string, name: string) =>
+    joinMatch(ballArena, `ws://127.0.0.1:${server.port}/${room}`, { name });
+  const sessions = [
+    join("one", "Ana"),
+    join("one", "Bor"),
+    join("two", "Cene"),
+  ];
+  const names = () =>
+    sessions.map(({ world }) => world.players.map(({ name }) => name).sort());
+  try {
+    await until(
+      () =>
+        names().every(({ length }, index) => length === (index < 2 ? 2 : 1)),
+      sessions,
+    );
+    expect(names()).toEqual([["Ana", "Bor"], ["Ana", "Bor"], ["Cene"]]);
+  } finally {
+    for (const session of sessions) session.leave();
     await server.close();
   }
 });

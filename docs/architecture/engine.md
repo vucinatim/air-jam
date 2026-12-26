@@ -144,6 +144,10 @@ seat, so a lost connection or a reloaded page comes back to the same place. A pa
 connects again by itself and shows the last picture meanwhile. A seat waits a
 minute for its player, then it is free and the lead passes on.
 
+`serveMatches` does the same for as many matches as there are addresses: whoever
+joins `ws://localhost:4100/one` plays with the others there, and a match is over when
+nobody's seat waits any more.
+
 `save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
 goes on from there: the world, the clock, the seats, the chance and the past that
 aiming looks back on. A save made by a version of the game that declares other data
@@ -197,6 +201,10 @@ game has the graphics card prepare again, and the picture stutters. A
 look only reads: the world it is given cannot be changed. Read how long something
 has been going on from a `stopwatch`, which runs at the moment that thing is drawn
 at, and never smooth a position again, because that hides what the network does.
+
+A server that lost its match starts another, where the same id is another thing.
+`drawWorld` then draws everything anew. Whatever else a page keeps by id belongs to
+one `session.run`.
 
 A 3D game draws the same picture for less work, and a cooler machine, with a few
 habits. Hand over only what is there: set an `InstancedMesh`'s `count` to the specks

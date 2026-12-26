@@ -53,34 +53,52 @@ export const drawWorld = (
   looks: readonly Look[],
 ): Drawing => {
   const lookOf = new Map(looks.map((one) => [one.prefab, one]));
-  const present = new Map<number, Drawn>();
+  const present = new Map<number, { prefab: string; drawn: Drawn }>();
   const leaving = new Set<Drawn>();
+  let run = session.run;
   let time = 0;
 
   const takeOut = (drawn: Drawn) => {
     if (drawn.object) scene.remove(drawn.object);
     drawn.dispose?.();
   };
+  const clear = () => {
+    for (const { drawn } of present.values()) takeOut(drawn);
+    for (const drawn of leaving) takeOut(drawn);
+    present.clear();
+    leaving.clear();
+  };
 
   return {
     frame(dt) {
       time += dt;
       const { world } = session;
+      if (session.run !== run) {
+        // Nothing shown so far left this world, so nothing says goodbye.
+        clear();
+        run = session.run;
+      }
       const frame: Frame = { dt, time, world };
       const here = new Set<number>();
       for (const self of world.each()) {
-        const look = lookOf.get(self.prefab);
+        const { id, prefab } = self;
+        const look = lookOf.get(prefab);
         if (!look) continue;
-        here.add(self.id);
-        let drawn = present.get(self.id);
-        if (!drawn) {
-          drawn = look.draw(self, session);
-          present.set(self.id, drawn);
-          if (drawn.object) scene.add(drawn.object);
+        here.add(id);
+        let shown = present.get(id);
+        // A guess that was wrong gives its id back, maybe to another kind of thing.
+        if (shown && shown.prefab !== prefab) {
+          leaving.add(shown.drawn);
+          shown = undefined;
         }
-        drawn.frame?.(self as ReadonlyWith<Component>, frame);
+        if (!shown) {
+          shown = { prefab, drawn: look.draw(self, session) };
+          present.set(id, shown);
+          if (shown.drawn.object) scene.add(shown.drawn.object);
+        }
+        shown.drawn.frame?.(self as ReadonlyWith<Component>, frame);
       }
-      for (const [id, drawn] of present) {
+      for (const [id, { drawn }] of present) {
         if (here.has(id)) continue;
         present.delete(id);
         leaving.add(drawn);
@@ -91,11 +109,7 @@ export const drawWorld = (
         takeOut(drawn);
       }
     },
-    dispose() {
-      for (const drawn of [...present.values(), ...leaving]) takeOut(drawn);
-      present.clear();
-      leaving.clear();
-    },
+    dispose: clear,
   };
 };
 

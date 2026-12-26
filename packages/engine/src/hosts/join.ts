@@ -77,6 +77,9 @@ export const joinMatch = (
     get me() {
       return client.me;
     },
+    get run() {
+      return client.run;
+    },
     get status() {
       return client.status;
     },

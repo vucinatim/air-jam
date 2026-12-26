@@ -35,6 +35,8 @@ export type SessionStatus =
  */
 export interface Session {
   readonly me: PlayerId;
+  /** Which run of the match `world` shows. After another one, the same id is another entity. */
+  readonly run: number;
   readonly status: SessionStatus;
   /** The world as it looks at the last frame: smooth between steps, and only to read. */
   readonly world: ReadWorld;
@@ -130,6 +132,7 @@ export const playLocally = (
 
   const sessionOf = (seat: (typeof seats)[number]): Session => ({
     me: seat.id,
+    run: 0,
     world: seat.shown,
     // Only the screen in front of the match moves it on.
     frame: () => {},
