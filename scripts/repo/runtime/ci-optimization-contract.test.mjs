@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { buildTestPlan } from "../lib/test-plan.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -73,10 +74,19 @@ test("nightly and manual CI preserve process, package and performance coverage",
       "Performance smoke",
     ],
   );
-  assert.match(lanes[0].command, /--tier slow --project devtools/u);
-  assert.match(
-    lanes[1].command,
-    /--project repo cli mcp-server create-airjam server sdk/u,
+  assert.deepEqual(
+    lanes
+      .flatMap(
+        ({ command }) =>
+          /check tests --tier slow\s+--project (.+)/u
+            .exec(command)?.[1]
+            .split(" ") ?? [],
+      )
+      .sort(),
+    buildTestPlan({ tier: "slow" })
+      .map(({ id }) => id)
+      .sort(),
+    "Every project with slow tests runs in exactly one slow lane",
   );
   assert.match(lanes[2].command, /pack verify-local --json/u);
   assert.match(lanes[3].command, /perf sanity --profile ci/u);
