@@ -1,8 +1,12 @@
 import { joinRoom, matchObject } from "@air-jam/engine/durable-object";
 import { suzu } from "../src/game/game";
 
+type Env = { MATCHES: DurableObjectNamespace };
+
 /** Decides one match for two players. */
-export const SuzuMatch = matchObject(suzu, { maxPlayers: 2 });
+export const SuzuMatch = matchObject(suzu, (env: Env) => env.MATCHES, {
+  maxPlayers: 2,
+});
 
 const ROOM = /^\/match\/([a-z0-9]{10})$/;
 
@@ -17,4 +21,4 @@ export default {
       return new Response("Suzu is played from its own page.", { status: 403 });
     return joinRoom(request, MATCHES, room);
   },
-} satisfies ExportedHandler<{ MATCHES: DurableObjectNamespace }>;
+} satisfies ExportedHandler<Env>;
