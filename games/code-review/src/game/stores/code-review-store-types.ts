@@ -27,9 +27,9 @@ export interface CodeReviewGameState {
     startMatch: (ctx: AirJamActionContext, _payload: undefined) => void;
     resetToLobby: (ctx: AirJamActionContext, _payload: undefined) => void;
     finishMatch: (ctx: AirJamActionContext, _payload: undefined) => void;
-    syncConnectedPlayers: (
+    syncPlayers: (
       ctx: AirJamActionContext,
-      payload: { connectedPlayerIds: string[] },
+      payload: { playerIds: string[] },
     ) => void;
     joinTeam: (ctx: AirJamActionContext, payload: { team: Team }) => void;
     setBotCount: (

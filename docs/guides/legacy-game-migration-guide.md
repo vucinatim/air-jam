@@ -123,7 +123,7 @@ The v1 target shape is:
 
 1. `(ctx, payload) => nextState`
 2. use `ctx.actorId` for acting controller identity
-3. use `ctx.connectedPlayerIds` when membership pruning matters
+3. use `ctx.players` when membership pruning matters; a locked phone's player is still in it
 4. make host-only or role-aware actions explicit
 
 That keeps the authoritative ownership model legible.

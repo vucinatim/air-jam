@@ -18,7 +18,7 @@ const completeMatch = (playerCount: number) => {
   const hostContext = {
     actorId: "host",
     role: "host" as const,
-    connectedPlayerIds: playerIds,
+    players: [],
     settings,
     now: 0,
   };
@@ -37,7 +37,7 @@ const completeMatch = (playerCount: number) => {
       {
         actorId: playerId,
         role: "controller",
-        connectedPlayerIds: playerIds,
+        players: [],
         settings,
         now: 0,
       },
@@ -71,7 +71,7 @@ const completeMatch = (playerCount: number) => {
         {
           actorId: playerId,
           role: "controller",
-          connectedPlayerIds: playerIds,
+          players: [],
           settings,
           now: round.startedAtMs + 500 + playerIndex,
         },
@@ -119,7 +119,7 @@ describe("complete match lifecycle", () => {
     const host = {
       actorId: "host",
       role: "host" as const,
-      connectedPlayerIds: ["alpha", "beta"],
+      players: [],
       settings,
       now: 10_000,
     };
@@ -158,7 +158,7 @@ describe("complete match lifecycle", () => {
     const host = {
       actorId: "host",
       role: "host" as const,
-      connectedPlayerIds: ["alpha", "beta"],
+      players: [],
       settings,
       now: 0,
     };
@@ -179,6 +179,42 @@ describe("complete match lifecycle", () => {
     actions.setReady({ ...alpha, actorId: "beta" }, { ready: true });
     actions.startMatch(alpha, undefined);
     expect(gameStore.getState().phase).toBe("match-countdown");
+    actions.resetLobby(host, undefined);
+  });
+
+  it("keeps the score of somebody who leaves, and the match while nobody is here", () => {
+    const host = {
+      actorId: "host",
+      role: "host" as const,
+      players: [],
+      settings,
+      now: 0,
+    };
+    const actions = gameStore.getState().actions;
+    const here = (...ids: string[]) =>
+      actions.setPlayers(host, {
+        players: ids.map((id) => ({ id, label: id })),
+      });
+    actions.resetLobby(host, undefined);
+    here("ana", "bor");
+    for (const actorId of ["ana", "bor"])
+      actions.setReady(
+        { ...host, actorId, role: "controller" },
+        { ready: true },
+      );
+    actions.startMatch(host, undefined);
+    here("bor");
+    expect(gameStore.getState()).toMatchObject({
+      scoreboardByPlayerId: { ana: {}, bor: {} },
+      currentRound: { expectedPlayerIds: ["bor"] },
+    });
+    here();
+    expect(gameStore.getState().phase).toBe("match-countdown");
+    here("bor", "ana");
+    expect(gameStore.getState().currentRound?.expectedPlayerIds).toEqual([
+      "ana",
+      "bor",
+    ]);
     actions.resetLobby(host, undefined);
   });
 

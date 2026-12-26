@@ -187,8 +187,9 @@ export const HostView = () => {
 
 Each player in `host.players` is a seat the room assigned (`p1`, `p2`, …),
 with its `kind` (`phone | preview | agent`) and whether it is `connected`; a
-phone that drops keeps its seat for two minutes. Use `host.resetRoom()` when you need a fresh empty room without restarting the
-local backend.
+phone that drops keeps its seat for two minutes. A run of the game lives as long
+as its room: a reloaded screen goes on with the match, and a new room, such as
+the one `host.resetRoom()` opens, starts the game anew.
 
 Players' controls reach the game only in its simulation steps, through
 `input(playerId)`. A pressed button reads `true` for one step per press, a held
@@ -469,7 +470,7 @@ Networked action contract:
 3. payload roots must be plain objects, not primitives, arrays, DOM events, or `T | undefined` unions
 4. if an action has no payload, omit it entirely instead of using `undefined` as part of an object-union payload type
 
-Action context includes `connectedPlayerIds`, so host actions can prune stale assignments without custom presence-sync actions, and `now`, the game time actions read instead of `Date.now()` so headless runs and replays see the same time.
+Action context includes `players`, everyone who has a place in the room, each with `connected`; a locked phone's player is still there, so forget somebody only once they are gone from the list. It also includes `now`, the game time actions read instead of `Date.now()`, so a reloaded screen goes on from it and headless runs and replays see the same time.
 
 For host-only local side effects such as sounds, local sim refs, or one-shot animations, listen to host-applied actions instead of queueing ephemeral commands through replicated state:
 

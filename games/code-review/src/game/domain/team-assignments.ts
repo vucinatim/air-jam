@@ -10,26 +10,23 @@ const MAX_PLAYERS_PER_TEAM = 2;
 const TEAM_ORDER: Team[] = ["team1", "team2"];
 const POSITION_ORDER: Position[] = ["front", "back"];
 
-const withActorConnected = (
-  connectedPlayerIds: string[],
-  actorId?: string,
-): Set<string> => {
-  const connectedSet = new Set(connectedPlayerIds);
+const withActor = (playerIds: string[], actorId?: string): Set<string> => {
+  const playerIdSet = new Set(playerIds);
   if (actorId) {
-    connectedSet.add(actorId);
+    playerIdSet.add(actorId);
   }
-  return connectedSet;
+  return playerIdSet;
 };
 
-export const pruneDisconnectedAssignments = (
+export const pruneDepartedAssignments = (
   assignments: Record<string, TeamAssignment>,
-  connectedPlayerIds: string[],
+  playerIds: string[],
   actorId?: string,
 ): Record<string, TeamAssignment> => {
-  const connectedSet = withActorConnected(connectedPlayerIds, actorId);
+  const playerIdSet = withActor(playerIds, actorId);
   const nextAssignments = Object.fromEntries(
     Object.entries(assignments).filter(([playerId]) =>
-      connectedSet.has(playerId),
+      playerIdSet.has(playerId),
     ),
   );
 

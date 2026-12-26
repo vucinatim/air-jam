@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { channelCopySchema, seatViewSchema } from "../room-protocol";
 import { airJamSettingsValuesSchema } from "./settings";
 
 /**
@@ -26,6 +27,20 @@ const inputLogEntrySchema = z
   })
   .strict();
 
+/** What a reloaded host took over, when the log does not begin with the run. */
+const inputLogStartSchema = z
+  .object({
+    /** Steps the run had taken. */
+    tick: z.number().int().nonnegative(),
+    /** Who had a place in the room. */
+    seats: z.array(seatViewSchema),
+    /** The room's copies the host took the run back from. */
+    copies: z.array(channelCopySchema),
+  })
+  .strict();
+
+export type AirJamInputLogStart = z.infer<typeof inputLogStartSchema>;
+
 /**
  * Everything that reached a host's game from outside, by simulation step:
  * players joining, dropping and leaving, runtime state, store actions applied between
@@ -38,10 +53,11 @@ export const airJamInputLogSchema = z
     settings: airJamSettingsValuesSchema,
     seed: z.number().int().min(0).max(0xffff_ffff),
     stepMs: z.number().positive(),
-    /** Steps the recorded host took. */
+    /** Steps the run had taken when the log ends. */
     ticks: z.number().int().nonnegative(),
     /** The store domain of stores that declare none, so actions find their store again. */
     storeDomain: z.string().min(1),
+    start: inputLogStartSchema.optional(),
     entries: z.array(inputLogEntrySchema),
   })
   .strict();
@@ -50,7 +66,7 @@ export type AirJamInputLog = z.infer<typeof airJamInputLogSchema>;
 export type AirJamInputLogEntry = AirJamInputLog["entries"][number];
 export type AirJamInputLogEvent = AirJamInputLogEntry["event"];
 
-/** Maximum played game time retained from the start of a match. */
+/** Maximum played game time retained from the start of a log. */
 export const AIR_JAM_INPUT_LOG_MAX_GAME_MS = 30 * 60 * 1000;
 /** Sum of JSON lengths of entries, without serializing the whole log per step. */
 export const AIR_JAM_INPUT_LOG_MAX_ENTRY_BYTES = 16 * 1024 * 1024;
@@ -65,9 +81,13 @@ export interface AirJamInputLogCut {
 export class InputRecorder {
   private readonly entries: AirJamInputLogEntry[] = [];
   private bytes = 0;
-  private ticks = 0;
+  private ticks: number;
   private committedCount = 0;
   private frozen = false;
+
+  constructor(private readonly start?: AirJamInputLogStart) {
+    this.ticks = start?.tick ?? 0;
+  }
 
   /** Number of appended entries, used to index separate wall times; never serialized into the replay log. */
   get entryCount(): number {
@@ -106,7 +126,10 @@ export class InputRecorder {
     stepMs: number,
   ): void {
     if (this.full) return;
-    if (tick * stepMs > AIR_JAM_INPUT_LOG_MAX_GAME_MS) {
+    if (
+      (tick - (this.start?.tick ?? 0)) * stepMs >
+      AIR_JAM_INPUT_LOG_MAX_GAME_MS
+    ) {
       this.frozen = true;
       return;
     }
@@ -118,7 +141,7 @@ export class InputRecorder {
   }
 
   log(
-    header: Omit<AirJamInputLog, "version" | "entries" | "ticks">,
+    header: Omit<AirJamInputLog, "version" | "entries" | "ticks" | "start">,
     cut?: AirJamInputLogCut,
   ): AirJamInputLog {
     const ticks = cut?.ticks ?? this.ticks;
@@ -135,6 +158,15 @@ export class InputRecorder {
     return {
       version: 3,
       ...header,
+      ...(this.start
+        ? {
+            start: {
+              tick: this.start.tick,
+              seats: this.start.seats,
+              copies: this.start.copies,
+            },
+          }
+        : {}),
       ticks,
       // Retain the bounded backing prefix even on overflow: a previously read
       // cut may include pending entries, although a new full log excludes them.

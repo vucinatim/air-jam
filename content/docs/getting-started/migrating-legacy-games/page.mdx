@@ -211,7 +211,7 @@ If your project already uses a different store module layout, keep the same acti
 
 ```tsx filename="src/game/stores/game-store.ts"
 actions: {
-  joinTeam: ({ actorId, connectedPlayerIds }, { team }) =>
+  joinTeam: ({ actorId, players }, { team }) =>
     set((state) => {
       if (!actorId) return state;
       ...
@@ -528,6 +528,25 @@ as a hook, and adds the store to `stores`. It keeps the store's name; rename a
 Shells that compose runtimes themselves, such as the Arcade, pass their
 stores to `AirJamHostRuntime` and `AirJamControllerRuntime` from
 `@air-jam/sdk/arcade/runtime` with the `stores` prop.
+
+### Actions Receive Players
+
+`ctx.connectedPlayerIds` is gone. Actions receive `ctx.players`: everyone who
+has a place in the room, each with `connected`. The old list left out a player
+whose phone was locked, so a game that pruned by it forgot somebody who was
+about to come back.
+
+```ts
+joinTeam: ({ actorId, players }, { team }) =>
+  set((state) => join(state, actorId, players.map((player) => player.id), team)),
+```
+
+`airjam migrate` rewrites it this way. Where only awake phones should count,
+such as deciding whether everybody is ready, filter by `player.connected`.
+
+A run of the game now lives as long as its room. Read
+[One room, one run](/docs/how-it-works/host-system#one-room-one-run) and check
+that scores and deadlines are in a store, in game time.
 
 ### Settings are declared
 

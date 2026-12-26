@@ -8,23 +8,3 @@ export const buildPlayerLabelMap = (
     return labelById;
   }, {});
 };
-
-export const filterRecordByPlayerIds = <T>(
-  record: Record<string, T>,
-  activePlayerIds: string[],
-): Record<string, T> => {
-  const activeIdSet = new Set(activePlayerIds);
-
-  return Object.entries(record).reduce<Record<string, T>>(
-    (nextRecord, entry) => {
-      const [playerId, value] = entry;
-
-      if (activeIdSet.has(playerId)) {
-        nextRecord[playerId] = value;
-      }
-
-      return nextRecord;
-    },
-    {},
-  );
-};

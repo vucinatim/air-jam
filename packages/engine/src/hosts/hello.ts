@@ -15,4 +15,8 @@ export const closeCodes = {
   full: 4001,
   misbehaved: 4002,
   silent: 4003,
+  /** Another page came to the same seat. */
+  moved: 4004,
+  /** Another page decides the match here. */
+  taken: 4005,
 } as const;

@@ -3,7 +3,7 @@
  *
  * State fields are replicated to every controller on every store change.
  * Action signatures use `AirJamActionContext` as their first arg — the SDK
- * injects `actorId`, `role`, and `connectedPlayerIds` at dispatch time, so
+ * injects `actorId`, `role`, and `players` at dispatch time, so
  * reducers can tell which controller initiated the action without trusting
  * client-supplied identity.
  */
@@ -32,6 +32,8 @@ export interface PongState {
   pointsToWin: number;
   matchSummary: MatchSummary | null;
   matchStartedAtMs: number | null;
+  /** Game time a serve was called, until its countdown ends and the ball leaves. */
+  serveCalledAtMs: number | null;
   teamAssignments: Record<string, TeamAssignment>;
 
   actions: {
@@ -48,5 +50,7 @@ export interface PongState {
     restartMatch: (_ctx: AirJamActionContext, _payload: undefined) => void;
     returnToLobby: (_ctx: AirJamActionContext, _payload: undefined) => void;
     scorePoint: (_ctx: AirJamActionContext, payload: { team: TeamId }) => void;
+    callServe: (_ctx: AirJamActionContext, _payload: undefined) => void;
+    beginRally: (_ctx: AirJamActionContext, _payload: undefined) => void;
   };
 }

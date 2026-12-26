@@ -1,10 +1,10 @@
 import type { PlayerId } from "@air-jam/engine";
+import type { ClientReport } from "@air-jam/engine/net/client";
 import type { Session, SessionStatus } from "@air-jam/engine/play";
 import type { Practice } from "@air-jam/engine/testing";
 import { useState } from "react";
 import { RINGER, ROUND } from "../game/tuning";
 import { Ringer, Round } from "../game/world";
-import type { LineWatch } from "../line-watch";
 import type { Way } from "../seat";
 import { colorsOf, PLACE_COLORS } from "../view/palette";
 import { LineStrip } from "./line-strip";
@@ -16,8 +16,8 @@ interface HudProps {
   readonly way: Way;
   /** The line in between, when there is one to spoil. */
   readonly practice: Practice | null;
-  /** How this player's own line is, known here before the match hears of it. */
-  readonly watch: LineWatch;
+  readonly invitation: string | null;
+  readonly report: ClientReport | null;
   readonly onQuiet: (quiet: boolean) => void;
 }
 
@@ -30,12 +30,66 @@ const slowWords = (own: boolean, full: boolean) => {
     : "Slow connection. It’s the line, not you";
 };
 
+/** Three beads and the words beside them, while a connection is slow. */
+const SlowSign = ({
+  words,
+  mirrored = false,
+}: {
+  words: string | null;
+  mirrored?: boolean;
+}) => (
+  <p
+    role="status"
+    className={`flex w-fit items-center gap-2 rounded-full px-3 py-1 transition duration-300 ${mirrored ? "flex-row-reverse" : ""} ${words ? "bg-ink/70" : "-translate-y-1 opacity-0"}`}
+  >
+    {words && (
+      <>
+        <span
+          aria-hidden
+          className={`flex gap-1 ${mirrored ? "flex-row-reverse" : ""}`}
+        >
+          {count(3).map((index) => (
+            <span
+              key={index}
+              className="late bg-gold size-1.5 rounded-full"
+              style={{ animationDelay: `${index * 200}ms` }}
+            />
+          ))}
+        </span>
+        {words}
+      </>
+    )}
+  </p>
+);
+
+/** Two who play directly share one connection, and nobody can say whose fault it is. */
+const LineBetween = ({
+  session,
+  beat,
+  report,
+}: Pick<HudProps, "session" | "beat" | "report">) => {
+  const words = useWatched(beat, () => {
+    const { decidedBy, me, status, world } = session;
+    if (decidedBy === null || status.phase !== "playing") return null;
+    const other = world.players.find(({ id }) => id !== decidedBy);
+    if (!other?.connected) return null;
+    if (me === other.id && report?.poor)
+      return "The line between you is full. Your ringer waits";
+    return other.slow ? "Slow connection between you" : null;
+  });
+  return (
+    <div className="absolute inset-x-0 top-6 flex justify-center">
+      <SlowSign words={words} />
+    </div>
+  );
+};
+
 const Side = ({
   session,
   beat,
-  watch,
+  report,
   player,
-}: Pick<HudProps, "session" | "beat" | "watch"> & {
+}: Pick<HudProps, "session" | "beat" | "report"> & {
   player: PlayerId;
 }) => {
   const mine = () =>
@@ -43,11 +97,11 @@ const Side = ({
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
   const wins = useWatched(beat, () => mine()?.ringer.wins ?? 0);
   const own = useWatched(beat, () => session.me) === player;
-  const slow = useWatched(
-    beat,
-    () => (own ? watch.slow : mine()?.ringer.slowLine) ?? false,
+  const slowly = useWatched(beat, () =>
+    session.decidedBy === null && session.world.player(player)?.slow
+      ? slowWords(own, report?.poor ?? false)
+      : null,
   );
-  const full = useWatched(beat, () => own && watch.full);
   const place = useWatched(beat, () => mine()?.ringer.place ?? 0);
   const right = place % 2 === 1;
   const colors = PLACE_COLORS[place];
@@ -90,28 +144,7 @@ const Side = ({
           </span>
         ))}
       </div>
-      <p
-        role="status"
-        className={`flex items-center gap-2 rounded-full px-3 py-1 transition duration-300 ${right ? "flex-row-reverse" : ""} ${slow ? "bg-ink/70" : "-translate-y-1 opacity-0"}`}
-      >
-        {slow && (
-          <>
-            <span
-              aria-hidden
-              className={`flex gap-1 ${right ? "flex-row-reverse" : ""}`}
-            >
-              {count(3).map((index) => (
-                <span
-                  key={index}
-                  className="late bg-gold size-1.5 rounded-full"
-                  style={{ animationDelay: `${index * 200}ms` }}
-                />
-              ))}
-            </span>
-            {slowWords(own, full)}
-          </>
-        )}
-      </p>
+      <SlowSign words={slowly} mirrored={right} />
     </section>
   );
 };
@@ -167,6 +200,8 @@ const troubleOf = (status: SessionStatus): string | null => {
   switch (status.phase) {
     case "reconnecting":
       return "Connection lost. Coming back to your seat";
+    case "waiting":
+      return "Waiting for your friend to come back";
     case "refused":
       return `No seat here: ${status.reason}`;
     case "outdated":
@@ -178,12 +213,14 @@ const troubleOf = (status: SessionStatus): string | null => {
   }
 };
 
-/** The address of this very page is what a friend needs. */
-const Invitation = ({ session, beat }: Pick<HudProps, "session" | "beat">) => {
+const Invitation = ({
+  session,
+  beat,
+  link,
+}: Pick<HudProps, "session" | "beat"> & { link: string }) => {
   const [copied, setCopied] = useState<"no" | "yes" | "refused">("no");
   const alone = useWatched(beat, () => session.world.players.length < 2);
   if (!alone) return null;
-  const link = `${location.origin}${location.pathname}${location.search}`;
   const place =
     "rise bg-ink text-paper pointer-events-auto absolute inset-x-0 top-[73%] mx-auto w-fit rounded-full px-6 py-3 text-lg";
   // Some browsers keep the clipboard to themselves; the link can still be taken by hand.
@@ -213,7 +250,8 @@ export const Hud = ({
   beat,
   way,
   practice,
-  watch,
+  invitation,
+  report,
   onQuiet,
 }: HudProps) => {
   const [quiet, setQuiet] = useState(false);
@@ -238,13 +276,16 @@ export const Hud = ({
               key={id}
               session={session}
               beat={beat}
-              watch={watch}
+              report={report}
               player={Number(id)}
             />
           ))}
       </div>
+      <LineBetween session={session} beat={beat} report={report} />
       <Call session={session} beat={beat} way={way} />
-      {way === "friend" && <Invitation session={session} beat={beat} />}
+      {invitation && (
+        <Invitation session={session} beat={beat} link={invitation} />
+      )}
       <footer className="absolute inset-x-6 bottom-5 flex items-center justify-between gap-4">
         <nav className={`flex items-center gap-1 ${spoiling ? "hidden" : ""}`}>
           {WAYS.filter((one) => one.way !== way).map(({ href, says }) => (

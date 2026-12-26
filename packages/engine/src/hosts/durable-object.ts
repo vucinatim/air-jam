@@ -1,5 +1,13 @@
 import type { Game } from "../game";
 import type { Authority } from "../net/authority";
+import { closeCodes } from "./hello";
+import {
+  Meeting,
+  REMEMBER_ROOM_MS,
+  type MeetingPage,
+  type MeetingRole,
+} from "./meeting";
+import { roomAtPath, type RoomKind } from "./room-code";
 import { MatchTable, type TableOptions } from "./table";
 
 /**
@@ -30,19 +38,33 @@ const ask = async (
   return response.text();
 };
 
+/** The room a page asks for, or why it is turned away. */
+const roomAskedFor = (kind: RoomKind, request: Request): string | Response => {
+  const { origin, pathname } = new URL(request.url);
+  const room = roomAtPath(kind, pathname);
+  if (!room) return new Response("There is nothing here.", { status: 404 });
+  if (request.headers.get("origin") !== origin)
+    return new Response("Play it from its own page.", { status: 403 });
+  if (request.headers.get("upgrade") !== "websocket")
+    return new Response("A match is joined over WebSocket.", { status: 426 });
+  return room;
+};
+
 /**
- * Sends a player to the object that decides a room's match. Cloudflare puts
- * an object in any of several cities around whoever asked first, which can
- * double the way there, and never moves it. So whoever opens a room has
- * several made, and the match goes to one in the city they came in through.
+ * Answers a page that joins a room: sends it to the object that decides the
+ * match there. Only a page of this very site may, or any other could open
+ * matches here.
+ *
+ * Cloudflare puts an object in any of several cities around whoever asked
+ * first, which can double the way there, and never moves it. So whoever opens
+ * a room has several made, and the match goes to one in their own city.
  */
 export const joinRoom = async (
   request: Request<unknown, IncomingRequestCfProperties>,
   objects: DurableObjectNamespace,
-  room: string,
 ): Promise<Response> => {
-  if (request.headers.get("upgrade") !== "websocket")
-    return new Response("A match is joined over WebSocket.", { status: 426 });
+  const room = roomAskedFor("match", request);
+  if (room instanceof Response) return room;
   const named = (name: string) => objects.getByName(name);
   const book = named(`room/${room}`);
   let chosen = await ask(book, "choice");
@@ -113,7 +135,10 @@ export const matchObject = <Env>(
           Date.now(),
         ),
       );
-      ours.addEventListener("close", () => guest.closed(Date.now()));
+      ours.addEventListener("close", ({ code }) => {
+        guest.closed(Date.now());
+        answerClose(ours, code);
+      });
       this.run();
       return new Response(null, { status: 101, webSocket: theirs });
     }
@@ -226,3 +251,108 @@ export const matchObject = <Env>(
       step();
     }
   };
+
+const TURN = "turn";
+
+/**
+ * Answers a page that closes its socket. The platform does so by itself only
+ * from the compatibility date 2026-04-07 on, and then this changes nothing.
+ */
+const answerClose = (socket: WebSocket, code: number): void => {
+  // These two only say that the page gave no code, and may not be sent.
+  socket.close(code === 1005 || code === 1006 ? 1000 : code);
+};
+
+/** Answers a page that looks for others in a room where one of them decides the match. */
+export const meetInRoom = async (
+  request: Request,
+  objects: DurableObjectNamespace,
+): Promise<Response> => {
+  const room = roomAskedFor("meet", request);
+  if (room instanceof Response) return room;
+  return objects.getByName(room).fetch(request);
+};
+
+/**
+ * The Durable Object behind `meetInRoom`. It can lose all it has in memory, so the
+ * platform may put it to sleep with the sockets open, and a room in which
+ * nobody speaks costs nothing.
+ */
+export class MeetingObject {
+  private readonly pages = new WeakMap<WebSocket, MeetingPage>();
+  private readonly meeting: Meeting;
+
+  constructor(private readonly state: DurableObjectState) {
+    const { kv } = state.storage;
+    this.meeting = new Meeting(
+      () => state.getWebSockets().map((socket) => this.pageOf(socket)),
+      {
+        get turn() {
+          return kv.get<string>(TURN) ?? null;
+        },
+        set turn(turn) {
+          kv.put(TURN, turn);
+        },
+      },
+      () => crypto.getRandomValues(new Uint32Array(1))[0],
+    );
+  }
+
+  async fetch(): Promise<Response> {
+    const { 0: theirs, 1: ours } = new WebSocketPair();
+    this.state.acceptWebSocket(ours);
+    await this.state.storage.setAlarm(Date.now() + REMEMBER_ROOM_MS);
+    return new Response(null, { status: 101, webSocket: theirs });
+  }
+
+  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    try {
+      this.meeting.receive(
+        this.pageOf(socket),
+        typeof message === "string" ? message : new Uint8Array(message),
+        Date.now(),
+      );
+    } catch {
+      socket.close(
+        closeCodes.misbehaved,
+        "That was not a message of this room.",
+      );
+    }
+  }
+
+  webSocketClose(socket: WebSocket, code: number): void {
+    this.meeting.closed(this.pageOf(socket));
+    answerClose(socket, code);
+  }
+
+  webSocketError(socket: WebSocket): void {
+    this.meeting.closed(this.pageOf(socket));
+  }
+
+  async alarm(): Promise<void> {
+    const { state } = this;
+    if (state.getWebSockets().length > 0)
+      return state.storage.setAlarm(Date.now() + REMEMBER_ROOM_MS);
+    await state.storage.deleteAll();
+  }
+
+  private pageOf(socket: WebSocket): MeetingPage {
+    const page = this.pages.get(socket) ?? asPage(socket);
+    this.pages.set(socket, page);
+    return page;
+  }
+}
+
+/** A socket as the room sees it. Its role is kept with the socket, through the object's sleep. */
+const asPage = (socket: WebSocket): MeetingPage => ({
+  get role() {
+    return (socket.deserializeAttachment() as MeetingRole | null) ?? null;
+  },
+  set role(role) {
+    socket.serializeAttachment(role);
+  },
+  send: (message) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(message);
+  },
+  close: (code, reason) => socket.close(code, reason),
+});

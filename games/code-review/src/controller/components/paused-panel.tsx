@@ -4,9 +4,7 @@ export const PausedPanel = () => (
       <p className="text-sm tracking-[0.18em] text-zinc-400 uppercase">
         Match Paused
       </p>
-      <p className="mt-2 text-xs text-zinc-300">
-        Waiting for host runtime sync...
-      </p>
+      <p className="mt-2 text-xs text-zinc-300">Press play above to go on.</p>
     </div>
   </div>
 );

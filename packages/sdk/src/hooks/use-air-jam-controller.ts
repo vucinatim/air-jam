@@ -96,6 +96,8 @@ export interface AirJamControllerApi {
   lastError?: string;
   /** Current game state (paused or playing) */
   runtimeState: RuntimeState;
+  /** The pause is the SDK's own, for a match nobody was at; it covers the phone itself, so a game's pause screen stays away. */
+  awaitsPeople: boolean;
   /** Intended controller presentation orientation for the active game UI. */
   controllerOrientation: ControllerOrientation;
   /**
@@ -142,6 +144,7 @@ export interface AirJamControllerState {
   connectionStatus: ConnectionStatus;
   lastError?: string;
   runtimeState: RuntimeState;
+  awaitsPeople: boolean;
   controllerOrientation: ControllerOrientation;
   players: AirJamPlayer[];
   selfPlayer: AirJamPlayer | null;
@@ -171,6 +174,7 @@ const toControllerState = (
     connectionStatus: state.connectionStatus,
     lastError: state.lastError,
     runtimeState: state.runtimeState,
+    awaitsPeople: state.awaitsPeople,
     controllerOrientation: state.controllerOrientation,
     players: state.players,
     selfPlayer,

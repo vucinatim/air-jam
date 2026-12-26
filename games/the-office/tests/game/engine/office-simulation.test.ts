@@ -26,6 +26,8 @@ const fixture = vi.hoisted(() => ({
   state: {
     matchPhase: "playing" as "lobby" | "playing" | "ended",
     lifecycleVersion: 1,
+    shiftStartedAtMs: 0,
+    busyPlayers: {} as Record<string, string>,
     gameDurationMs: 300_000,
     taskDurationMs: 10_000,
     gameOver: false,
@@ -51,6 +53,7 @@ const random = () => 0;
 describe("Office simulation", () => {
   let sim: OfficeSimulationState;
   let events: OfficeSimulationEvent[];
+  let now: number;
 
   beforeEach(() => {
     fixture.state.matchPhase = "playing";
@@ -63,7 +66,7 @@ describe("Office simulation", () => {
     );
     fixture.actions = Object.fromEntries(
       [
-        "syncConnectedPlayers",
+        "syncPlayers",
         "applyPenalty",
         "setBusy",
         "completeTask",
@@ -87,16 +90,21 @@ describe("Office simulation", () => {
     fixture.actions.finishMatch = vi.fn(() => {
       fixture.state.gameOver = true;
     });
-    sim = officeSimulation.create({ random, settings });
+    fixture.state.shiftStartedAtMs = 0;
+    fixture.state.busyPlayers = {};
+    now = 0;
+    sim = officeSimulation.create({ random, settings, now });
     events = [];
     step();
   });
 
   /** One simulation step as the SDK clock runs it. */
-  const step = () =>
+  const step = () => {
+    now += officeSimulation.stepMs;
     officeSimulation.step(sim, {
       settings,
       tick: 1,
+      now,
       stepMs: officeSimulation.stepMs,
       dtSeconds: officeSimulation.stepMs / 1000,
       random,
@@ -104,6 +112,7 @@ describe("Office simulation", () => {
       players: playerIds.map((id) => ({ id, label: id, color: "#000000" })),
       emit: (event) => events.push(event),
     });
+  };
 
   const advance = (
     elapsedMs: number,
@@ -119,8 +128,8 @@ describe("Office simulation", () => {
 
   it("places connected players and syncs the roster on the first step", () => {
     expect(Object.keys(sim.positions)).toEqual(playerIds);
-    expect(fixture.actions.syncConnectedPlayers).toHaveBeenCalledWith({
-      connectedPlayerIds: playerIds,
+    expect(fixture.actions.syncPlayers).toHaveBeenCalledWith({
+      playerIds,
     });
   });
 
@@ -214,7 +223,7 @@ describe("Office simulation", () => {
   });
 
   it("ends the match when the clock runs out", () => {
-    sim.elapsedMs = fixture.state.gameDurationMs - officeSimulation.stepMs / 2;
+    now = fixture.state.gameDurationMs - officeSimulation.stepMs / 2;
     step();
     expect(sim.elapsedMs).toBe(fixture.state.gameDurationMs);
     expect(fixture.actions.finishMatch).toHaveBeenCalledTimes(1);
@@ -229,8 +238,24 @@ describe("Office simulation", () => {
     expect(sim.elapsedMs).toBe(played);
     fixture.state.matchPhase = "playing";
     fixture.state.lifecycleVersion += 1;
+    fixture.state.shiftStartedAtMs = now;
     step();
     expect(sim.elapsedMs).toBeCloseTo(officeSimulation.stepMs);
+  });
+
+  it("goes on with the shift when the screen reloads", () => {
+    fixture.state.shiftStartedAtMs = 5_000;
+    fixture.state.busyPlayers = { "never-input": "Pijem kavo" };
+    now = 65_000;
+    sim = officeSimulation.create({ random, settings, now });
+    step();
+    expect(sim.elapsedMs).toBeCloseTo(60_000 + officeSimulation.stepMs);
+    expect(fixture.actions.setBusy).toHaveBeenCalledWith({
+      playerId: "never-input",
+      taskName: null,
+    });
+    const { energy } = fixture.state.playerStats["never-input"];
+    expect(energy).toBe(100);
   });
 
   it("observes coworkers and open orders for agents", () => {

@@ -109,6 +109,7 @@ const document = (
     document: value,
     ...extra,
   });
+const HANDS = { hands: { p1: "queen", p2: "ace" } };
 const patch = (
   revision: number,
   base: number,
@@ -421,17 +422,112 @@ describe("room core", () => {
       expect(room.nextWake()).toBe(DEFAULT_ROOM_LIMITS.maximumAgeMs);
     });
 
-    it("refuses a return after the hold even when no wake ran in between", () => {
+    it("gives a phone its old seat back long after it went free, and nobody else", () => {
+      const room = ready(2);
+      room.receive("host", document(1, HANDS, { private: "hands" }), 0);
+      room.receive("host", frame({ type: "room", locked: true }), 0);
+      room.disconnect("c1", 0);
+      expect(sent(room.wake(2 * MINUTE), "host")).toEqual([
+        { type: "left", seat: "p1" },
+      ]);
+      room.receive("host", frame({ type: "room", locked: false }), 0);
+      const [stranger] = sent(
+        room.connect("c3", "phone", phoneHello(key(3)), 30 * MINUTE),
+        "c3",
+      );
+      expect(stranger).toMatchObject({
+        seat: "p3",
+        channels: [{ document: { hands: {} } }],
+      });
+      room.receive("host", frame({ type: "room", locked: true }), 30 * MINUTE);
+      const [ana] = sent(
+        room.connect(
+          "c1b",
+          "phone",
+          phoneHello(key(1), { instance: "r1" }),
+          40 * MINUTE,
+        ),
+        "c1b",
+      );
+      expect(ana).toMatchObject({
+        seat: "p1",
+        channels: [{ document: { hands: { p1: "queen" } } }],
+      });
+      expect(room.describe().seats).toEqual([
+        expect.objectContaining({ id: "p2", number: 2 }),
+        expect.objectContaining({ id: "p3", number: 1 }),
+        expect.objectContaining({ id: "p1", number: 3, label: "Player 3" }),
+      ]);
+      const colors = (ana?.seats as { color: string }[]).map(
+        (seat) => seat.color,
+      );
+      expect(new Set(colors).size).toBe(3);
+    });
+
+    it("keeps no claim to a seat that was given up, removed or lost to a full room", () => {
+      const room = ready(3);
+      room.receive("c1", frame({ type: "leave" }), 0);
+      room.receive("host", frame({ type: "remove", seat: "p2" }), 0);
+      room.disconnect("c3", 0);
+      const back = (phone: number) =>
+        closes(
+          room.connect(
+            `back${phone}`,
+            "phone",
+            phoneHello(key(phone), { instance: "r1" }),
+            3 * MINUTE,
+          ),
+        );
+      expect(back(1)).toEqual({ back1: "not-found" });
+      expect(back(2)).toEqual({ back2: "not-found" });
+      room.receive("host", frame({ type: "room", seats: 1 }), 3 * MINUTE);
+      room.connect("c4", "phone", phoneHello(key(4)), 3 * MINUTE);
+      expect(back(3)).toEqual({ back3: "full" });
+      room.receive("c4", frame({ type: "leave" }), 3 * MINUTE);
+      expect(back(3)).toEqual({});
+    });
+
+    it("keeps a phone's claim however many agents have come and gone", () => {
       const room = ready(1);
       room.disconnect("c1", 0);
-      const effects = room.connect(
-        "c1b",
-        "phone",
-        phoneHello(key(1), { instance: "r1" }),
-        3 * MINUTE,
-      );
-      expect(sent(effects, "host")).toEqual([{ type: "left", seat: "p1" }]);
-      expect(closes(effects)).toEqual({ c1b: "not-found" });
+      const now = 3 * MINUTE;
+      for (let agent = 100; agent < 170; agent += 1) {
+        const hello = phoneHello(key(agent), { kind: "agent" });
+        room.connect(`a${agent}`, "phone", hello, now);
+        room.disconnect(`a${agent}`, now);
+      }
+      const back = phoneHello(key(1), { instance: "r1" });
+      expect(closes(room.connect("back", "phone", back, now))).toEqual({});
+    });
+
+    it("holds a returned seat for two minutes only once its owner has done something", () => {
+      const touched = new Uint8Array([1, 0, 0, 1]);
+      const resting = new Uint8Array([1, 0, 0, 0]);
+      const acts: Record<string, (room: Room, now: number) => void> = {
+        nothing: () => {},
+        control: (room, now) => room.receive("back", touched, now),
+        action: (room, now) =>
+          room.receive(
+            "back",
+            frame({ type: "request", id: 1, channel: "game", name: "answer" }),
+            now,
+          ),
+      };
+      const heldAfter = (act: (room: Room, now: number) => void) => {
+        const room = ready(1);
+        room.disconnect("c1", 0);
+        const now = 5 * MINUTE;
+        room.connect("back", "phone", phoneHello(key(1)), now);
+        // What a phone says by itself: on joining, and when the host returns.
+        room.receive("back", resting, now);
+        room.receive("back", resting, now + SECOND);
+        act(room, now + SECOND);
+        room.disconnect("back", now + 2 * SECOND);
+        return room.describe().seats.length === 1;
+      };
+      expect(heldAfter(acts.nothing!)).toBe(false);
+      expect(heldAfter(acts.control!)).toBe(true);
+      expect(heldAfter(acts.action!)).toBe(true);
     });
   });
 
@@ -462,20 +558,35 @@ describe("room core", () => {
       expect(sent(back, "c1")).toEqual([{ type: "host", present: true }]);
     });
 
-    it("closes the room sixty seconds after its host left", () => {
+    it("closes the room ten minutes after its host left", () => {
       const room = ready(1);
       room.disconnect("host", 0);
-      expect(room.nextWake()).toBe(MINUTE);
-      const effects = room.wake(MINUTE);
+      expect(room.nextWake()).toBe(10 * MINUTE);
+      const effects = room.wake(10 * MINUTE);
       expect(closes(effects)).toEqual({ c1: "closed" });
       expect(facts(effects)).toEqual([
         expect.objectContaining({
           kind: "closed",
           cause: "host-gone",
-          at: MINUTE,
+          at: 10 * MINUTE,
         }),
       ]);
       expect(room.nextWake()).toBeNull();
+    });
+
+    it("frees no seat while its host is away, and counts the two minutes from its return", () => {
+      const room = ready(2);
+      room.disconnect("c1", 0);
+      room.disconnect("host", MINUTE);
+      room.disconnect("c2", 2 * MINUTE);
+      expect(room.wake(9 * MINUTE)).toEqual([]);
+      room.connect("host2", "host", hostHello({ instance: "r1" }), 9 * MINUTE);
+      expect(room.describe().seats).toHaveLength(2);
+      expect(room.nextWake()).toBe(11 * MINUTE);
+      expect(sent(room.wake(11 * MINUTE), "host2")).toEqual([
+        { type: "left", seat: "p1" },
+        { type: "left", seat: "p2" },
+      ]);
     });
 
     it("closes a room whose host never arrived", () => {
@@ -1365,7 +1476,7 @@ describe("room core", () => {
         5 * SECOND,
       );
       expect(sent(effects, "c1")).toEqual([{ type: "host", present: false }]);
-      expect(restored?.nextWake()).toBe(5 * SECOND + MINUTE);
+      expect(restored?.nextWake()).toBe(5 * SECOND + 10 * MINUTE);
     });
 
     it("applies deadlines that passed while the room slept", () => {
@@ -1377,6 +1488,30 @@ describe("room core", () => {
       );
       const { effects } = Room.restore(saved, ["host"], 5 * MINUTE);
       expect(sent(effects, "host")).toEqual([{ type: "left", seat: "p1" }]);
+    });
+
+    it("still knows a freed seat's phone after the room slept", () => {
+      const room = ready(2);
+      room.disconnect("c1", 0);
+      room.wake(2 * MINUTE);
+      const saved = merge(
+        null,
+        room.save() ?? { schema: ROOM_SAVE_SCHEMA, seats: {}, channels: {} },
+      );
+      const { room: restored } = Room.restore(
+        saved,
+        ["host", "c2"],
+        5 * MINUTE,
+      );
+      if (!restored) throw new Error("The room should come back.");
+      expect(restored.describe().seats).toEqual([
+        expect.objectContaining({ id: "p2" }),
+      ]);
+      const [welcome] = sent(
+        restored.connect("c1b", "phone", phoneHello(key(1)), 5 * MINUTE),
+        "c1b",
+      );
+      expect(welcome).toMatchObject({ seat: "p1" });
     });
 
     it("cannot read state saved by a newer release and sends everyone to restart", () => {

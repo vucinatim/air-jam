@@ -7,7 +7,7 @@ import type { RoomLabels } from "./facts.js";
  * must read what an older one wrote: raise the schema with every change and
  * migrate older ones when restoring.
  */
-export const ROOM_SAVE_SCHEMA = 2;
+export const ROOM_SAVE_SCHEMA = 3;
 
 /** Chosen by the host that holds the connection; opaque to the room. */
 export type ConnectionId = string;
@@ -42,8 +42,12 @@ export interface SavedSeat {
   readonly color: string;
   /** The page the seat's phone last joined from. */
   readonly page?: string;
+  /** Its phone took it back after it had gone free, and its owner has done nothing since. */
+  readonly unclaimed?: boolean;
+  /** It went free while its phone was away; the room keeps it for that phone alone. */
+  readonly dropped?: boolean;
   readonly connection: ConnectionId | null;
-  /** When the seat is freed unless its phone returns; null while connected. */
+  /** When the seat is freed unless its phone returns; null while connected or while the host is away. */
   readonly holdUntil: number | null;
 }
 

@@ -1,8 +1,9 @@
 import type { AirJamInput } from "@air-jam/engine/input";
 import type { ComponentType, JSX, ReactNode } from "react";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useStore } from "zustand";
 import type { AnyAirJamAgentContract } from "../agent/agent-contract";
-import { useAirJamConfig } from "../context/air-jam-context";
+import { useAirJamConfig, useAirJamContext } from "../context/air-jam-context";
 import {
   ControllerSessionProvider,
   HostSessionProvider,
@@ -27,6 +28,7 @@ import {
   publishRuntimeInspectionContract,
   readRuntimeInspectionContract,
 } from "./contracts/inspection";
+import { PhoneNotice, ScreenNotice } from "./game-room-notice";
 import {
   publishEmbeddedHostAgent,
   supportsEmbeddedHostAgent,
@@ -45,10 +47,6 @@ import {
   hostRuntimeContext,
 } from "./runtime-owner-contexts";
 import { publishEmbeddedStagePicture } from "./stage-picture-bridge";
-import {
-  StandalonePhoneNotice,
-  StandaloneScreenNotice,
-} from "./standalone-room-notice";
 
 export type AirJamHostRuntimeProps = AirJamProviderProps &
   AirJamHostOptions & {
@@ -74,8 +72,13 @@ export type AirJamHostRuntimeProps = AirJamProviderProps &
     input?: AirJamInput;
     /** Keyboard layouts and gamepads that join as local players. */
     inputBindings?: AirJamInputBindings;
-    /** Tells the person what the room knows, over the page; shells say it their own way. */
+    /**
+     * The page is a game's own: what the room knows is told over it, and every
+     * run draws it anew. A shell does both its own way.
+     */
     saysRoomNotices?: boolean;
+    /** Whether a game is on this screen, which then stays awake; a shell says when one is. */
+    gameOpen?: boolean;
   };
 
 export type AirJamControllerRuntimeProps = AirJamProviderProps &
@@ -167,6 +170,7 @@ const HostRuntimeOwner = ({
   inputBindings,
   fixedControllerOrientation,
   saysRoomNotices,
+  gameOpen = true,
 }: Pick<
   AirJamHostRuntimeProps,
   | "children"
@@ -182,6 +186,7 @@ const HostRuntimeOwner = ({
   | "inputBindings"
   | "fixedControllerOrientation"
   | "saysRoomNotices"
+  | "gameOpen"
 >): JSX.Element => {
   const declared = useMemo(() => new Set(stores), [stores]);
   const game = useMemo(
@@ -211,7 +216,11 @@ const HostRuntimeOwner = ({
     },
     "AirJamHostRuntime",
     game,
+    gameOpen,
   );
+  const currentRun = useStore(useAirJamContext().store, (state) => state.run);
+  // A shell speaks for its room itself and outlives every run in it, so it is always drawn.
+  const run = saysRoomNotices ? currentRun : "shell";
 
   return (
     <hostRuntimeContext.Provider value={runtime}>
@@ -222,11 +231,15 @@ const HostRuntimeOwner = ({
           <HostRuntimeInspectionPublisher />
           <LocalPlayersHost input={input} bindings={inputBindings}>
             <HostReveal>
-              {/* The game draws once its declared simulation has loaded. */}
-              {simulation && !runtime.simulation ? <HoldReveal /> : children}
+              {/* The game is drawn anew for every run, once there is one and its simulation has loaded. */}
+              {run === 0 || (simulation && !runtime.simulation) ? (
+                <HoldReveal />
+              ) : (
+                <Fragment key={run}>{children}</Fragment>
+              )}
             </HostReveal>
           </LocalPlayersHost>
-          {saysRoomNotices && <StandaloneScreenNotice />}
+          {saysRoomNotices && <ScreenNotice />}
         </declaredStoresContext.Provider>
       </HostCaptureBoundary>
     </hostRuntimeContext.Provider>
@@ -268,7 +281,7 @@ const ControllerRuntimeOwner = ({
       <declaredStoresContext.Provider value={declared}>
         <ControllerRuntimeInspectionPublisher />
         {children}
-        {saysRoomNotices && <StandalonePhoneNotice />}
+        {saysRoomNotices && <PhoneNotice />}
       </declaredStoresContext.Provider>
     </controllerRuntimeContext.Provider>
   );
@@ -304,6 +317,7 @@ export const AirJamHostRuntime = ({
   prefabs,
   prefabStage,
   saysRoomNotices,
+  gameOpen,
   ...providerProps
 }: AirJamHostRuntimeProps): JSX.Element | null => {
   if (!useInBrowser()) return null;
@@ -355,6 +369,7 @@ export const AirJamHostRuntime = ({
             inputBindings={inputBindings}
             fixedControllerOrientation={fixedControllerOrientation}
             saysRoomNotices={saysRoomNotices}
+            gameOpen={gameOpen}
           >
             {children}
           </HostRuntimeOwner>

@@ -11,6 +11,7 @@ import {
   transitionHandleBaseEntry,
   transitionTryPickupFlag,
 } from "../stores/match/capture-the-flag-store-state";
+import { prototypeMatchStore } from "../stores/match/match-store";
 import { SHIP_COLLIDER_CENTER_Y } from "./physics";
 import { collectAbility } from "./ships";
 import {
@@ -204,6 +205,9 @@ const enterBases = (sim: AirCaptureSim, random: () => number, emit: Emit) => {
         sim.ctf = result.state;
         if (result.outcome === "scoredPoint") {
           emit({ type: "sound", sound: "score_point" });
+          void prototypeMatchStore.actions.setScores({
+            scores: { ...sim.ctf.scores },
+          });
           emit({ type: "team-scored", teamId, scores: { ...sim.ctf.scores } });
         } else if (result.outcome === "returnedFriendlyFlag")
           emit({ type: "sound", sound: "success" });

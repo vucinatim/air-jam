@@ -7,11 +7,17 @@
   "preview_urls": false,
   "assets": {
     "directory": "../dist",
-    "run_worker_first": ["/match/*"],
+    "run_worker_first": ["/match/*", "/meet/*"],
     "not_found_handling": "404-page",
   },
   "durable_objects": {
-    "bindings": [{ "name": "MATCHES", "class_name": "SuzuMatch" }],
+    "bindings": [
+      { "name": "MATCHES", "class_name": "SuzuMatch" },
+      { "name": "MEETINGS", "class_name": "MeetingObject" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SuzuMatch"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SuzuMatch"] },
+    { "tag": "v2", "new_sqlite_classes": ["MeetingObject"] },
+  ],
 }

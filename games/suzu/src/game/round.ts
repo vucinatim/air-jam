@@ -59,7 +59,8 @@ export const referee = rule("referee", ({ world }) => {
 
   if (
     ringers.length < 2 ||
-    (round.phase === "practice" && ringers.some(({ ringer }) => !ringer.ready))
+    (round.phase === "practice" &&
+      ringers.some(({ owner }) => !world.player(owner)?.ready))
   ) {
     if (round.phase !== "practice") enter("practice");
     if (world.each(Bell).length === 0) dropBell();

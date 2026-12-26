@@ -53,9 +53,11 @@ const REPLAY_ORIGIN = "http://replay.invalid";
  * A room with no server: it is open from the start, and delivers only the
  * seats and input the replay fires, exactly when it fires them.
  */
-const createReplayRoom = () => {
+const createReplayRoom = (start: AirJamInputLog["start"]) => {
   const events = new Listeners<HostSessionEvents>();
-  const seats = new Map<SeatId, SeatView>();
+  const seats = new Map<SeatId, SeatView>(
+    start?.seats.map((seat) => [seat.id, seat]),
+  );
   const emitSeats = () => events.emit("seats", [...seats.values()]);
   const room: HostRoom = {
     on: events.on.bind(events),
@@ -72,7 +74,7 @@ const createReplayRoom = () => {
       activity: null,
       features: [],
     },
-    roomCopies: [],
+    roomCopies: start?.copies ?? [],
     channels: () => [],
     publish: () => {},
     drop: () => {},
@@ -112,7 +114,7 @@ export interface AirJamReplay {
   agent: HostRuntimeControl["agent"];
   stop: () => void;
   stepMs: number;
-  /** Total recorded steps. */
+  /** The run's step the recording ends at. */
   ticks: number;
   readonly tick: number;
   readonly done: boolean;
@@ -131,7 +133,8 @@ export const openAirJamReplay = async (
   recorded: AirJamInputLog,
 ): Promise<AirJamReplay> => {
   const log = airJamInputLogSchema.parse(recorded);
-  const replayRoom = createReplayRoom();
+  const replayRoom = createReplayRoom(log.start);
+  const startTick = log.start?.tick ?? 0;
   const store = createConnectionStore();
   let runtime: HostRuntime | null = null;
   const controlTarget = {};
@@ -144,7 +147,11 @@ export const openAirJamReplay = async (
     controlTarget,
     openRoom: () => replayRoom.room,
     createKey: () => "replay",
-    readResume: () => null,
+    // A log that begins within a run is played by a host that returns to it.
+    readResume: () =>
+      log.start
+        ? { key: "replay", code: REPLAY_ROOM_ID, instance: "replay" }
+        : null,
     writeResume: () => {},
     requestHostGrant: () =>
       Promise.reject(new Error("A replay runs without host grants.")),
@@ -157,6 +164,8 @@ export const openAirJamReplay = async (
     setDevLogContext: () => {},
     seed: () => log.seed,
     now: () => runtime?.simulation?.timeMs ?? 0,
+    // The recorded host already waited for its people, if it had to.
+    date: () => 0,
   };
   runtime = createHostRuntime(
     {
@@ -183,10 +192,10 @@ export const openAirJamReplay = async (
     await runtime.ready;
     const clock = runtime.simulation;
     if (!clock) throw new Error("A replay needs the game's simulation.");
-    if (clock.ticks !== 0 || clock.stepMs !== log.stepMs)
+    if (clock.ticks !== startTick || clock.stepMs !== log.stepMs)
       throw new Error("The replayed game does not match the recorded one.");
     let next = 0;
-    let tick = 0;
+    let tick = startTick;
     let remainderMs = 0;
     let trailingApplied = false;
     const fireEntries = (at: number) => {
@@ -217,7 +226,10 @@ export const openAirJamReplay = async (
           }
           case "settings": {
             const accepted = settingsLogEventSchema.parse(payload);
-            runtime.updateSettings(accepted.patch, accepted.revision - 1);
+            runtime.updateSettings(
+              accepted.patch,
+              runtime.settings.read().revision,
+            );
             break;
           }
         }

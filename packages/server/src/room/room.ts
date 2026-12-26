@@ -131,7 +131,10 @@ interface Seat {
   avatarId?: string;
   color: string;
   page?: string;
+  /** Its phone took it back after it had gone free, and its owner has done nothing since. */
+  unclaimed?: boolean;
   connection: ConnectionId | null;
+  /** When it goes free; null while its phone is here, or while the host is away. */
   holdUntil: number | null;
 }
 
@@ -152,10 +155,22 @@ type Connection =
        * restored, which it no longer knows.
        */
       forgotten: number;
+      /** The controls as this connection first sent them, untouched or not. */
+      restingInput: Uint8Array | null;
     };
 
 /** Requests a phone may have waiting for the host; past it the oldest answer is no longer expected. */
 const MAXIMUM_WAITING_REQUESTS = 256;
+
+/** How long a room waits for the host it opened for; one that was here gets `hostGraceMs`. */
+const FIRST_HOST_WAIT_MS = 60_000;
+
+/** Dropped people a room remembers; past it the one gone longest is forgotten. */
+const MAXIMUM_DROPPED_SEATS = 64;
+
+const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
+  left.byteLength === right.byteLength &&
+  left.every((byte, index) => byte === right[index]);
 
 const PLAYER_COLORS = [
   "#38bdf8",
@@ -195,6 +210,8 @@ const largestStateFrame = (limits: RoomLimits): number =>
 export class Room {
   private readonly seats = new Map<SeatId, Seat>();
   private readonly seatsByKey = new Map<string, SeatId>();
+  /** Seats that went free because their phone stayed away, by key; only that phone takes one back. */
+  private readonly droppedSeats = new Map<string, Seat>();
   private readonly connections = new Map<ConnectionId, Connection>();
   private readonly channels: ChannelCopies;
   private readonly counters: RoomCounters = {
@@ -233,7 +250,8 @@ export class Room {
     this.activity = activity;
     // No player is admitted until the host has said how many its game takes.
     this.seatsWanted = 0;
-    this.hostAwayUntil = openedAt + limits.hostGraceMs;
+    this.hostAwayUntil =
+      openedAt + Math.min(FIRST_HOST_WAIT_MS, limits.hostGraceMs);
   }
 
   static open(
@@ -293,10 +311,14 @@ export class Room {
     const savedSeats = Object.values(saved.seats).sort(
       (left, right) => seatNumberFromId(left.id) - seatNumberFromId(right.id),
     );
-    const taken = new Set(savedSeats.map((seat) => seat.number));
-    for (const seat of savedSeats) {
+    const taken = new Set(
+      savedSeats.filter((seat) => !seat.dropped).map((seat) => seat.number),
+    );
+    for (const { dropped, ...seat } of savedSeats) {
       if (seat.number !== undefined) {
-        room.addSeat({ ...seat, number: seat.number });
+        if (dropped)
+          room.droppedSeats.set(seat.key, { ...seat, number: seat.number });
+        else room.addSeat({ ...seat, number: seat.number });
         continue;
       }
       // Seats saved before schema 2 had no number; they take one in seat
@@ -313,7 +335,7 @@ export class Room {
     }
     for (const channel of Object.values(saved.channels))
       room.channels.restore(channel);
-    room.roomChanged = false;
+    room.roomChanged = saved.schema < ROOM_SAVE_SCHEMA;
     // Bind what is still open before applying deadlines, so nothing is sent
     // to a connection that closed while the room was away.
     room.reconnect(new Set(live), now);
@@ -425,10 +447,7 @@ export class Room {
       schema: ROOM_SAVE_SCHEMA,
       ...(this.roomChanged ? { room: this.record() } : {}),
       seats: Object.fromEntries(
-        [...this.changedSeats].map((id) => {
-          const seat = this.seats.get(id);
-          return [id, seat ? this.savedSeat(seat) : null];
-        }),
+        [...this.changedSeats].map((id) => [id, this.savedSeat(id)]),
       ),
       channels: Object.fromEntries(
         [...this.changedChannels].map((channel) => [
@@ -530,6 +549,7 @@ export class Room {
           budget: new ConnectionBudget(this.limits, now),
           requests: new Set(),
           forgotten: MAXIMUM_WAITING_REQUESTS,
+          restingInput: null,
         });
     if (hostDropped) this.hostLeft(now);
     for (const seat of droppedSeats) this.seatLeft(seat, now);
@@ -547,7 +567,12 @@ export class Room {
     if (this.hostConnection !== null) {
       this.connections.delete(this.hostConnection);
       this.closeConnection(this.hostConnection, "replaced");
-    }
+    } else
+      for (const seat of this.seats.values())
+        if (seat.connection === null) {
+          seat.holdUntil = now + this.holdOf(seat);
+          this.changedSeats.add(seat.id);
+        }
     this.hostConnection = connection;
     this.hostAwayUntil = null;
     this.connections.set(connection, {
@@ -596,16 +621,18 @@ export class Room {
       if (profile.avatarId !== undefined) seat.avatarId = profile.avatarId;
       seat.localSeatLabel = profile.localSeatLabel;
     } else {
-      // A resume proves a seat that no longer exists; it never makes one.
-      if (hello.instance !== undefined)
+      const dropped = this.droppedSeats.get(hello.key);
+      // A resume proves a seat the room no longer knows; it never makes one.
+      if (hello.instance !== undefined && !dropped)
         return this.closeConnection(connection, "not-found");
-      if (this.locked) return this.closeConnection(connection, "locked");
+      if (this.locked && !dropped)
+        return this.closeConnection(connection, "locked");
       if (
         this.seats.size >= this.seatsWanted ||
-        this.nextSeatNumber > MAXIMUM_SEAT_NUMBER
+        (!dropped && this.nextSeatNumber > MAXIMUM_SEAT_NUMBER)
       )
         return this.closeConnection(connection, "full");
-      seat = this.createSeat(hello);
+      seat = dropped ? this.returnSeat(dropped, hello) : this.createSeat(hello);
       resumed = false;
     }
     seat.page = hello.page;
@@ -618,6 +645,7 @@ export class Room {
       budget: new ConnectionBudget(this.limits, now),
       requests: new Set(),
       forgotten: 0,
+      restingInput: null,
     });
     this.send(connection, {
       type: "welcome",
@@ -644,12 +672,7 @@ export class Room {
     const seatNumber = this.nextSeatNumber;
     this.nextSeatNumber += 1;
     this.roomChanged = true;
-    const colorsInUse = new Set(
-      [...this.seats.values()].map((seat) => seat.color),
-    );
-    const number = lowestFreeNumber(
-      new Set([...this.seats.values()].map((seat) => seat.number)),
-    );
+    const number = lowestFreeNumber(this.numbersInUse());
     const seat: Seat = {
       id: seatIdFromNumber(seatNumber),
       number,
@@ -658,15 +681,53 @@ export class Room {
       label: hello.profile?.label ?? defaultLabel(hello.kind, number),
       localSeatLabel: hello.profile?.localSeatLabel,
       avatarId: hello.profile?.avatarId,
-      color:
-        PLAYER_COLORS.find((color) => !colorsInUse.has(color)) ??
-        PLAYER_COLORS[(seatNumber - 1) % PLAYER_COLORS.length] ??
-        PLAYER_COLORS[0],
+      color: this.freeColor(seatNumber),
       connection: null,
       holdUntil: null,
     };
     this.addSeat(seat);
     return seat;
+  }
+
+  /** A seat as its phone left it; what somebody else has taken meanwhile is replaced. */
+  private returnSeat(dropped: Seat, hello: PhoneHello): Seat {
+    this.droppedSeats.delete(dropped.key);
+    const numbers = this.numbersInUse();
+    const number = numbers.has(dropped.number)
+      ? lowestFreeNumber(numbers)
+      : dropped.number;
+    const ownLabel =
+      dropped.label === defaultLabel(dropped.kind, dropped.number)
+        ? defaultLabel(dropped.kind, number)
+        : dropped.label;
+    const seat: Seat = {
+      ...dropped,
+      number,
+      label: hello.profile?.label ?? ownLabel,
+      localSeatLabel: hello.profile?.localSeatLabel,
+      avatarId: hello.profile?.avatarId ?? dropped.avatarId,
+      color: [...this.seats.values()].some(
+        (other) => other.color === dropped.color,
+      )
+        ? this.freeColor(seatNumberFromId(dropped.id))
+        : dropped.color,
+      unclaimed: true,
+    };
+    this.addSeat(seat);
+    return seat;
+  }
+
+  private numbersInUse(): Set<number> {
+    return new Set([...this.seats.values()].map((seat) => seat.number));
+  }
+
+  private freeColor(seatNumber: number): string {
+    const inUse = new Set([...this.seats.values()].map((seat) => seat.color));
+    return (
+      PLAYER_COLORS.find((color) => !inUse.has(color)) ??
+      PLAYER_COLORS[(seatNumber - 1) % PLAYER_COLORS.length] ??
+      PLAYER_COLORS[0]
+    );
   }
 
   private addSeat(seat: Seat): void {
@@ -845,6 +906,7 @@ export class Room {
     switch (frame.type) {
       case "request":
         this.counters.requests += 1;
+        this.claim(seat);
         if (this.hostConnection === null)
           return this.send(connection, {
             type: "response",
@@ -908,6 +970,14 @@ export class Room {
     entry: Extract<Connection, { role: "phone" }>,
     frame: Uint8Array,
   ): void {
+    // A phone sends its controls when it joins and when the host returns;
+    // only a change is somebody touching them.
+    const controls = frame.slice(1);
+    if (entry.restingInput === null) entry.restingInput = controls;
+    else if (!sameBytes(entry.restingInput, controls)) {
+      const seat = this.seats.get(entry.seat);
+      if (seat) this.claim(seat);
+    }
     if (this.hostConnection === null) return;
     this.counters.inputs += 1;
     this.send(this.hostConnection, encodeHostInputFrame(entry.seat, frame));
@@ -961,14 +1031,32 @@ export class Room {
     this.hostConnection = null;
     this.hostAwayUntil = now + this.limits.hostGraceMs;
     this.roomChanged = true;
+    for (const seat of this.seats.values())
+      if (seat.holdUntil !== null) {
+        seat.holdUntil = null;
+        this.changedSeats.add(seat.id);
+      }
     this.toPhones({ type: "host", present: false });
   }
 
+  /** The seat's owner did something, so it is held again like any player's. */
+  private claim(seat: Seat): void {
+    if (!seat.unclaimed) return;
+    seat.unclaimed = undefined;
+    this.changedSeats.add(seat.id);
+  }
+
+  private holdOf(seat: Seat): number {
+    return seat.kind === "agent" || seat.unclaimed ? 0 : this.limits.seatHoldMs;
+  }
+
+  /** A seat's hold runs only while the host is here: nobody can come back to a screen that is gone. */
   private seatLeft(seat: Seat, now: number): void {
     seat.connection = null;
-    const hold = seat.kind === "agent" ? 0 : this.limits.seatHoldMs;
-    if (hold === 0) return this.freeSeat(seat, "dropped", now);
-    seat.holdUntil = now + hold;
+    const hold = this.holdOf(seat);
+    if (hold === 0 && this.hostConnection !== null)
+      return this.freeSeat(seat, "dropped", now);
+    seat.holdUntil = this.hostConnection === null ? null : now + hold;
     this.changedSeats.add(seat.id);
     this.announceSeat(seat, null);
     this.fact(now, { kind: "seat-dropped", seat: seat.id });
@@ -978,10 +1066,24 @@ export class Room {
     this.seats.delete(seat.id);
     this.seatsByKey.delete(seat.key);
     this.changedSeats.add(seat.id);
+    if (cause === "dropped" && seat.kind !== "agent") this.rememberSeat(seat);
     const left = { type: "left", seat: seat.id } as const;
     this.toHost(left);
     this.toPhones(left);
     this.fact(at, { kind: "seat-left", seat: seat.id, cause });
+  }
+
+  private rememberSeat(seat: Seat): void {
+    this.droppedSeats.set(seat.key, {
+      ...seat,
+      connection: null,
+      holdUntil: null,
+    });
+    if (this.droppedSeats.size <= MAXIMUM_DROPPED_SEATS) return;
+    const [oldest] = this.droppedSeats.values();
+    if (!oldest) return;
+    this.droppedSeats.delete(oldest.key);
+    this.changedSeats.add(oldest.id);
   }
 
   private closeRoom(cause: RoomCloseCause, at: number): void {
@@ -1080,7 +1182,11 @@ export class Room {
     };
   }
 
-  private savedSeat(seat: Seat): SavedSeat {
-    return { ...seat };
+  private savedSeat(id: SeatId): SavedSeat | null {
+    const seat = this.seats.get(id);
+    if (seat) return { ...seat };
+    for (const dropped of this.droppedSeats.values())
+      if (dropped.id === id) return { ...dropped, dropped: true };
+    return null;
   }
 }

@@ -5,20 +5,19 @@ import type { SpaceGameState } from "./types";
 
 type SpaceStoreSnapshot = Omit<SpaceGameState, "actions">;
 
-const createConnectedSet = (
-  connectedPlayerIds: string[] | undefined,
-): Set<string> => new Set(connectedPlayerIds ?? []);
+const createPlayerSet = (playerIds: string[] | undefined): Set<string> =>
+  new Set(playerIds ?? []);
 
-const pruneConnectedState = (
+const pruneDepartedState = (
   state: SpaceStoreSnapshot,
-  connectedPlayerIds: string[] | undefined,
+  playerIds: string[] | undefined,
 ) => {
-  const connectedSet = createConnectedSet(connectedPlayerIds);
-  const nextMoney = pruneRecord(state.money, connectedSet);
-  const nextAssignments = pruneRecord(state.playerAssignments, connectedSet);
-  const nextBusyPlayers = pruneRecord(state.busyPlayers, connectedSet);
-  const nextTaskProgress = pruneRecord(state.taskProgress, connectedSet);
-  const nextPlayerStats = pruneRecord(state.playerStats, connectedSet);
+  const playerIdSet = createPlayerSet(playerIds);
+  const nextMoney = pruneRecord(state.money, playerIdSet);
+  const nextAssignments = pruneRecord(state.playerAssignments, playerIdSet);
+  const nextBusyPlayers = pruneRecord(state.busyPlayers, playerIdSet);
+  const nextTaskProgress = pruneRecord(state.taskProgress, playerIdSet);
+  const nextPlayerStats = pruneRecord(state.playerStats, playerIdSet);
 
   if (
     nextMoney === state.money &&
@@ -53,11 +52,9 @@ const createAssignedPlayerStats = (
 const reduceResetRuntimeState = (
   state: SpaceStoreSnapshot,
   phase: SpaceStoreSnapshot["matchPhase"],
-  connectedPlayerIds: string[] | undefined,
+  playerIds: string[] | undefined,
 ) => {
-  const baseState = connectedPlayerIds
-    ? pruneConnectedState(state, connectedPlayerIds)
-    : state;
+  const baseState = playerIds ? pruneDepartedState(state, playerIds) : state;
 
   return {
     ...baseState,
@@ -77,6 +74,7 @@ const reduceResetRuntimeState = (
 
 export const createInitialSpaceGameState = (): SpaceStoreSnapshot => ({
   matchPhase: "lobby",
+  shiftStartedAtMs: 0,
   money: {},
   totalMoneyPenalty: 0,
   gameDurationMs: officeSettings.gameDurationMs.default,
@@ -89,35 +87,47 @@ export const createInitialSpaceGameState = (): SpaceStoreSnapshot => ({
   lifecycleVersion: 0,
 });
 
-export const reduceSyncConnectedPlayers = (
+export const reduceSyncPlayers = (
   state: SpaceStoreSnapshot,
-  connectedPlayerIds: string[] | undefined,
-) => pruneConnectedState(state, connectedPlayerIds);
+  playerIds: string[] | undefined,
+) =>
+  // Somebody who drops out of a shift keeps their coworker and money until it ends.
+  state.matchPhase === "playing" ? state : pruneDepartedState(state, playerIds);
 
 export const reduceStartMatch = (
   state: SpaceStoreSnapshot,
-  connectedPlayerIds: string[] | undefined,
+  players: readonly { id: string; connected: boolean }[],
+  now: number,
 ) => {
+  const awake = players.filter((player) => player.connected);
   if (
     state.matchPhase !== "lobby" ||
-    !connectedPlayerIds?.length ||
-    connectedPlayerIds.some((id) => !state.playerAssignments[id])
+    awake.length === 0 ||
+    awake.some((player) => !state.playerAssignments[player.id])
   ) {
     return state;
   }
 
-  return reduceResetRuntimeState(state, "playing", connectedPlayerIds);
+  return reduceRestartMatch(
+    state,
+    players.map((player) => player.id),
+    now,
+  );
 };
 
 export const reduceRestartMatch = (
   state: SpaceStoreSnapshot,
-  connectedPlayerIds: string[] | undefined,
-) => reduceResetRuntimeState(state, "playing", connectedPlayerIds);
+  playerIds: string[] | undefined,
+  now: number,
+) => ({
+  ...reduceResetRuntimeState(state, "playing", playerIds),
+  shiftStartedAtMs: now,
+});
 
 export const reduceReturnToLobby = (
   state: SpaceStoreSnapshot,
-  connectedPlayerIds: string[] | undefined,
-) => reduceResetRuntimeState(state, "lobby", connectedPlayerIds);
+  playerIds: string[] | undefined,
+) => reduceResetRuntimeState(state, "lobby", playerIds);
 
 export const reduceFinishMatch = (state: SpaceStoreSnapshot) => {
   if (state.matchPhase !== "playing") {
@@ -135,14 +145,14 @@ export const reduceFinishMatch = (state: SpaceStoreSnapshot) => {
 export const reduceSelectCharacter = (
   state: SpaceStoreSnapshot,
   actorId: string | undefined,
-  connectedPlayerIds: string[] | undefined,
+  playerIds: string[] | undefined,
   playerId: string,
 ) => {
   if (!actorId || !getPlayerById(playerId)) {
     return state;
   }
 
-  const prunedState = pruneConnectedState(state, connectedPlayerIds);
+  const prunedState = pruneDepartedState(state, playerIds);
 
   if (prunedState.playerAssignments[actorId] === playerId) {
     return prunedState;

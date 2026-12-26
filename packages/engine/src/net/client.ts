@@ -11,15 +11,16 @@ import {
 } from "../input";
 import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
-import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
 import { paceOf, PastWorlds, type Sight } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
 import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
+import { LineWatch } from "./line-watch";
 import type { Link } from "./link";
 import {
+  languageOf,
   MAX_COMMANDS_OPEN,
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
@@ -62,6 +63,8 @@ const ANSWER_MS = 50;
 /** Behind an answer this late nothing more is sent, but for one message as often. */
 const SILENT_MS = 1_000;
 const JOIN_AGAIN_MS = 1_000;
+/** How often a hidden page answers what it hears: often enough not to be taken for gone. */
+const AWAY_ANSWERS_MS = 1_000;
 
 /** How the connection and the guessing are doing, for tools and tests. */
 export interface ClientReport {
@@ -75,6 +78,8 @@ export interface ClientReport {
   stepsRunAgain: number;
   /** The line is too full for controls to count; the player should be told. */
   poor: boolean;
+  /** The line is too slow to play well, as everybody reads from `Player.slow`. */
+  slow: boolean;
   /** Frames that drew the others with nothing new to go by. */
   coastedFrames: number;
 }
@@ -97,6 +102,7 @@ export interface NetworkSession extends Session {
 export class Client implements NetworkSession {
   me: PlayerId = 0;
   run = 0;
+  decidedBy: PlayerId | null = null;
   readonly report: ClientReport = {
     roundTripMs: 0,
     aheadSteps: 0,
@@ -104,6 +110,7 @@ export class Client implements NetworkSession {
     corrections: 0,
     stepsRunAgain: 0,
     poor: false,
+    slow: false,
     coastedFrames: 0,
   };
 
@@ -127,6 +134,9 @@ export class Client implements NetworkSession {
   /** Snapshots came since the last frame, and `pictureBefore` is how it stood without them. */
   private hasNews = false;
   private link: Link | null = null;
+  private nobodyDecides = false;
+  /** Whether the match was heard on this connection; an open line alone proves nothing. */
+  private isHeard = false;
   private ended: SessionStatus | null = null;
   private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
@@ -158,7 +168,7 @@ export class Client implements NetworkSession {
   /** A snapshot came that builds on one this page does not have. */
   private lostTrack = false;
   private lead = 0;
-  private readonly fingerprint: number;
+  private readonly language: number;
   private seed = 0;
 
   private header: SnapshotHeader | null = null;
@@ -192,6 +202,10 @@ export class Client implements NetworkSession {
   private view = 0;
   private own = 0;
   private lastFrameAt: number | null = null;
+  private readonly lineWatch = new LineWatch();
+  private isReady = false;
+  /** See `turnAway`. */
+  private away = false;
   /** Milliseconds between this page's own frames lately. */
   private readonly gaps = new RecentSamples(REMEMBER_GAPS_MS);
   /** When this page last stood still, and the newest step it had to catch up. */
@@ -202,7 +216,7 @@ export class Client implements NetworkSession {
     /** A random number of this page's. */
     private readonly page: number,
   ) {
-    this.fingerprint = fingerprintOf(game);
+    this.language = languageOf(game);
     this.stepMs = 1000 / game.stepsPerSecond;
     this.shown = new World(game);
     this.sight = new World(game);
@@ -219,13 +233,16 @@ export class Client implements NetworkSession {
 
   get status(): SessionStatus {
     if (this.ended) return this.ended;
+    if (this.nobodyDecides) return { phase: "waiting" };
     if (!this.header) return { phase: "joining" };
-    return { phase: this.link ? "playing" : "reconnecting" };
+    return { phase: this.isHeard ? "playing" : "reconnecting" };
   }
 
   /** Talks to the authority over a new connection from now on, or over none. */
   connect(link: Link | null): void {
     this.link = link;
+    this.nobodyDecides = false;
+    this.isHeard = false;
     // How late things came on the old one says nothing about the new.
     this.quickest = new RecentSamples(REMEMBER_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
@@ -264,6 +281,16 @@ export class Client implements NetworkSession {
     this.connect(this.link);
   }
 
+  /** Whether this page's part in the match is over for good. */
+  get hasEnded(): boolean {
+    return this.ended !== null;
+  }
+
+  /** Whoever decides the match is not there; the next connection ends this. */
+  wait(): void {
+    this.nobodyDecides = true;
+  }
+
   /** Nothing more will come, so nobody goes on waiting for an answer. */
   end(status: SessionStatus): void {
     this.ended = status;
@@ -274,6 +301,10 @@ export class Client implements NetworkSession {
 
   get world(): ReadWorld {
     return this.shown;
+  }
+
+  ready(): void {
+    this.isReady = true;
   }
 
   control(held: HeldControls): void {
@@ -313,19 +344,18 @@ export class Client implements NetworkSession {
   }
 
   receive(bytes: Uint8Array, now: number): void {
-    const message = readAuthorityMessage(bytes, this.game);
+    if (this.ended) return;
+    const message = readAuthorityMessage(bytes, this.game, this.language);
+    if (message.type === "outdated") {
+      this.end({ phase: "outdated" });
+      return;
+    }
     if (message.type === "broken") {
       this.end({ phase: "broken", reason: message.reason });
       return;
     }
     const { header, reader } = message;
-    if (header.baseline === 0) {
-      if (header.fingerprint !== this.fingerprint) {
-        this.end({ phase: "outdated" });
-        return;
-      }
-      this.seed = header.seed;
-    }
+    if (header.baseline === 0) this.seed = header.seed;
     if (this.header && header.run !== this.header.run) this.startOver();
     const newest = this.past.newest?.tick ?? 0;
     if (header.tick <= newest) return;
@@ -346,7 +376,9 @@ export class Client implements NetworkSession {
     if (this.past.newest) this.speeds.watch(this.past.newest, world);
     this.past.add(world);
     this.header = header;
+    this.isHeard = true;
     this.me = header.you;
+    this.decidedBy = header.decidedBy;
 
     this.noteTiming(header, now);
     this.stepsToSend = this.stepsToSend.filter(
@@ -357,10 +389,15 @@ export class Client implements NetworkSession {
       this.answers.delete(number);
       this.commands = this.commands.filter((sent) => sent.number !== number);
     }
-    for (const happening of header.happenings)
-      if (happening.tick > this.happeningsThrough)
-        this.upcoming.push(happening);
+    // What happens unseen is over; told on return, it would all come at once.
+    if (this.away) this.upcoming = [];
+    else
+      for (const happening of header.happenings)
+        if (happening.tick > this.happeningsThrough)
+          this.upcoming.push(happening);
     this.happeningsThrough = header.tick;
+    if (this.away && this.link && now - this.lastSentAt >= AWAY_ANSWERS_MS)
+      this.say(this.link, now);
   }
 
   frame(now: number): void {
@@ -413,6 +450,15 @@ export class Client implements NetworkSession {
       this.view = view;
       this.own = own;
       this.report.aheadSteps = this.tick - newest.tick;
+      if (this.link) {
+        this.lineWatch.look(now, {
+          unansweredMs: this.unansweredMs,
+          isFull: this.report.poor,
+          struggles: this.struggles,
+        });
+        // Whoever decides the match has no line to it that could be slow.
+        this.report.slow = this.lineWatch.slow && this.me !== this.decidedBy;
+      }
       this.draw(elapsedMs);
       this.playUpcoming(view);
     } else this.sampler.forget(this.held);
@@ -464,6 +510,18 @@ export class Client implements NetworkSession {
   }
 
   /**
+   * How long moves go unanswered because of the line: how much earlier than
+   * the news of a step its controls have to leave, and how late that news comes.
+   * Counted in parts of steps, so it is the same however seldom a game steps.
+   */
+  private get unansweredMs(): number {
+    const needed = this.leadNeeded.within(this.covers.own);
+    if (needed === null) return this.report.roundTripMs;
+    const late = this.lateness.within(this.covers.others) ?? 0;
+    return (needed - SPARE_STEPS + late) * this.stepMs;
+  }
+
+  /**
    * Notices a line too full for controls to arrive in time. They would be
    * lived through seconds late, so none are taken, and the player is told.
    */
@@ -481,6 +539,11 @@ export class Client implements NetworkSession {
     this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
     this.lateness.add(this.lateMs / this.stepMs, now);
+  }
+
+  /** Whether this page draws fewer than ten pictures a second lately, however they are spread. */
+  private get struggles(): boolean {
+    return this.gaps.mean > STOOD_STILL_MS;
   }
 
   private get pace(): number {
@@ -739,6 +802,16 @@ export class Client implements NetworkSession {
     if (coasting) this.report.coastedFrames += 1;
     this.composePicture(this.shown, 0);
     this.run = this.header!.run;
+    // Their own page knows first, and on a slow line long before the match does.
+    const { slow } = this.report;
+    if (
+      this.shown.players.some(
+        ({ id, slow: was }) => id === this.me && was !== slow,
+      )
+    )
+      this.shown.players = this.shown.players.map((player) =>
+        player.id === this.me ? { ...player, slow } : player,
+      );
     this.offsets.draw(this.shown, elapsedMs);
   }
 
@@ -790,6 +863,16 @@ export class Client implements NetworkSession {
       listener(happening);
   }
 
+  /**
+   * Whether the player looks elsewhere. A hidden page draws nothing and its
+   * timers sleep, but it still hears: so it says at once that it is hidden, and
+   * from then on answers what it hears, which keeps its seat.
+   */
+  turnAway(away: boolean, now: number): void {
+    this.away = away;
+    if (away && this.link && !this.ended) this.say(this.link, now);
+  }
+
   private sendDue(now: number): void {
     const { link } = this;
     if (!link || this.ended) return;
@@ -803,6 +886,10 @@ export class Client implements NetworkSession {
       if (sinceSent < everyMs) return;
     } else if (this.stepsSinceSent < everySteps) return;
     if (link.congested() || this.lineIsFull(now)) return;
+    this.say(link, now);
+  }
+
+  private say(link: Link, now: number): void {
     this.stepsSinceSent = 0;
     this.lastSentAt = now;
     const { ordered } = link;
@@ -829,6 +916,8 @@ export class Client implements NetworkSession {
       run: this.header?.run ?? 0,
       sentAt: Math.floor(now),
       lateMs: Math.max(0, this.lateMs),
+      slow: this.report.slow && !this.away,
+      ready: this.isReady,
       confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
       steps,
       commands,

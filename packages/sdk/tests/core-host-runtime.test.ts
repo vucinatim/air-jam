@@ -108,7 +108,7 @@ describe("core host runtime", () => {
     );
     expect(runtime.roomId).toBe("ROOM1");
     expect(store.getState().controllerOrientation).toBe("landscape");
-    expect(memory.published.get("airjam.room")?.document).toEqual({
+    expect(memory.published.get("airjam.room")?.document).toMatchObject({
       runtimeState: "playing",
       orientation: "landscape",
     });
@@ -133,9 +133,10 @@ describe("core host runtime", () => {
     expect(memory.request("p1", "airjam.room", "pause")).toEqual({
       runtimeState: "paused",
     });
-    expect(memory.published.get("airjam.room")?.document).toEqual({
+    expect(memory.published.get("airjam.room")?.document).toMatchObject({
       runtimeState: "paused",
       orientation: "landscape",
+      run: { seats: { p1: {} } },
     });
 
     // The store syncs with the room although no component reads it.
@@ -346,6 +347,74 @@ describe("core host runtime", () => {
     stop();
   });
 
+  it("holds a drawn match once nobody is at it or its picture stood still, and goes on when a control is touched", async () => {
+    vi.useFakeTimers();
+    const { environment, memory } = createMemoryEnvironment();
+    let draw = (_now: number) => {};
+    const store = createConnectionStore();
+    const runtime = new HostRuntime({
+      config,
+      store,
+      environment: {
+        ...environment,
+        frames: (onFrame) => {
+          draw = onFrame;
+          return () => {};
+        },
+      },
+      stores: [],
+      input: walkerInput,
+      simulation: defineAirJamSimulation<object>({
+        stepMs: 10,
+        create: () => ({}),
+        step: () => {},
+      }) as never,
+    });
+    const stop = runtime.start();
+    const state = () => store.getState().runtimeState;
+    store.getState().setMatchPhase("playing");
+    memory.seat({ id: "p1", label: "Ana" });
+    memory.seat({ id: "p1", label: "Ana", connected: false });
+    vi.advanceTimersByTime(1_000);
+    memory.seat({ id: "p1", label: "Ana" });
+    vi.advanceTimersByTime(5_000);
+    expect(state()).toBe("playing");
+    memory.seat({ id: "p1", label: "Ana", connected: false });
+    vi.advanceTimersByTime(2_000);
+    expect(state()).toBe("paused");
+    memory.seat({ id: "p1", label: "Ana" });
+    memory.input("p1", { direction: 0 });
+    vi.advanceTimersByTime(1_000);
+    memory.input("p1", { direction: 0 });
+    expect(state()).toBe("paused");
+    memory.input("p1", { direction: 1 });
+    expect(state()).toBe("playing");
+    // The computer sleeps, and its link outlives the nap.
+    draw(0);
+    vi.advanceTimersByTime(4_000);
+    draw(4_000);
+    expect(state()).toBe("playing");
+    vi.advanceTimersByTime(5_000);
+    draw(9_000);
+    expect(state()).toBe("paused");
+    // What Ana pressed meanwhile arrives at once and asks for nothing now.
+    memory.input("p1", { direction: 0 });
+    memory.input("p1", { direction: 1 });
+    expect(state()).toBe("paused");
+    vi.advanceTimersByTime(1_000);
+    memory.input("p1", { direction: 0 });
+    expect(state()).toBe("playing");
+    // An agent that holds its control would never go on, so nobody waits for one.
+    memory.left("p1");
+    memory.seat({ id: "a1", label: "Agent", kind: "agent" });
+    draw(10_000);
+    vi.advanceTimersByTime(20_000);
+    draw(30_000);
+    expect(state()).toBe("playing");
+    stop();
+    vi.useRealTimers();
+  });
+
   it("publishes the agent contract and the simulation's declared view on the host clock", async () => {
     const { environment, memory } = createMemoryEnvironment();
     let gameMs = 0;
@@ -423,7 +492,7 @@ describe("core host runtime", () => {
     ).rejects.toThrow();
   });
 
-  it("runs actions on game time: the simulation's when declared, else the host clock", async () => {
+  it("runs actions on game time: the simulation's when declared, else what passed since the run began", async () => {
     const createTimedStore = () =>
       createAirJamStore<{
         at: number | null;
@@ -434,6 +503,7 @@ describe("core host runtime", () => {
         at: null,
         actions: { mark: ({ now }) => set({ at: now }) },
       }));
+    let hostNow = 9_000;
     const start = async (
       simulation?: ReturnType<typeof defineAirJamSimulation<{ x: number }>>,
     ) => {
@@ -442,7 +512,7 @@ describe("core host runtime", () => {
       const runtime = new HostRuntime({
         config,
         store: createConnectionStore(),
-        environment: { ...environment, now: () => 9_000 },
+        environment: { ...environment, now: () => hostNow },
         stores: [timed],
         simulation,
       });
@@ -464,8 +534,9 @@ describe("core host runtime", () => {
     simulated.stop();
 
     const clocked = await start();
+    hostNow += 250;
     await clocked.timed.actions.mark();
-    expect(clocked.timed.getState().at).toBe(9_000);
+    expect(clocked.timed.getState().at).toBe(250);
     clocked.stop();
   });
 

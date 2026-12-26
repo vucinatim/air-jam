@@ -7,7 +7,7 @@ import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
 import type { World } from "./world";
 
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
 
@@ -79,6 +79,9 @@ export const saveMatch = (
   return writer.finish();
 };
 
+/** A save, or a page, from before the game changed what it declares. */
+export class OtherVersion extends Error {}
+
 /** Reads a saved match back; one made by another version of the game is refused. */
 export const loadMatch = (
   game: Game,
@@ -88,7 +91,7 @@ export const loadMatch = (
 ): SavedMatch => {
   const reader = new ByteReader(bytes);
   if (reader.u8() !== SAVE_VERSION || reader.u32() !== fingerprintOf(game))
-    throw new Error(
+    throw new OtherVersion(
       `This match was saved by another version of ${game.name} and cannot go on.`,
     );
   const seed = reader.u32();

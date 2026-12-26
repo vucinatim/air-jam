@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { replay } from "../src/index";
+import {
+  button,
+  component,
+  defineAirJamInput,
+  defineGame,
+  facts,
+  int,
+  prefab,
+  replay,
+  rule,
+  system,
+  type PlayerId,
+} from "../src/index";
 import {
   networkProfiles,
   practiceOnline,
@@ -18,6 +30,57 @@ import {
 } from "./ball-arena";
 
 const still: Bot = () => ({});
+
+/** A light comes on again and again, and whoever grabs first after it has it. */
+const grabbing = defineAirJamInput({ grab: button("pressed") });
+const Light = facts("light", {
+  shown: int(),
+  taken: int(),
+  first: int(),
+  second: int(),
+});
+const Hand = component("hand", { grabs: int() });
+const HandPrefab = prefab("hand", [Hand]);
+const race = defineGame({
+  name: "race",
+  input: grabbing,
+  world: [Light, Hand],
+  prefabs: [HandPrefab],
+  systems: [
+    rule("light", ({ world, tick }) => {
+      if (tick % 45 === 0) world.facts(Light).shown += 1;
+      for (const { id } of world.players)
+        if (!world.each(Hand).some(({ owner }) => owner === id))
+          world.spawn(HandPrefab, { owner: id });
+    }),
+    system("grab", [Hand], ({ self, input }) => {
+      if (input(grabbing).grab) self.hand.grabs += 1;
+    }),
+    rule("give", ({ world, random }) => {
+      const light = world.facts(Light);
+      const grabbed = world.each(Hand).filter(({ hand }) => hand.grabs > 0);
+      for (const { hand } of grabbed) hand.grabs = 0;
+      if (grabbed.length === 0 || light.taken === light.shown) return;
+      light.taken = light.shown;
+      const { owner } = grabbed[Math.floor(random() * grabbed.length)];
+      light[owner === 1 ? "first" : "second"] += 1;
+    }),
+  ],
+});
+const quickHand = (): Bot => {
+  let shown = 0;
+  let grabAt = Number.POSITIVE_INFINITY;
+  return ({ session, now, random }) => {
+    const light = session.world.facts(Light);
+    if (light.shown !== shown) {
+      shown = light.shown;
+      grabAt = now + 200 + random() * 100;
+    }
+    const grab = now >= grabAt;
+    if (grab) grabAt = Number.POSITIVE_INFINITY;
+    return { grab };
+  };
+};
 
 /** The largest change of a drawn step, frame to frame, by what was drawn. */
 const roughest = (network: NetworkProfile, seed: number) => {
@@ -265,7 +328,13 @@ describe("an online match", () => {
     match.play(1.5);
     expect(ana.status.phase).toBe("reconnecting");
     expect(bor.world.player(1)?.connected).toBe(false);
+    // A new line proves nothing until the match is heard on it.
     match.reconnect(1);
+    match.play(0.05);
+    expect(ana.status.phase).toBe("reconnecting");
+    match.disconnect(1);
+    match.reconnect(1);
+    expect(ana.status.phase).toBe("reconnecting");
     match.play(1);
     expect(ana.status.phase).toBe("playing");
     expect(mine(ana).id).toBe(id);
@@ -289,6 +358,25 @@ describe("an online match", () => {
     expect(replay(ballArena, decided.recording()).world.hash()).toBe(
       decided.world.hash(),
     );
+  });
+
+  it("gives whoever's machine decides no head start in a fair match", () => {
+    const match = pretendMatch(race, {
+      bots: [quickHand(), quickHand()],
+      network: networkProfiles.far,
+      seed: 6,
+      decides: { player: 1, fair: true },
+    });
+    // The delay is taken on calmly, so it takes some seconds to be there.
+    match.play(8);
+    const { first, second } = match.authority.match.world.facts(Light);
+    match.play(24);
+    const light = match.authority.match.world.facts(Light);
+    const [one, other] = [light.first - first, light.second - second];
+    expect(one + other).toBeGreaterThan(25);
+    // Without it the other is never first.
+    expect(other / (one + other)).toBeGreaterThan(0.3);
+    expect(other / (one + other)).toBeLessThan(0.7);
   });
 
   it("knows a full line on a page that hitches or draws slowly", () => {
@@ -319,6 +407,114 @@ describe("an online match", () => {
     match.upload = networkProfiles.crowded;
     drawSlowly(4);
     expect(report.poor).toBe(true);
+  });
+
+  describe("whose line is slow", () => {
+    const start = (framesPerSecond = 60) => {
+      const match = pretendMatch(ballArena, {
+        bots: [ballChaser(), ballChaser()],
+        network: networkProfiles.good,
+        seed: 6,
+        framesPerSecond,
+      });
+      /** Who was called slow on each screen while some seconds were played. */
+      const blamed = (seconds: number) => {
+        const seen = [new Set<PlayerId>(), new Set<PlayerId>()];
+        match.play(seconds, ({ player, client }) => {
+          for (const { id, slow } of client.world.players)
+            if (slow) seen[player - 1].add(id);
+        });
+        return seen.map((ids) => [...ids].sort());
+      };
+      return { match, blamed };
+    };
+
+    it("is told on every screen, and taken back", () => {
+      const { match, blamed } = start();
+      match.upload = networkProfiles.crowded;
+      match.play(4);
+      expect(blamed(0.5)).toEqual([
+        [1, 2],
+        [1, 2],
+      ]);
+      match.upload = null;
+      match.play(9);
+      expect(blamed(0.5)).toEqual([[], []]);
+    });
+
+    it("is nobody's for a page that stands still, is hidden or hardly draws", () => {
+      const { match, blamed } = start();
+      expect(blamed(1)).toEqual([[], []]);
+      match.freeze(1, 3);
+      expect(blamed(5)).toEqual([[], []]);
+      match.clients.get(1)!.turnAway(true, match.now);
+      match.freeze(1, 3);
+      expect(blamed(3)).toEqual([[], []]);
+      match.clients.get(1)!.turnAway(false, match.now);
+      expect(blamed(2)).toEqual([[], []]);
+      for (const picturesPerSecond of [8, 2])
+        expect(start(picturesPerSecond).blamed(5)).toEqual([[], []]);
+    });
+
+    it("is known first on the page whose line is cut, which alone can tell", () => {
+      const { match, blamed } = start();
+      match.play(2);
+      // Nothing gets through for three seconds, and then all of it at once.
+      const cut = { everyMs: 1e9, lastMs: match.now + 3000 };
+      match.upload = { ...networkProfiles.good, pauses: cut };
+      const [own, friends] = blamed(2.8);
+      expect(own).toContain(1);
+      expect(friends).not.toContain(1);
+      match.play(8);
+      expect(blamed(0.5)).toEqual([[], []]);
+    });
+
+    it("lies between a player and whoever's machine decides, which both know", () => {
+      const match = pretendMatch(ballArena, {
+        bots: [still, still],
+        network: { ...networkProfiles.good, delayMs: 300 },
+        seed: 6,
+        decides: { player: 1, fair: true },
+      });
+      match.play(8);
+      for (const client of match.clients.values()) {
+        expect(client.decidedBy).toBe(1);
+        expect(client.world.players.map(({ slow }) => slow)).toEqual([
+          false,
+          true,
+        ]);
+      }
+      expect(start().match.clients.get(1)!.decidedBy).toBe(null);
+    });
+
+    it("is not said of a game that steps seldom, unless its line is slow", () => {
+      const slowIn = (stepsPerSecond: number, delayMs: number) => {
+        const match = pretendMatch(
+          defineGame({
+            name: "slowly",
+            input: {},
+            world: [],
+            systems: [],
+            stepsPerSecond,
+          }),
+          {
+            bots: [still, still],
+            network: { ...networkProfiles.good, delayMs },
+            seed: 1,
+          },
+        );
+        let slow = 0;
+        match.play(4);
+        match.play(6, ({ client }) => {
+          if (client.report.slow) slow += 1 / (2 * 6 * 60);
+        });
+        return slow;
+      };
+      for (const stepsPerSecond of [2, 20]) {
+        expect(slowIn(stepsPerSecond, 20)).toBe(0);
+        expect(slowIn(stepsPerSecond, 400)).toBeGreaterThan(0.95);
+      }
+    });
   });
 
   it("stands still for good once the keys are let go on a line that fills up, and answers the next ones", () => {

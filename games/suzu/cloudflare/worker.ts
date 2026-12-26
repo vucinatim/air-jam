@@ -1,24 +1,26 @@
-import { joinRoom, matchObject } from "@air-jam/engine/durable-object";
+import {
+  joinRoom,
+  matchObject,
+  MeetingObject,
+  meetInRoom,
+} from "@air-jam/engine/durable-object";
 import { suzu } from "../src/game/game";
 
-type Env = { MATCHES: DurableObjectNamespace };
+type Env = {
+  MATCHES: DurableObjectNamespace;
+  MEETINGS: DurableObjectNamespace;
+};
+
+/** Introduces two players who play directly. */
+export { MeetingObject };
 
 /** Decides one match for two players. */
-export const SuzuMatch = matchObject(suzu, (env: Env) => env.MATCHES, {
-  maxPlayers: 2,
-});
+export const SuzuMatch = matchObject(suzu, (env: Env) => env.MATCHES);
 
-const ROOM = /^\/match\/([a-z0-9]{10})$/;
-
-/** Sends each room's players to the object that decides their match; the page itself is served as files. */
+/** The page itself is served as files; only its matches are asked for here. */
 export default {
-  fetch(request, { MATCHES }) {
-    const { origin, pathname } = new URL(request.url);
-    const [, room] = ROOM.exec(pathname) ?? [];
-    if (!room) return new Response("There is nothing here.", { status: 404 });
-    // Only Suzu's own page may play, or any site could open matches here.
-    if (request.headers.get("origin") !== origin)
-      return new Response("Suzu is played from its own page.", { status: 403 });
-    return joinRoom(request, MATCHES, room);
-  },
+  fetch: (request, { MATCHES, MEETINGS }) =>
+    new URL(request.url).pathname.startsWith("/meet/")
+      ? meetInRoom(request, MEETINGS)
+      : joinRoom(request, MATCHES),
 } satisfies ExportedHandler<Env>;

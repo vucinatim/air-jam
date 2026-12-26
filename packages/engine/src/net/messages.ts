@@ -1,7 +1,9 @@
 import type { EntityId, PlayerId } from "../fields";
 import type { Game } from "../game";
+import { Hash } from "../hash";
 import type { StepControls } from "../input";
 import type { Answer } from "../match";
+import { fingerprintOf } from "../saved";
 import type { Happening } from "../step";
 import type { Sight } from "../view";
 import { ByteReader, type ByteWriter } from "./bytes";
@@ -31,6 +33,10 @@ export interface ClientMessage {
   readonly sentAt: number;
   /** Milliseconds its newest snapshot came later than the quickest did. */
   readonly lateMs: number;
+  /** Its line is too slow to play well. */
+  readonly slow: boolean;
+  /** Its player can see the game and play. */
+  readonly ready: boolean;
   /** The newest snapshot it has; 0 when it needs a whole one. */
   readonly confirmed: number;
   readonly steps: readonly StampedControls[];
@@ -39,7 +45,17 @@ export interface ClientMessage {
   readonly answered: number;
 }
 
+/** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
+const WIRE_VERSION = 1;
+
+/** What a page and a match must agree on to understand each other: the game's data, and these messages. */
+export const languageOf = (game: Game): number =>
+  new Hash().text(JSON.stringify([WIRE_VERSION, fingerprintOf(game)])).value;
+
 const CLIENT_MESSAGE = 1;
+/** Told in the first byte, beside what kind of message it is. */
+const CLIENT_IS_SLOW = 0x80;
+const CLIENT_IS_READY = 0x40;
 const SNAPSHOT_MESSAGE = 2;
 const BROKEN_MESSAGE = 3;
 
@@ -67,7 +83,11 @@ export const writeClientMessage = (
   game: Game,
   message: ClientMessage,
 ): void => {
-  writer.u8(CLIENT_MESSAGE);
+  writer.u8(
+    CLIENT_MESSAGE |
+      (message.slow ? CLIENT_IS_SLOW : 0) |
+      (message.ready ? CLIENT_IS_READY : 0),
+  );
   writer.u32(message.page);
   writer.u32(message.run);
   writer.u32(message.sentAt >>> 0);
@@ -102,6 +122,9 @@ export const writeClientMessage = (
   }
 };
 
+const isClientMessage = (kind: number): boolean =>
+  (kind & ~(CLIENT_IS_SLOW | CLIENT_IS_READY)) === CLIENT_MESSAGE;
+
 /** Reads what a client sent; anything malformed throws a `RangeError` or `SyntaxError`. */
 export const readClientMessage = (
   bytes: Uint8Array,
@@ -110,8 +133,8 @@ export const readClientMessage = (
   if (bytes.byteLength > MAX_CLIENT_MESSAGE_BYTES)
     throw new RangeError("The message is too large.");
   const reader = new ByteReader(bytes);
-  if (reader.u8() !== CLIENT_MESSAGE)
-    throw new RangeError("Not a client's message.");
+  const kind = reader.u8();
+  if (!isClientMessage(kind)) throw new RangeError("Not a client's message.");
   const page = reader.u32();
   const run = reader.u32();
   const sentAt = reader.u32();
@@ -154,7 +177,26 @@ export const readClientMessage = (
       ...(reader.u8() === 1 && { payload: reader.json() }),
     });
   }
-  return { page, run, sentAt, lateMs, confirmed, steps, commands, answered };
+  return {
+    page,
+    run,
+    sentAt,
+    lateMs,
+    slow: (kind & CLIENT_IS_SLOW) !== 0,
+    ready: (kind & CLIENT_IS_READY) !== 0,
+    confirmed,
+    steps,
+    commands,
+    answered,
+  };
+};
+
+/** The run a client's message was meant for, whatever version of a game wrote it; null when it is none. */
+export const runMeant = (bytes: Uint8Array): number | null => {
+  const reader = new ByteReader(bytes);
+  if (bytes.byteLength < 9 || !isClientMessage(reader.u8())) return null;
+  reader.u32();
+  return reader.u32();
 };
 
 /** What comes with every snapshot besides the world. */
@@ -163,12 +205,14 @@ export interface SnapshotHeader {
   /** The snapshot this one is the difference from; 0 for none. */
   readonly baseline: number;
   readonly you: PlayerId;
+  /** See `Session.decidedBy`. */
+  readonly decidedBy: PlayerId | null;
   /** Drawn at random by each run of the authority: one restarted from a save begins anew. */
   readonly run: number;
-  /** Told, like the fingerprint, only with a snapshot that has no baseline. */
+  /** Told, like the language, only with a snapshot that has no baseline. */
   readonly seed: number;
-  /** See `fingerprintOf`: the client must be the same version of the game. */
-  readonly fingerprint: number;
+  /** See `languageOf`: a page of another version is told to reload. */
+  readonly language: number;
   /** The client's clock in its latest message, and the milliseconds since that arrived. */
   readonly echo: number;
   readonly heldMs: number;
@@ -202,7 +246,7 @@ export const writeSnapshotHeader = (
   writer.u32(header.run);
   if (header.baseline === 0) {
     writer.u32(header.seed);
-    writer.u32(header.fingerprint);
+    writer.u32(header.language);
   }
   writer.u32(header.echo);
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
@@ -215,6 +259,7 @@ export const writeSnapshotHeader = (
           Math.min(NO_SLACK - 1, Math.round(header.slack * SLACK_PARTS)),
         ),
   );
+  writer.u8(header.decidedBy ?? 0);
   writer.count(header.made);
   writer.count(header.answers.length);
   for (const { number, answer } of header.answers) {
@@ -238,11 +283,14 @@ export type AuthorityMessage =
       /** Stands where the world's difference begins. */
       readonly reader: ByteReader;
     }
-  | { readonly type: "broken"; readonly reason: string };
+  | { readonly type: "broken"; readonly reason: string }
+  /** Of another version of the game, so the rest cannot be read. */
+  | { readonly type: "outdated" };
 
 export const readAuthorityMessage = (
   bytes: Uint8Array,
   game: Game,
+  language: number,
 ): AuthorityMessage => {
   const reader = new ByteReader(bytes);
   const kind = reader.u8();
@@ -254,18 +302,21 @@ export const readAuthorityMessage = (
   const baseline = reader.u32();
   const you = reader.u8();
   const run = reader.u32();
+  const seed = baseline === 0 ? reader.u32() : 0;
+  if (baseline === 0 && reader.u32() !== language) return { type: "outdated" };
   const start = {
     tick,
     baseline,
     you,
     run,
-    seed: baseline === 0 ? reader.u32() : 0,
-    fingerprint: baseline === 0 ? reader.u32() : 0,
+    seed,
+    language,
     echo: reader.u32(),
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
   };
   const slack = reader.i16();
+  const decidedBy = reader.u8() || null;
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
     const number = reader.count();
@@ -294,6 +345,7 @@ export const readAuthorityMessage = (
     header: {
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
+      decidedBy,
       made,
       answers,
       happenings,

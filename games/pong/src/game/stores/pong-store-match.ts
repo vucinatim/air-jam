@@ -14,6 +14,7 @@ export const reduceRestartMatch = (
     matchPhase: "playing",
     matchSummary: null,
     matchStartedAtMs: nowMs,
+    serveCalledAtMs: nowMs,
   };
 };
 
@@ -22,6 +23,7 @@ export const reduceReturnToLobby = (state: PongState): Partial<PongState> => ({
   matchPhase: "lobby",
   matchSummary: null,
   matchStartedAtMs: null,
+  serveCalledAtMs: null,
   pointsToWin: state.pointsToWin,
 });
 
@@ -40,7 +42,7 @@ export const reduceScorePoint = (
   };
 
   if (nextScores[team] < state.pointsToWin) {
-    return { scores: nextScores };
+    return { scores: nextScores, serveCalledAtMs: nowMs };
   }
 
   const durationMs =
@@ -52,6 +54,7 @@ export const reduceScorePoint = (
     scores: nextScores,
     matchPhase: "ended",
     matchStartedAtMs: null,
+    serveCalledAtMs: null,
     matchSummary: {
       winner: team,
       finalScores: nextScores,

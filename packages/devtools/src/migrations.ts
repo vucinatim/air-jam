@@ -26,7 +26,10 @@ import {
   reconnectingFromPlayers,
 } from "./migrations/to-1.0/host-hooks.js";
 import { soundControlsInSettings } from "./migrations/to-1.0/sound-controls.js";
-import { storesArePlainObjects } from "./migrations/to-1.0/stores.js";
+import {
+  actionsReceivePlayers,
+  storesArePlainObjects,
+} from "./migrations/to-1.0/stores.js";
 import {
   inputLogVersion3,
   recordingAlwaysOn,
@@ -40,6 +43,7 @@ export const GAME_MIGRATIONS: readonly GameMigration[] = [
   sdkExportsMoved,
   gameDeclaredInCore,
   storesArePlainObjects,
+  actionsReceivePlayers,
   reconnectingFromPlayers,
   captureDrawsIntoCanvas,
   inputLogVersion3,

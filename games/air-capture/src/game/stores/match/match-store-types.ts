@@ -22,12 +22,16 @@ export interface MatchStateSnapshot {
   matchSummary: MatchSummary | null;
   /** Whole seconds left in the countdown, kept by the simulation on game time. */
   countdownSeconds: number | null;
+  /** Game time the countdown began. */
+  countdownStartedAtMs: number | null;
   /** Game time the current match started. */
   matchStartedAtMs: number | null;
+  /** Flags brought home, as the simulation counts them. */
+  scores: Record<TeamId, number>;
 }
 
 export interface MatchActionContext {
   actorId?: string;
-  connectedPlayerIds?: string[];
+  playerIds?: string[];
   role?: "host" | "controller";
 }

@@ -9,7 +9,11 @@ import { AIR_JAM_RUNTIME_CONTROL_KEY } from "../src/runtime/contracts/control";
 import { AirJamHostRuntime } from "../src/runtime/session-runtimes";
 
 vi.mock("../src/hooks/internal/use-host-runtime-api", () => ({
-  useHostRuntimeApi: () => ({ setObservationCapture: () => {} }),
+  useHostRuntimeApi: () => {
+    const state = useAirJamContext().store.getState();
+    if (state.run === 0) state.setRun(1);
+    return { setObservationCapture: () => {} };
+  },
 }));
 
 it("answers an agent request that is still pending when the game changes phase", async () => {

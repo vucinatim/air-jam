@@ -1,9 +1,11 @@
 import { sharedChance } from "./chance";
 import type { PlayerId } from "./fields";
-import type { Game } from "./game";
+import { requireSeats, type Game } from "./game";
 import { Match } from "./match";
 import { Authority, type Connection } from "./net/authority";
 import { Client } from "./net/client";
+import { HeldLine } from "./net/held";
+import type { Link } from "./net/link";
 import { PretendNetwork, type NetworkProfile } from "./net/pretend";
 import type { Bot, Session } from "./play";
 
@@ -55,20 +57,29 @@ export const pretendMatch = (
     network: profile,
     seed,
     framesPerSecond = 60,
+    decides = null,
   }: {
     bots: readonly (Bot | null)[];
     network: NetworkProfile;
     seed: number;
     framesPerSecond?: number;
+    /** Whose own machine decides the match, and whether their line is held back as the others' are. */
+    decides?: { player: PlayerId; fair: boolean } | null;
   },
 ): PretendMatch => {
+  requireSeats(game, bots.length);
   const network = new PretendNetwork(seed);
   const secret = seed.toString(16).padStart(64, "0");
-  const decide = (match: Match, run: number) =>
-    new Authority(match, run, (fault) => {
-      throw fault;
-    });
-  let authority = decide(new Match(game, { seed, secret }), 1);
+  const onFault = (fault: Error) => {
+    throw fault;
+  };
+  const decide = (deciding: Authority) => {
+    deciding.decidedBy = decides?.player ?? null;
+    return deciding;
+  };
+  let authority = decide(
+    new Authority(new Match(game, { seed, secret }), 1, onFault),
+  );
   const profileNow = () => match.network;
   let now = 0;
   const seats = bots.map((bot, index) => {
@@ -79,6 +90,7 @@ export const pretendMatch = (
     const drift = bot ? 1 + (random() - 0.5) * 2e-4 : 1;
     const clock = (at: number) => offset + at * drift;
     const client = new Client(game, id);
+    if (bot) client.ready();
     const seat = { id, bot, random, clock, client, down: 0, up: 0 };
     return Object.assign(seat, {
       nextFrame: bot
@@ -89,9 +101,34 @@ export const pretendMatch = (
       waiting: [] as Uint8Array[],
     });
   });
+  const held = new HeldLine();
+  const lineOf = (
+    { id }: (typeof seats)[number],
+    profile: () => NetworkProfile,
+    receive: (message: Uint8Array, at: number) => void,
+  ): Link =>
+    id === decides?.player
+      ? {
+          ordered: true,
+          congested: () => false,
+          send: (message) => held.hold(() => receive(message, now), now),
+        }
+      : network.link(profile, receive);
+  const othersTripMs = () =>
+    Math.max(
+      0,
+      ...seats
+        .filter(({ id }) => id !== decides?.player)
+        .map(({ id }) => authority.tripMs(id) ?? 0),
+    );
+  const deliver = () => {
+    network.advance(now);
+    if (decides?.fair) held.follow(othersTripMs(), now);
+    held.advance(now);
+  };
   const connect = (seat: (typeof seats)[number]) => {
     const { id, bot, client, clock } = seat;
-    const down = network.link(profileNow, (message, at) => {
+    const down = lineOf(seat, profileNow, (message, at) => {
       if (seat.connection !== connection) return;
       seat.down += message.byteLength;
       if (at < seat.frozenUntil) seat.waiting.push(message);
@@ -101,7 +138,8 @@ export const pretendMatch = (
       { id, name: bot ? `Bot ${id}` : "You" },
       down,
     );
-    const up = network.link(
+    const up = lineOf(
+      seat,
       () => match.upload ?? match.network,
       (message, at) => {
         seat.up += message.byteLength;
@@ -146,9 +184,7 @@ export const pretendMatch = (
     restart(saved = authority.save()) {
       seats.forEach(disconnect);
       runs += 1;
-      authority = Authority.resume(game, saved, runs, (fault) => {
-        throw fault;
-      });
+      authority = decide(Authority.resume(game, saved, runs, onFault));
       seats.forEach(connect);
     },
     play(seconds, watch) {
@@ -156,11 +192,12 @@ export const pretendMatch = (
       for (;;) {
         const next = Math.min(
           nextStep,
+          now + held.msToNext(now),
           ...seats.map(({ nextFrame }) => nextFrame),
         );
         if (next > end) break;
         now = next;
-        network.advance(now);
+        deliver();
         if (nextStep === now) {
           authority.advance(now);
           nextStep += stepMs;
@@ -177,7 +214,7 @@ export const pretendMatch = (
         }
       }
       now = end;
-      network.advance(now);
+      deliver();
     },
   };
   return match;
@@ -221,6 +258,9 @@ export const practiceOnline = (
       get run() {
         return client.run;
       },
+      get decidedBy() {
+        return client.decidedBy;
+      },
       get status() {
         return client.status;
       },
@@ -235,6 +275,7 @@ export const practiceOnline = (
         match.play(passed / 1000);
         client.frame(match.now);
       },
+      ready: () => client.ready(),
       control: (state) => client.control(state),
       send: (command, payload) => client.send(command, payload),
       on: (event, listener) => client.on(event, listener),

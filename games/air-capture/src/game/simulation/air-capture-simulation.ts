@@ -103,6 +103,7 @@ export const airCaptureSimulation = defineAirJamSimulation<
     return null;
   },
   stepMs: AIR_CAPTURE_STEP_MS,
+  // A match under way goes on with its score; ships and flags start at home.
   create: ({ random, settings }) => ({
     settings,
     physics: createArenaPhysics(AIR_CAPTURE_STEP_MS / 1000),
@@ -112,14 +113,16 @@ export const airCaptureSimulation = defineAirJamSimulation<
     rockets: new Map(),
     collectibles: new Map(),
     lastCollectibleSpawnAt: 0,
-    ctf: createInitialCaptureTheFlagState(generateRandomBasePositions(random)),
+    ctf: {
+      ...createInitialCaptureTheFlagState(generateRandomBasePositions(random)),
+      scores: { ...prototypeMatchStore.getState().scores },
+    },
     baseOccupants: emptyTeamSets(),
     flagContacts: emptyTeamSets(),
     jumpPadContacts: new Map(),
     jumpPadCooldownUntil: new Map(),
     roundId: 0,
     matchPhase: prototypeMatchStore.getState().matchPhase,
-    countdownStartedAt: null,
     roster: "",
     nextEntityId: 0,
   }),
@@ -152,7 +155,7 @@ export const airCaptureSimulation = defineAirJamSimulation<
     stepRockets(sim, delta, context.emit);
     stepArena(sim, context.random, context.emit);
     resolveDeathsAndRespawns(sim, context.emit);
-    decideMatch(sim, context.emit);
+    decideMatch(sim, context.now, context.emit);
   },
   // The arena lives in the simulation; agents read the same snapshot bots fly by.
   observe: (sim) => ({ ...readArena(sim), scores: { ...sim.ctf.scores } }),

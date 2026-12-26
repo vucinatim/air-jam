@@ -11,6 +11,7 @@ That stack works well only when state ownership is explicit.
 3. use narrow selectors when consuming Zustand state
 4. keep store writes intentional and coarse
 5. keep per-frame mutable values out of React state when React rendering is not needed
+6. keep the match itself (phase, scores, teams, deadlines in game time) in an Air Jam store, never only in the simulation or a module variable: a reloaded screen [goes on from the stores](/docs/how-it-works/host-system#one-room-one-run)
 
 These are framework-level rules about ownership and performance.
 They do not require one exact store or engine file layout.

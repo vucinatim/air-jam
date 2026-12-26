@@ -93,8 +93,8 @@
     {
       "path": "docs/airjam/generated/host-system.md",
       "kind": "docs-generated",
-      "size": 12102,
-      "sha256": "29d6e1e96c808f65103d799784d7c553013f29a2cf3f70c5a92bca45eaab7b71"
+      "size": 15869,
+      "sha256": "392be838a96100b61e06651b53cc69655ca4ecf473b7d313d1f35c5f92c19378"
     },
     {
       "path": "docs/airjam/generated/input-system.md",
@@ -111,14 +111,14 @@
     {
       "path": "docs/airjam/generated/migrating-legacy-games.md",
       "kind": "docs-generated",
-      "size": 35328,
-      "sha256": "ea576939b3a56cc4cc00bfa53db4e898dbf574f7e2a91a313f4ec670ec1bb575"
+      "size": 36099,
+      "sha256": "9f41e50967b39c281e527339328fd4e4d247912bb6615af599dfe6de575be9fc"
     },
     {
       "path": "docs/airjam/generated/networked-state.md",
       "kind": "docs-generated",
-      "size": 11418,
-      "sha256": "0d113eec8a42c51dcca262c81d5a8a32200c0f2c1a932dbb1c8de95477d46a2c"
+      "size": 11930,
+      "sha256": "5e9321e33e0beb9f0a1862e89f34438f1c1e93ab5ea3993bf8fd8b022490dea5"
     },
     {
       "path": "docs/airjam/generated/project-structure.md",
@@ -135,8 +135,8 @@
     {
       "path": "docs/airjam/generated/sdk-hooks.md",
       "kind": "docs-generated",
-      "size": 17214,
-      "sha256": "581c38d3262abf6aa91603789c32da8060f8772d2e5952293196d0be8f7573d1"
+      "size": 17612,
+      "sha256": "c63864c43da1af00aef33d502426f26245a319011a8914d36b88eeebb2efae36"
     },
     {
       "path": "docs/airjam/generated/settings.md",
@@ -147,8 +147,8 @@
     {
       "path": "docs/airjam/generated/state-and-rendering.md",
       "kind": "docs-generated",
-      "size": 4136,
-      "sha256": "d62521b4bab84c3292b780255b72ab559fcdd7652ef431909e71db72d7735bf0"
+      "size": 4390,
+      "sha256": "ba4721b22702d37b5489624ac83ce69011114a94a111874836017a4e8b55c590"
     },
     {
       "path": "docs/airjam/generated/supported-agents.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "5c5eb01759df303ff7e6b383eb6298c90aa9658b48325810b3ddcf866f51dc7e"
+  "contentDigest": "ff0c11b1dd8a25e29016db2293e1b0fa00cc518d06d8ce5a229aa1159c4babb6"
 }
