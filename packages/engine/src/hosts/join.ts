@@ -2,6 +2,7 @@ import type { Game } from "../game";
 import { Client, type ClientReport } from "../net/client";
 import type { Session } from "../play";
 import { closeCodes, type Hello } from "./hello";
+import { newKey } from "./key";
 import type { Line, Reach } from "./line";
 
 const FIRST_RETRY_MS = 250;
@@ -11,6 +12,7 @@ const FINAL_CODES: readonly number[] = [
   closeCodes.full,
   closeCodes.misbehaved,
   closeCodes.moved,
+  closeCodes.taken,
 ];
 
 /** Where a page plays: whom it reaches, and as whom. */
@@ -30,11 +32,8 @@ export interface OnlineSession extends Session {
   leave(): void;
 }
 
-/** A key nobody else can guess, to keep for as long as the seat should be found again. */
-export const newSeatKey = (): string =>
-  [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+/** To keep for as long as the seat should be found again. */
+export const newSeatKey = newKey;
 
 /**
  * Joins the match decided at a place, and joins it again whenever the
@@ -50,6 +49,12 @@ export const joinMatch = (
   let line: Line | null = null;
   let retryMs = FIRST_RETRY_MS;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  const givingUp = new AbortController();
+  const finish = () => {
+    clearTimeout(retry);
+    givingUp.abort();
+    line?.close();
+  };
 
   const comeAgain = () => {
     if (client.hasEnded) return;
@@ -57,21 +62,25 @@ export const joinMatch = (
     retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
   };
   const come = () => {
-    void reach({
-      received: (message) => {
-        retryMs = FIRST_RETRY_MS;
-        client.receive(message, performance.now());
-        // A page that can only be reloaded would keep a seat from somebody.
-        if (client.hasEnded) line?.close();
+    void reach(
+      {
+        received: (message) => {
+          retryMs = FIRST_RETRY_MS;
+          client.receive(message, performance.now());
+          // A page that can only be reloaded would keep a seat from somebody.
+          if (client.hasEnded) finish();
+        },
+        waiting: () => client.wait(),
+        closed: (code, reason) => {
+          line = null;
+          client.connect(null);
+          if (FINAL_CODES.includes(code))
+            client.end({ phase: "refused", reason });
+          else comeAgain();
+        },
       },
-      closed: (code, reason) => {
-        line = null;
-        client.connect(null);
-        if (FINAL_CODES.includes(code))
-          client.end({ phase: "refused", reason });
-        else comeAgain();
-      },
-    }).then((opened) => {
+      givingUp.signal,
+    ).then((opened) => {
       if (client.hasEnded) return opened.close();
       line = opened;
       opened.send(JSON.stringify({ seat, name } satisfies Hello));
@@ -105,9 +114,8 @@ export const joinMatch = (
     on: (event, listener) => client.on(event, listener),
     leave() {
       client.end({ phase: "left" });
-      clearTimeout(retry);
       if (inPage) document.removeEventListener("visibilitychange", noticeLooks);
-      line?.close();
+      finish();
     },
   };
 };

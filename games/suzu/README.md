@@ -8,13 +8,16 @@ connection would show as a broken groove.
 
 ```bash
 pnpm --filter suzu dev      # http://localhost:4870
-pnpm --filter suzu serve    # decides the matches of ?friend, one for each room
+pnpm --filter suzu serve    # decides the matches of ?friend and introduces the players of ?direct
 pnpm --filter suzu feel     # plays bots over pretend networks and finds jumps
 ```
 
 - `?` fights the bot over a line you can spoil with Connection.
 - `?friend` makes a room and puts it in the address, which is the invitation for the
   other player; `?alone` leaves you with the bell and the sand.
+- `?direct` makes one whose match is decided by the browser of whoever invited, and
+  played directly between the two machines; `&fair=no` leaves that player the head
+  start they have by it.
 - `patience=old` beside either waits longer for late deliveries, as Suzu did at first,
   to feel the difference: `?friend&patience=old`.
 - `?watch` lets a bot play your seat, and `?webgl` draws without WebGPU.

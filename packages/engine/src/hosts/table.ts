@@ -4,6 +4,7 @@ import { Match } from "../match";
 import { Authority, type Connection } from "../net/authority";
 import { fromBase64, OtherVersion, toBase64 } from "../saved";
 import type { GameFault } from "../step";
+import { Allowance } from "./allowance";
 import { closeCodes, helloSchema } from "./hello";
 
 /** Long enough for a good connection's 30 messages a second and its bursts. */
@@ -36,6 +37,8 @@ export interface TableSocket {
 }
 
 export interface SeatedSocket {
+  /** Whose seat it is, once they have said who they are. */
+  readonly player: PlayerId | null;
   receive(message: string | Uint8Array, now: number): void;
   closed(now: number): void;
 }
@@ -45,7 +48,7 @@ interface Guest {
   connection: Connection | null;
   player: PlayerId | null;
   heardAt: number;
-  allowance: number;
+  readonly allowance: Allowance;
   readonly gone: (now: number) => void;
 }
 
@@ -135,19 +138,17 @@ export class MatchTable {
       connection: null,
       player: null,
       heardAt: now,
-      allowance: MESSAGES_AT_ONCE,
+      allowance: new Allowance(MESSAGES_A_SECOND, MESSAGES_AT_ONCE, now),
     };
     this.guests.add(guest);
     return {
+      get player() {
+        return guest.player;
+      },
       receive: (message, at) => {
-        guest.allowance =
-          Math.min(
-            MESSAGES_AT_ONCE,
-            guest.allowance + ((at - guest.heardAt) * MESSAGES_A_SECOND) / 1000,
-          ) - 1;
         guest.heardAt = at;
         try {
-          if (guest.allowance < 0) throw new Error("Too many messages.");
+          if (!guest.allowance.take(at)) throw new Error("Too many messages.");
           if (typeof message === "string") this.greet(guest, message);
           else if (guest.connection) guest.connection.receive(message, at);
           else throw new Error("A greeting comes first.");

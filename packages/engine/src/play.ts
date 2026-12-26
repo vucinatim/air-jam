@@ -17,6 +17,8 @@ import { World, type Player, type ReadWorld } from "./world";
 export type SessionStatus =
   /** Waiting to hear from the match for the first time. */
   | { readonly phase: "joining" }
+  /** The player whose own page decides the match is not there, or not there yet. */
+  | { readonly phase: "waiting" }
   | { readonly phase: "playing" }
   /** The connection is lost and being made again; the last picture stays. */
   | { readonly phase: "reconnecting" }
