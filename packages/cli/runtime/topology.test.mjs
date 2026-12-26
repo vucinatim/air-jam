@@ -1,5 +1,6 @@
 import { registerLiveDevTopology } from "@air-jam/devtools/live-dev";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,7 @@ test("topology uses the running stack's ports instead of the game's env files", 
     backendOrigin: "http://127.0.0.1:43400",
   });
   const cleanup = registerLiveDevTopology({
+    id: randomUUID(),
     cwd,
     port: 53417,
     serializedTopology: JSON.stringify(host),

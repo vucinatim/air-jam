@@ -609,20 +609,23 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
   /** Every phone knows its room's code and instance; without the host's key they must not make it the screen. */
   "wrong-host-key": async ({ fleet }) => {
     const room = await openRoom(fleet, { phones: 1 });
+    const claim = (name: string, key: string) => {
+      const device = fleet.device(name);
+      device.send({
+        type: "host",
+        link: fleet.link,
+        key,
+        code: room.code,
+        instance: room.instance,
+        seats: 2,
+        statesPerSecond: 0,
+        heartbeat: true,
+      });
+      return device;
+    };
     const triedAt = sharedNow();
-    const impostor = fleet.device("host with a wrong key");
-    impostor.send({
-      type: "host",
-      link: fleet.link,
-      key: createRoomKey(),
-      code: room.code,
-      instance: room.instance,
-      seats: 2,
-      statesPerSecond: 0,
-      heartbeat: true,
-    });
     await requireRefusal(
-      impostor,
+      claim("host with a wrong key", createRoomKey()),
       "unauthorised",
       "A host with a wrong key took the room.",
     );
@@ -633,6 +636,11 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
         .some((event) => event.status.phase !== "open")
     )
       throw new ScenarioFailure("The wrong key cost the real host its link.");
+    // The same claim with the right key must succeed, or something else than the key was refused.
+    await firstOpen(
+      claim("host with the right key", room.hostKey),
+      "taking back the room with the right key",
+    );
     return {};
   },
 
@@ -685,8 +693,10 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
       statesPerSecond: 20,
       hands: true,
     });
-    const requireOwnHand = async ({ device, seat }: Phone, from: number) => {
-      const last = await stateAfter(room.host, device, from);
+    const requireOwnHand = (
+      { device, seat }: Phone,
+      last: { tick: number; hands?: Record<string, string> },
+    ) => {
       const others = device
         .since("state")
         .flatMap(({ hands }) => Object.keys(hands ?? {}))
@@ -700,13 +710,25 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
           `${device.name} did not get its own private entry.`,
         );
     };
-    await wait(500);
+    const seen = (phone: Phone) =>
+      phone.device.until(
+        (event) => (event.type === "state" ? event : undefined),
+        "seeing the published state",
+        OPEN_DEADLINE_MS,
+      );
+    await Promise.all(room.phones.map(seen));
+    // While the host is frozen nothing new is published, so only the welcome can bring state.
+    room.host.freeze();
     const late = await joinPhone(fleet, "late phone", room, {
       inputsPerSecond: 0,
     });
+    requireOwnHand(late, await seen(late));
+    room.host.thaw();
     const from = sharedNow();
     await Promise.all(
-      [...room.phones, late].map((phone) => requireOwnHand(phone, from)),
+      [...room.phones, late].map(async (phone) =>
+        requireOwnHand(phone, await stateAfter(room.host, phone.device, from)),
+      ),
     );
     return {};
   },

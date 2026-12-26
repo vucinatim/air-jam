@@ -37,10 +37,10 @@ import {
 } from "./helper-scripts.js";
 import { assertProcessScopesConfirmed } from "./managed-process-scope.js";
 import {
+  mayStillRun,
   numberInUse,
   recordedProcessSchema,
   recordProcess,
-  runningProcesses,
 } from "./recorded-processes.js";
 
 const stateSchema = z
@@ -270,7 +270,7 @@ export async function stopGameSessionBroker(projectDir: string) {
         request: { operation: "shutdown" },
       });
     const ownerRuns = state.process
-      ? runningProcesses([state.process], { startedByUs: true }).length > 0
+      ? mayStillRun(state.process)
       : numberInUse(state.pid);
     if (!ownerRuns) {
       const current = await readGameSessionBrokerState(projectDir);

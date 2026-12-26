@@ -6,9 +6,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { z } from "zod";
-import { readPortListeners, type OwnProcesses } from "./project-ports.js";
+import { readPortListeners } from "./project-ports.js";
 import {
   processTree,
   recordedProcessSchema,
@@ -20,6 +22,7 @@ export { assertPortsFree, readListenerCommands } from "./project-ports.js";
 
 const portSchema = z.number().int().positive();
 const gameSchema = z.object({
+  id: z.uuid(),
   process: recordedProcessSchema,
   port: portSchema.nullable(),
   topology: z
@@ -58,12 +61,17 @@ export const writeDevRecord = (file: string, record: unknown): string => {
   return contents;
 };
 
-/** The game this process serves; returns the call that removes the record. */
+/** Where our dev server answers with the id of its own record. */
+export const GAME_ID_PATH = "/__airjam/game-id";
+
+/** The game this process serves, which must answer at `GAME_ID_PATH` with this id; returns the call that removes the record. */
 export const registerLiveDevTopology = ({
+  id,
   cwd,
   port,
   serializedTopology,
 }: {
+  id: string;
   cwd: string;
   port: number | null;
   serializedTopology: string;
@@ -72,6 +80,7 @@ export const registerLiveDevTopology = ({
   const contents = writeDevRecord(
     file,
     gameSchema.parse({
+      id,
       process: recordProcess(process.pid),
       port,
       topology: JSON.parse(serializedTopology),
@@ -86,13 +95,51 @@ export const registerLiveDevTopology = ({
   };
 };
 
-/** The game running from this folder, if there is one. */
+/** The game process recorded in this folder while it runs. Whether it still answers is `servesGame`'s question. */
 export const readLiveDevTopology = (folder: string) => {
   const record = readDevRecord(gamePath(folder), gameSchema);
   return record && runningProcesses([record.process]).length > 0
     ? record
     : null;
 };
+
+export type LiveGame = NonNullable<ReturnType<typeof readLiveDevTopology>>;
+
+const ANSWER_LIMIT = 1_000;
+
+/** What answers at an address: its status and the start of its text, or null. */
+export const readAnswer = (
+  url: string | URL,
+): Promise<{ status: number; text: string } | null> =>
+  new Promise((resolve) => {
+    const address = new URL(url);
+    const client = address.protocol === "https:" ? https : http;
+    const request = client.get(
+      address,
+      // A local certificate is self-signed; what the address answers is what counts.
+      { rejectUnauthorized: false, timeout: 2_500 },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          if (text.length < ANSWER_LIMIT) text += chunk;
+        });
+        response.on("end", () =>
+          resolve({ status: response.statusCode ?? 500, text }),
+        );
+        response.on("error", () => resolve(null));
+      },
+    );
+    request.on("timeout", () => request.destroy());
+    request.on("error", () => resolve(null));
+  });
+
+/** Whether this very game answers at this address, through any proxy or tunnel. */
+export const servesGame = async (
+  game: LiveGame,
+  url: string,
+): Promise<boolean> =>
+  (await readAnswer(new URL(GAME_ID_PATH, url)))?.text === game.id;
 
 /** Remembers the room server this folder started, wrapper processes included. */
 export const recordRoomServer = ({
@@ -133,10 +180,8 @@ export const readFolderProcesses = (folder: string) => {
   };
 };
 
-export const readOwnProcesses = (folder: string): OwnProcesses => {
-  const { processes, ports } = readFolderProcesses(folder);
-  return { pids: processes.map(({ processId }) => processId), ports };
-};
+export const readOwnPids = (folder: string): number[] =>
+  readFolderProcesses(folder).processes.map(({ processId }) => processId);
 
 /** True when the room server on this port is the one this folder started. */
 export const ownsRoomServer = async (
@@ -145,9 +190,9 @@ export const ownsRoomServer = async (
 ): Promise<boolean> => {
   const server = readRoomServer(folder);
   if (server?.port !== port) return false;
-  const listeners = await readPortListeners([port], {
-    pids: server.processes.map(({ processId }) => processId),
-    ports: [port],
-  });
+  const listeners = await readPortListeners(
+    [port],
+    server.processes.map(({ processId }) => processId),
+  );
   return listeners.length > 0 && listeners.every(({ ours }) => ours);
 };

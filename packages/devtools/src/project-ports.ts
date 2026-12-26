@@ -1,18 +1,15 @@
-import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { runCommandResult } from "./commands.js";
-import { processTable } from "./process-scope.js";
+import { linuxProcessIds, processTable } from "./process-scope.js";
 import type { AirJamPortHolder } from "./types.js";
 
 export type { AirJamPortHolder } from "./types.js";
 
-/** What a project's live records prove: processes, and the ports they were recorded with. */
-export type OwnProcesses = { pids: number[]; ports: number[] };
-/** What proves who holds a port: the process number, or null where the system tells none. */
+/** Who holds a port: the process number, or null where the system tells none, which proves nothing. */
 export type PortListener = Pick<AirJamPortHolder, "pid" | "ports" | "ours">;
-const NOTHING_OWN: OwnProcesses = { pids: [], ports: [] };
 
 const PORT_DEFAULTS = { VITE_PORT: 5173, AIR_JAM_SERVER_PORT: 4000 } as const;
 type PortVariable = keyof typeof PORT_DEFAULTS;
@@ -94,45 +91,85 @@ const readLsof = (args: string[]): string[] => {
   return stdout.split(/\r?\n/);
 };
 
-const listListeners = (ports: number[]): Map<number, Set<number>> => {
-  const listeners = new Map<number, Set<number>>();
-  if (ports.length === 0) return listeners;
+/** What `/proc` tells, or null: a process may have ended or belong to another user. */
+const ask = <Answer>(read: () => Answer): Answer | null => {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+};
+
+const readLink = (file: string) => ask(() => readlinkSync(file));
+
+const listOpenFiles = (pid: number): string[] => {
+  const folder = `/proc/${pid}/fd`;
+  return (ask(() => readdirSync(folder)) ?? []).flatMap(
+    (name) => readLink(path.join(folder, name)) ?? [],
+  );
+};
+
+const LINUX_LISTENING = "0A";
+
+const readLinuxListeners = (ports: number[]): Array<[number, number]> => {
+  const sockets = new Map<string, number>();
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    if (!existsSync(file)) continue;
+    for (const line of readFileSync(file, "utf8").trim().split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      const port = Number.parseInt(fields[1].split(":")[1], 16);
+      if (fields[3] === LINUX_LISTENING && ports.includes(port))
+        sockets.set(`socket:[${fields[9]}]`, port);
+    }
+  }
+  if (sockets.size === 0) return [];
+  return linuxProcessIds().flatMap((pid) =>
+    listOpenFiles(pid).flatMap((file): Array<[number, number]> => {
+      const port = sockets.get(file);
+      return port === undefined ? [] : [[pid, port]];
+    }),
+  );
+};
+
+const readLsofListeners = (ports: number[]): Array<[number, number]> => {
   let pid = 0;
-  for (const line of readLsof([
+  return readLsof([
     ...ports.map((port) => `-iTCP:${port}`),
     "-sTCP:LISTEN",
     "-Fpn",
-  ])) {
+  ]).flatMap((line): Array<[number, number]> => {
     if (line.startsWith("p")) pid = Number(line.slice(1));
     const port = Number(/^n.*:(\d+)$/.exec(line)?.[1]);
-    if (pid > 0 && ports.includes(port))
-      listeners.set(pid, (listeners.get(pid) ?? new Set()).add(port));
-  }
+    return pid > 0 && ports.includes(port) ? [[pid, port]] : [];
+  });
+};
+
+const listListeners = (ports: number[]): Map<number, Set<number>> => {
+  const listeners = new Map<number, Set<number>>();
+  if (ports.length === 0) return listeners;
+  for (const [pid, port] of process.platform === "linux"
+    ? readLinuxListeners(ports)
+    : readLsofListeners(ports))
+    listeners.set(pid, (listeners.get(pid) ?? new Set()).add(port));
   return listeners;
 };
 
-const readFolders = (pids: number[]): Map<number, string> => {
-  const folders = new Map<number, string>();
-  if (pids.length === 0) return folders;
-  let pid = 0;
-  for (const line of readLsof(["-a", "-p", pids.join(","), "-dcwd", "-Fn"])) {
-    if (line.startsWith("p")) pid = Number(line.slice(1));
-    if (line.startsWith("n/")) folders.set(pid, line.slice(1));
-  }
-  return folders;
-};
+const readFolder = (pid: number): string | null =>
+  process.platform === "linux"
+    ? readLink(`/proc/${pid}/cwd`)
+    : (readLsof(["-a", "-p", String(pid), "-dcwd", "-Fn"])
+        .find((line) => line.startsWith("n/"))
+        ?.slice(1) ?? null);
 
 /** The program's name alone: a command line may carry a password or a token. */
 const readProgram = (pid: number): string | null => {
   if (process.platform === "win32") return null;
-  if (process.platform === "linux")
-    try {
-      return path.basename(
-        readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ""),
-      );
-    } catch {
-      // Another user's process hides its file; ps still gives its short name.
-    }
+  if (process.platform === "linux") {
+    const file = readLink(`/proc/${pid}/exe`);
+    if (file) return path.basename(file.replace(/ \(deleted\)$/, ""));
+    // Another user's process hides its file and still tells its short name.
+    return ask(() => readFileSync(`/proc/${pid}/comm`, "utf8").trim());
+  }
   const { stdout } = runCommandResult({
     command: "ps",
     args: ["-p", String(pid), "-o", "comm="],
@@ -154,50 +191,42 @@ export const readListenerCommands = (port: number): string[] => {
 /** Adds the program and folder a person needs to recognise each process. */
 export const describeListeners = (
   listeners: PortListener[],
-): AirJamPortHolder[] => {
-  const folders = readFolders(
-    listeners.flatMap(({ pid }) => (pid === null ? [] : [pid])),
-  );
-  return listeners.map(({ pid, ports, ours }) => ({
+): AirJamPortHolder[] =>
+  listeners.map(({ pid, ports, ours }) => ({
     pid,
     ports,
     program: pid === null ? null : readProgram(pid),
-    folder: pid === null ? null : (folders.get(pid) ?? null),
+    folder: pid === null ? null : readFolder(pid),
     ours,
   }));
-};
 
 const findListeners = async (
   ports: number[],
-  own: OwnProcesses,
+  ownPids: number[],
   isHeld: (port: number) => boolean | Promise<boolean>,
 ): Promise<PortListener[]> => {
   const listeners: PortListener[] = [...listListeners(ports)].map(
     ([pid, held]) => ({
       pid,
       ports: [...held].sort((left, right) => left - right),
-      ours: own.pids.includes(pid),
+      ours: ownPids.includes(pid),
     }),
   );
   const named = new Set(listeners.flatMap((listener) => listener.ports));
   for (const port of ports)
     if (!named.has(port) && (await isHeld(port)))
-      listeners.push({
-        pid: null,
-        ports: [port],
-        ours: own.ports.includes(port),
-      });
+      listeners.push({ pid: null, ports: [port], ours: false });
   return listeners;
 };
 
 /** Who listens on these ports now. Looks only, so a server that is starting is not disturbed. */
 export const readPortListeners = (
   ports: number[],
-  own: OwnProcesses = NOTHING_OWN,
+  ownPids: number[] = [],
 ): Promise<PortListener[]> =>
   findListeners(
     ports,
-    own,
+    ownPids,
     async (port) =>
       (await answers(port, "127.0.0.1")) || (await answers(port, "::1")),
   );
@@ -205,9 +234,9 @@ export const readPortListeners = (
 /** The same, named for a person to read. */
 export const readPortHolders = async (
   ports: number[],
-  own?: OwnProcesses,
+  ownPids?: number[],
 ): Promise<AirJamPortHolder[]> =>
-  describeListeners(await readPortListeners(ports, own));
+  describeListeners(await readPortListeners(ports, ownPids));
 
 const findFreePort = async (from: number, except = 0): Promise<number> => {
   for (let port = from; port < 65_536; port += 1)
@@ -284,19 +313,19 @@ export const explainPortHolders = async ({
 export const assertPortsFree = async ({
   folder,
   ports,
-  own = NOTHING_OWN,
+  ownPids,
   env,
 }: {
   folder: string;
   ports: number[];
-  own?: OwnProcesses;
+  ownPids?: number[];
   env?: NodeJS.ProcessEnv;
 }): Promise<void> => {
   const taken: number[] = [];
   for (const port of ports) if (!(await isPortFree(port))) taken.push(port);
   if (taken.length === 0) return;
   const holders = describeListeners(
-    await findListeners(taken, own, () => true),
+    await findListeners(taken, ownPids ?? [], () => true),
   );
   throw new Error(
     `Nothing was started.\n${await explainPortHolders({ folder, holders, env })}`,

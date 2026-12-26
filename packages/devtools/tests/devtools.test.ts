@@ -10,6 +10,7 @@ import {
 import { loadServerEnv } from "@air-jam/server";
 import { createRoomServer } from "@air-jam/server/room-server";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -25,12 +26,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   getDevStatus,
+  getRunningTopology,
   getTopology,
   resetLocalDev,
   startDev,
   stopDev,
 } from "../dist/dev.js";
-import { registerLiveDevTopology } from "../dist/live-dev.js";
+import { GAME_ID_PATH, registerLiveDevTopology } from "../dist/live-dev.js";
 import { listVisualScenarios } from "../dist/visual.js";
 import { detectProjectContext, inspectProject } from "../src/context.js";
 import {
@@ -1070,10 +1072,16 @@ if (command === "topology") {
     }
   }, 30_000);
 
-  it("joins its own game that was started by hand", async () => {
+  it("joins its own game that was started by hand, only while that game answers", async () => {
     const { root, port } = await createStandaloneDevFixture();
     const origin = `http://127.0.0.1:${port}`;
+    const id = randomUUID();
+    let answeredId = id;
+    const game = createServer((request, response) =>
+      response.end(request.url === GAME_ID_PATH ? answeredId : "ready"),
+    ).listen(port, "127.0.0.1");
     const forget = registerLiveDevTopology({
+      id,
       cwd: root,
       port,
       serializedTopology: JSON.stringify({
@@ -1093,7 +1101,16 @@ if (command === "topology") {
         process: null,
         reusedExistingProcess: true,
       });
+
+      answeredId = randomUUID();
+      await expect(getRunningTopology({ cwd: root })).rejects.toThrow(
+        "does not answer",
+      );
+      game.close();
+      game.closeAllConnections();
+      await expect(startDev({ cwd: root })).rejects.toThrow("does not answer");
     } finally {
+      game.close();
       forget();
     }
   }, 30_000);

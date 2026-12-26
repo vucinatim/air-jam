@@ -3,8 +3,9 @@ import {
   ownsRoomServer,
   readListenerCommands,
   readLiveDevTopology,
-  readOwnProcesses,
+  readOwnPids,
   recordRoomServer,
+  servesGame,
 } from "@air-jam/devtools/live-dev";
 import { resolvePnpmExecutable } from "@air-jam/devtools/package-manager";
 import crossSpawn from "cross-spawn";
@@ -247,8 +248,10 @@ export const runGameDevCli = async ({
   const viteGamePort = previewProxyTarget ?? publicGamePort;
   const borrowsServer =
     !args.webOnly && (await ownsRoomServer(cwd, serverPort));
+  const runningGame = args.allowExistingGame ? readLiveDevTopology(cwd) : null;
   const keepsGame =
-    args.allowExistingGame && readLiveDevTopology(cwd)?.port === viteGamePort;
+    runningGame?.port === viteGamePort &&
+    (await servesGame(runningGame, runningGame.topology.appOrigin));
   const startsServer = !args.webOnly && !borrowsServer;
   const startsGame = !args.serverOnly && !keepsGame;
   await assertPortsFree({
@@ -257,7 +260,7 @@ export const runGameDevCli = async ({
       ...(startsGame ? [viteGamePort] : []),
       ...(startsServer ? [serverPort] : []),
     ],
-    own: readOwnProcesses(cwd),
+    ownPids: readOwnPids(cwd),
     env: shellEnv,
   });
   if (borrowsServer)

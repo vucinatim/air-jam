@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, readlinkSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
@@ -74,12 +74,18 @@ export function processScopeNamespace() {
       : `darwin:${execFileSync("sysctl", ["-n", "kern.boottime"], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim()}`);
 }
 
-/** Clock ticks since boot, or null once the process has ended. */
-function linuxStart(processId: number) {
+/** What Linux tells about a process, its start in clock ticks since boot; null once it has ended. */
+function linuxProcess(processId: number) {
   try {
     const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return { state: fields[0], started: `linux:${fields[19]}` };
+    return {
+      processId,
+      state: fields[0],
+      parentProcessId: Number(fields[1]),
+      groupId: Number(fields[2]),
+      started: `linux:${fields[19]}`,
+    };
   } catch (error) {
     if (
       ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")
@@ -87,6 +93,30 @@ function linuxStart(processId: number) {
       return null;
     throw error;
   }
+}
+
+/** The numbers of all processes Linux shows us. */
+export const linuxProcessIds = (): number[] =>
+  readdirSync("/proc").map(Number).filter(Number.isInteger);
+
+function linuxProcessTable(): ProcessRow[] {
+  return linuxProcessIds().flatMap((processId) => {
+    try {
+      const command = readFileSync(`/proc/${processId}/cmdline`, "utf8");
+      const current = linuxProcess(processId);
+      return current && current.groupId > 0
+        ? [{ ...current, command: command.replaceAll("\0", " ").trim() }]
+        : [];
+    } catch (error) {
+      if (
+        ["ENOENT", "ESRCH"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        return [];
+      throw error;
+    }
+  });
 }
 
 function windowsStart(processId: number) {
@@ -109,6 +139,7 @@ export function processTable(): ProcessRow[] {
     throw new Error(
       "Process scope verification requires a POSIX process table.",
     );
+  if (process.platform === "linux") return linuxProcessTable();
   const source = execFileSync(
     "ps",
     ["-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,stat=,command="],
@@ -130,19 +161,12 @@ export function processTable(): ProcessRow[] {
       return [];
     }
     if (Number(match[3]) === 0) return [];
-    const processId = Number(match[1]);
-    let started = match[4];
-    if (process.platform === "linux") {
-      const current = linuxStart(processId);
-      if (!current) return [];
-      started = current.started;
-    }
     return [
       processRowSchema.parse({
-        processId,
+        processId: Number(match[1]),
         parentProcessId: Number(match[2]),
         groupId: Number(match[3]),
-        started,
+        started: match[4],
         state: match[5],
         command: match[6],
       }),
@@ -152,7 +176,7 @@ export function processTable(): ProcessRow[] {
 /** Which process holds this number now; null when it has ended or cannot be told. */
 export function processIdentity(processId: number) {
   if (process.platform === "linux") {
-    const current = linuxStart(processId);
+    const current = linuxProcess(processId);
     return current && current.state !== "Z"
       ? { processId, started: current.started }
       : null;

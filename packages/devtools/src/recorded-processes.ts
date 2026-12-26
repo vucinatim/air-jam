@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -68,21 +68,25 @@ export const numberInUse = (processId: number) => {
   }
 };
 
-/** The recorded processes that still run; a number that changed hands is not one of them. */
+/** What became of a recorded process; "unknown" where Windows did not tell a start time. */
+const lookUp = (record: RecordedProcess): "running" | "ended" | "unknown" => {
+  if (record.boot !== currentBoot() || !numberInUse(record.processId))
+    return "ended";
+  const started = processIdentity(record.processId)?.started ?? null;
+  if (record.started !== null && started !== null)
+    return record.started === started ? "running" : "ended";
+  return process.platform === "win32" ? "unknown" : "ended";
+};
+
+/** The recorded processes proven to still run; a number that changed hands is not one of them. */
 export const runningProcesses = (
   records: RecordedProcess[],
-  { startedByUs = false }: { startedByUs?: boolean } = {},
-): RecordedProcess[] => {
-  const boot = currentBoot();
-  return records.filter((record) => {
-    if (record.boot !== boot || !numberInUse(record.processId)) return false;
-    const started = processIdentity(record.processId)?.started ?? null;
-    if (record.started !== null && started !== null)
-      return record.started === started;
-    // Where Windows tells no start time, only what we started ourselves counts as ours.
-    return process.platform === "win32" && startedByUs;
-  });
-};
+): RecordedProcess[] =>
+  records.filter((record) => lookUp(record) === "running");
+
+/** Not proven to have ended: enough to keep its record, never enough to stop it. */
+export const mayStillRun = (record: RecordedProcess): boolean =>
+  lookUp(record) !== "ended";
 
 const signal = (processId: number, kind: NodeJS.Signals) => {
   try {
@@ -97,23 +101,36 @@ const waitForEnd = async (
   timeoutMs: number,
 ): Promise<RecordedProcess[]> => {
   const deadline = Date.now() + timeoutMs;
-  let running = runningProcesses(records, { startedByUs: true });
+  let running = records.filter(mayStillRun);
   while (running.length > 0 && Date.now() < deadline) {
     await delay(100);
-    running = runningProcesses(running, { startedByUs: true });
+    running = running.filter(mayStillRun);
   }
   return running;
 };
 
-/** Ends recorded processes. A leader we started detached takes its whole group with it. */
+/** While we hold a child that has not exited, its number cannot belong to anybody else. */
+const isHeld = (child: ChildProcess | undefined) =>
+  child !== undefined && child.exitCode === null && child.signalCode === null;
+
+/**
+ * Ends recorded processes and fails, naming them, when one cannot be proven ours or does not end.
+ * A leader we started detached takes its whole group with it.
+ */
 export const stopProcesses = async (
   records: RecordedProcess[],
   leader?: RecordedProcess,
+  leaderChild?: ChildProcess,
 ): Promise<void> => {
-  const running = [
-    ...runningProcesses(records),
-    ...(leader ? runningProcesses([leader], { startedByUs: true }) : []),
-  ];
+  const all = [...records, ...(leader ? [leader] : [])];
+  const running = all.filter(
+    (record) =>
+      lookUp(record) === "running" ||
+      (record === leader && isHeld(leaderChild)),
+  );
+  const unproven = all.filter(
+    (record) => !running.includes(record) && lookUp(record) === "unknown",
+  );
   const leads = running.some((record) => record === leader);
   let remaining: RecordedProcess[];
   if (process.platform === "win32") {
@@ -138,5 +155,9 @@ export const stopProcesses = async (
   if (remaining.length > 0)
     throw new Error(
       `Air Jam dev process ${remaining.map(({ processId }) => processId).join(", ")} did not end.`,
+    );
+  if (unproven.length > 0)
+    throw new Error(
+      `Process ${unproven.map(({ processId }) => processId).join(", ")} may be this project's, but this system did not say when it started, so Air Jam left it running. Look at it, and end it yourself if it is yours.`,
     );
 };

@@ -113,8 +113,8 @@ What a cancel does depends on when it arrives:
   nothing becomes public. A running build cannot be interrupted, so there the
   cancel takes effect when the build ends. A draft or generation that already
   exists on the platform stays.
-- After the publish request is sent, it cannot be called back. The tool waits
-  for the answer, and the game goes live.
+- After the publish request is sent, it cannot be called back. It can still
+  take effect, or the platform may refuse it. Only the release itself tells.
 
 So after a cancelled or timed-out call, find the release with
 `airjam.release_list`, look at it with `airjam.release_inspect`, and go on from

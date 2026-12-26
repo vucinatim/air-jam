@@ -50,16 +50,12 @@ export const runWorkspaceStandaloneDevCommand = async ({
     boundary: "repo.standalone-dev",
   });
   const { AIR_JAM_SERVER_PORT: serverPort, VITE_PORT: gamePort } = runtimeEnv;
-  const { assertPortsFree, readOwnProcesses, recordRoomServer } =
+  const { assertPortsFree, readOwnPids, recordRoomServer } =
     await import("@air-jam/devtools/live-dev");
-  const own = [rootDir, activeGame.dir].map(readOwnProcesses);
   await assertPortsFree({
     folder: rootDir,
     ports: [gamePort, serverPort],
-    own: {
-      pids: own.flatMap(({ pids }) => pids),
-      ports: own.flatMap(({ ports }) => ports),
-    },
+    ownPids: [rootDir, activeGame.dir].flatMap(readOwnPids),
     env: shellEnv,
   });
   const processGroup = createWorkspaceProcessGroup({ rootDir });

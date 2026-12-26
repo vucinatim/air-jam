@@ -91,7 +91,7 @@ Publishing is the one step other people see, so check instead of guessing:
 
 1. call `airjam.release_submit` without `waitForProcessing` or `publish`, follow the release with `airjam.release_inspect`, and call `airjam.release_publish` once it is `ready`
 2. use `waitForProcessing` or `publish` on the submit only when your client waits for minutes; many cancel a call by themselves after 60 seconds
-3. a cancelled or timed-out call returns nothing: nothing more is uploaded or published, unless the publish request was already sent, and then the game still goes live
+3. a cancelled or timed-out call returns nothing: nothing more is uploaded or published, unless the publish request was already sent: that can still take effect, or the platform may refuse it
 4. after such a call, find the release with `airjam.release_list` and look at it with `airjam.release_inspect` before you submit or publish again
 5. if a long build outlasted your client, call again with `skipBuild` to reuse its output
 6. if a publish reports that the release may or may not be live, inspect the release it names; tell the creator it is live only when its status says `live`
