@@ -1,4 +1,4 @@
-import { matchObject } from "@air-jam/engine/durable-object";
+import { joinRoom, matchObject } from "@air-jam/engine/durable-object";
 import { suzu } from "../src/game/game";
 
 /** Decides one match for two players. */
@@ -15,6 +15,6 @@ export default {
     // Only Suzu's own page may play, or any site could open matches here.
     if (request.headers.get("origin") !== origin)
       return new Response("Suzu is played from its own page.", { status: 403 });
-    return MATCHES.get(MATCHES.idFromName(room)).fetch(request);
+    return joinRoom(request, MATCHES, room);
   },
 } satisfies ExportedHandler<{ MATCHES: DurableObjectNamespace }>;
