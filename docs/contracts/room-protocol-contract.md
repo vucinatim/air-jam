@@ -37,6 +37,10 @@ things in the public packages are its executable form and win over this text:
    the check. In every scenario, a press or state still travelling when the
    window closes counts by its latency; only one that never arrives is lost.
    A failed load still reports what it measured.
+   Three scenarios try what a room must refuse: `wrong-host-key` resumes the
+   room without its host's key, `locked-room` sends a new phone and a
+   returning one to a locked room, and `private-state` looks for other
+   seats' private entries in documents, patches and a late phone's `welcome`.
 
 ## Addressing
 

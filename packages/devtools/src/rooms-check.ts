@@ -1,3 +1,4 @@
+import type { RoomCloseReason } from "@air-jam/sdk/room-protocol";
 import { createRoomKey } from "@air-jam/sdk/room-session";
 import { availableParallelism } from "node:os";
 import {
@@ -103,8 +104,8 @@ const dialed = (device: Device) =>
     GRANT_DEADLINE_MS,
   );
 
-/** The device's first open status, counted from when it dialed; a session the room ends for good fails it at once. */
-const firstOpen = async (device: Device, what: string) => {
+/** The room's first answer to the device: open, or closed for good. */
+const firstAnswer = async (device: Device, what: string) => {
   const dialedAt = await dialed(device);
   const outcome = await device.until(
     (event) =>
@@ -115,6 +116,12 @@ const firstOpen = async (device: Device, what: string) => {
     what,
     OPEN_DEADLINE_MS,
   );
+  return { outcome, dialedAt };
+};
+
+/** The device's first open status, counted from when it dialed; a session the room ends for good fails it at once. */
+const firstOpen = async (device: Device, what: string) => {
+  const { outcome, dialedAt } = await firstAnswer(device, what);
   if (outcome.status.phase === "closed")
     throw new ScenarioFailure(
       `${device.name}: ${what} ended with the room closing it as ${outcome.status.reason}.`,
@@ -158,6 +165,9 @@ const openRoom = async (
   fleet: Fleet,
   options: {
     phones: number;
+    /** Players the game takes; as many as there are phones, and at least two, when omitted. */
+    seats?: number;
+    hands?: boolean;
     inputsPerSecond?: number;
     statesPerSecond?: number;
     hostHeartbeat?: boolean;
@@ -170,9 +180,10 @@ const openRoom = async (
     link: fleet.link,
     credentialCommand: fleet.hostCredentialCommand,
     key: hostKey,
-    seats: Math.max(options.phones, 2),
+    seats: options.seats ?? Math.max(options.phones, 2),
     statesPerSecond: options.statesPerSecond ?? 0,
     heartbeat: options.hostHeartbeat ?? true,
+    hands: options.hands,
   });
   const { opened, openMs } = await firstOpen(host, "opening the room");
   const code = field(opened.code, "code");
@@ -198,6 +209,20 @@ const openRoom = async (
     phones: joined,
     joinMs: joined.map((phone) => phone.joinMs),
   };
+};
+
+/** Fails unless the room closed the device for exactly this reason. */
+const requireRefusal = async (
+  device: Device,
+  reason: RoomCloseReason,
+  letIn: string,
+) => {
+  const { status } = (await firstAnswer(device, "an answer")).outcome;
+  if (status.phase === "open") throw new ScenarioFailure(letIn);
+  if (status.reason !== reason)
+    throw new ScenarioFailure(
+      `${device.name} was closed as ${status.reason}, not ${reason}.`,
+    );
 };
 
 const wait = (milliseconds: number) =>
@@ -332,6 +357,36 @@ const firstInputAfter = (host: Device, seat: string | null, after: number) =>
     OPEN_DEADLINE_MS,
     after,
   );
+
+/** Resolves once the phone holds state the host published after `from`, so the room has read everything sent before it. */
+const stateAfter = async (host: Device, phone: Device, from: number) => {
+  const tick = await host.until(
+    (event) => (event.type === "published" ? event.tick : undefined),
+    "publishing",
+    OPEN_DEADLINE_MS,
+    from,
+  );
+  return phone.until(
+    (event) =>
+      event.type === "state" && event.tick >= tick ? event : undefined,
+    "seeing the host's state",
+    OPEN_DEADLINE_MS,
+    from,
+  );
+};
+
+/** Locks the room or opens it again, and waits until the room has read it. */
+const setLock = async (host: Device, witness: Device, locked: boolean) => {
+  const askedAt = sharedNow();
+  host.send({ type: "lock", locked });
+  const at = await host.until(
+    (event) => (event.type === "lock" ? event.at : undefined),
+    "asking for the lock",
+    OPEN_DEADLINE_MS,
+    askedAt,
+  );
+  await stateAfter(host, witness, at);
+};
 
 const seatDropped = (host: Device, seat: string, from: number) =>
   host
@@ -549,6 +604,111 @@ const scenarios: Record<RoomsCheckScenario, Scenario> = {
     if (seats.length !== 1 || !seats[0]?.connected)
       throw new ScenarioFailure(`The host saw ${seats.length} seats.`);
     return { seats: seats.length };
+  },
+
+  /** Every phone knows its room's code and instance; without the host's key they must not make it the screen. */
+  "wrong-host-key": async ({ fleet }) => {
+    const room = await openRoom(fleet, { phones: 1 });
+    const triedAt = sharedNow();
+    const impostor = fleet.device("host with a wrong key");
+    impostor.send({
+      type: "host",
+      link: fleet.link,
+      key: createRoomKey(),
+      code: room.code,
+      instance: room.instance,
+      seats: 2,
+      statesPerSecond: 0,
+      heartbeat: true,
+    });
+    await requireRefusal(
+      impostor,
+      "unauthorised",
+      "A host with a wrong key took the room.",
+    );
+    await firstInputAfter(room.host, null, sharedNow());
+    if (
+      room.host
+        .since("status", triedAt)
+        .some((event) => event.status.phase !== "open")
+    )
+      throw new ScenarioFailure("The wrong key cost the real host its link.");
+    return {};
+  },
+
+  /** A locked room refuses new players and still takes back its own. */
+  "locked-room": async ({ fleet }) => {
+    const room = await openRoom(fleet, {
+      phones: 2,
+      seats: 4,
+      statesPerSecond: 20,
+    });
+    const [witness, leaver] = room.phones;
+    if (!witness || !leaver) throw new ScenarioFailure("No phones joined.");
+    const join = (name: string) => {
+      const device = fleet.device(name);
+      device.send({
+        type: "phone",
+        link: fleet.link,
+        key: createRoomKey(),
+        code: room.code,
+        inputsPerSecond: 0,
+      });
+      return device;
+    };
+    await setLock(room.host, witness.device, true);
+    await requireRefusal(
+      join("new phone"),
+      "locked",
+      "A new phone joined a locked room.",
+    );
+    leaver.device.kill();
+    const returned = await joinPhone(fleet, "returning phone", room, {
+      key: leaver.key,
+      instance: leaver.instance,
+      inputsPerSecond: 0,
+    });
+    if (returned.seat !== leaver.seat)
+      throw new ScenarioFailure(
+        `The returning phone took ${returned.seat}, not ${leaver.seat}.`,
+      );
+    await setLock(room.host, witness.device, false);
+    await firstOpen(join("phone after the lock"), "joining the opened room");
+    return {};
+  },
+
+  /** Each phone sees its own private entry and nobody else's, in patches and in what a late phone is served. */
+  "private-state": async ({ fleet }) => {
+    const room = await openRoom(fleet, {
+      phones: 2,
+      seats: 3,
+      statesPerSecond: 20,
+      hands: true,
+    });
+    const requireOwnHand = async ({ device, seat }: Phone, from: number) => {
+      const last = await stateAfter(room.host, device, from);
+      const others = device
+        .since("state")
+        .flatMap(({ hands }) => Object.keys(hands ?? {}))
+        .find((owner) => owner !== seat);
+      if (others !== undefined)
+        throw new ScenarioFailure(
+          `${device.name} in seat ${seat} was sent the private entry of ${others}.`,
+        );
+      if (last.hands?.[seat] !== `${seat} holds ${last.tick}`)
+        throw new ScenarioFailure(
+          `${device.name} did not get its own private entry.`,
+        );
+    };
+    await wait(500);
+    const late = await joinPhone(fleet, "late phone", room, {
+      inputsPerSecond: 0,
+    });
+    const from = sharedNow();
+    await Promise.all(
+      [...room.phones, late].map((phone) => requireOwnHand(phone, from)),
+    );
+    return {};
   },
 
   /** A host that reloads within its grace gets its room, seats and input back. */
