@@ -15,14 +15,14 @@
     {
       "path": "docs/airjam/agent-gold-path.md",
       "kind": "docs-local",
-      "size": 9089,
-      "sha256": "8556e9d4aa9e5a6d2b3763f3f8836e2ac5df5139cb05e08951a4fc1a1c29ee8f"
+      "size": 9256,
+      "sha256": "e650cf88721d0735eb6bf07b475fc7201fa5e846e4e94cd15d7c19739d26507a"
     },
     {
       "path": "docs/airjam/agent-mcp.md",
       "kind": "docs-local",
-      "size": 9889,
-      "sha256": "fc5eedf972aab54d7c8c5a1f92fd070846fe5f5f0e5a71e175228128f65e4ae5"
+      "size": 9908,
+      "sha256": "707baab910cb620c522a0ad01209a3329dd83f78edb72e33e1ff6877f4ed54cf"
     },
     {
       "path": "docs/airjam/canvas-2d-gameplay.md",
@@ -81,8 +81,8 @@
     {
       "path": "docs/airjam/generated/for-agents.md",
       "kind": "docs-generated",
-      "size": 5338,
-      "sha256": "9d856e6e5f4e914ec0c5870a6a31e6ba78916a4a12664a52f3d14f1715a96e67"
+      "size": 5380,
+      "sha256": "543b3b5ce65807e37c77a9bbb15357e6ae5a377986b65a2ae41efe05425b5d36"
     },
     {
       "path": "docs/airjam/generated/game-ideas.md",
@@ -129,8 +129,8 @@
     {
       "path": "docs/airjam/generated/quick-start.md",
       "kind": "docs-generated",
-      "size": 14238,
-      "sha256": "263aaea70226bb3aba3c9a2c54cc84f0f90d3595b8e0fad040b08964d5b292e7"
+      "size": 14596,
+      "sha256": "47c0a245a4c723bf33f9804c55a618f4a0c5f0d416a9107ec0c96903cd01122c"
     },
     {
       "path": "docs/airjam/generated/sdk-hooks.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "d85b025290034450d2804929f916a2f65810a391eadd6793400c0baed07a2c61"
+  "contentDigest": "19ccea21a521fc57e220faa154bd26849fec84fd5d0ee72fb9f00bc1fcc1e47f"
 }

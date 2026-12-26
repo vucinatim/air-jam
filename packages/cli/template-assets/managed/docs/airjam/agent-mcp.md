@@ -24,7 +24,7 @@ Start here:
 
 1. `pnpm exec airjam mcp doctor --dir .`
 2. the project already ships a committed `.mcp.json`
-3. `pnpm exec airjam mcp init --dir . --force` only when you want to repair or regenerate that config
+3. `pnpm exec airjam mcp init --dir .` adds a missing `airjam` entry; `--force` renews it. Other servers and fields stay
 4. use the `mcp` script or `pnpm exec airjam-mcp` in your MCP-capable client
 
 ## Usage Rule

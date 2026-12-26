@@ -88,7 +88,7 @@ Use these machine surfaces to:
 MCP-capable clients start with:
 
 1. `pnpm exec airjam mcp doctor --dir . --json`
-2. `pnpm exec airjam mcp init --dir . --force` only if you need to repair or regenerate the project-local MCP config
+2. `pnpm exec airjam mcp init --dir .` if `airjam` is missing from `.mcp.json`; `--force` renews that entry only
 
 Terminal agents can operate the semantic lifecycle directly with:
 
@@ -116,7 +116,7 @@ For local host/controller UI work, follow the environment's global browser polic
 4. keep host and preview controllers in the same host screen when possible; add multiple preview controllers from the host workspace instead of opening unrelated browser tabs
 5. for visible controller UI smoke tests, interact with preview controllers through real browser click/drag/release gestures; do not synthesize pointer events into controller iframes from parent-page eval
 6. for reliable gameplay, physics, scoring, reset, and state assertions, use the semantic agent contract and Air Jam MCP game-session actions
-7. if local runtime state feels stale, use Air Jam status/log/reset tooling before debugging gameplay code: `pnpm exec airjam status`, `pnpm exec airjam reset local`, and `pnpm exec air-jam-server logs --view=signal`
+7. if local runtime state feels stale, use Air Jam status/log/reset tooling before debugging gameplay code: `pnpm exec airjam status`, `pnpm exec airjam reset local`, and `pnpm exec air-jam-server logs --view=signal`. Reset ends only this project's own processes
 8. after editing host-only runtime refs, physics loops, or `useHostActionListener` side effects, hard refresh the host or run `pnpm exec airjam reset local` if actions appear duplicated or rendered state no longer matches replicated state
 
 When a clean-slate game stops being trivial:

@@ -27,9 +27,9 @@ pnpm exec airjam mcp doctor --dir . --json
 pnpm exec airjam mcp config --profile portable --dir .
 ```
 
-New projects include `.mcp.json`. If a project has no declaration, use
-`pnpm exec airjam mcp init --dir .`; it does not overwrite an existing declaration
-unless you explicitly pass `--force`.
+New projects include `.mcp.json`. If a project has no Air Jam entry in it, use
+`pnpm exec airjam mcp init --dir .`. It adds the `airjam` server and keeps every
+other server and field. `--force` renews an existing `airjam` entry only.
 
 Some clients use their own registration formats instead of reading `.mcp.json`:
 

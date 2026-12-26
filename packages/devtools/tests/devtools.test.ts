@@ -53,6 +53,7 @@ import {
   runCompleteEvaluation,
   runQualityGate,
 } from "../src/quality.js";
+import { recordProcess } from "../src/recorded-processes.js";
 import type { AirJamVisualCaptureSummary } from "../src/types.js";
 import {
   declarationSource,
@@ -263,6 +264,30 @@ console.log(JSON.stringify({
   );
 
   return { root, port };
+};
+
+/** A project whose own port is held by an unrelated website. */
+const createStrangerOnOwnPort = async () => {
+  const root = await createTempRoot();
+  const port = await getAvailablePort();
+  await writeJson(path.join(root, "package.json"), {
+    dependencies: { "@air-jam/sdk": "^1.0.0" },
+  });
+  await writeFile(path.join(root, ".env.local"), `VITE_PORT=${port}\n`);
+  const scriptPath = path.join(root, "vite-website.mjs");
+  await writeFile(
+    scriptPath,
+    `import http from "node:http";
+http.createServer((_request, response) => response.end("ok")).listen(${port}, "127.0.0.1");
+`,
+  );
+  const stranger = spawn(process.execPath, [scriptPath], {
+    detached: true,
+    stdio: "ignore",
+  });
+  fixtureClosers.push(async () => void stranger.kill("SIGKILL"));
+  await waitForHttpOk(port);
+  return { root, port, stranger };
 };
 
 const fixtureInput = {
@@ -1076,27 +1101,19 @@ if (command === "topology") {
     await waitForHttpClosed(port);
   }, 30_000);
 
-  it("leaves a stranger on its port alone, even one an old record numbers", async () => {
-    const root = await createTempRoot();
-    const port = await getAvailablePort();
-    await writeJson(path.join(root, "package.json"), {
-      dependencies: { "@air-jam/sdk": "^1.0.0" },
-    });
-    await writeFile(path.join(root, ".env.local"), `VITE_PORT=${port}\n`);
-    const scriptPath = path.join(root, "vite-website.mjs");
-    await writeFile(
-      scriptPath,
-      `import http from "node:http";
-http.createServer((_request, response) => response.end("ok")).listen(${port}, "127.0.0.1");
-`,
-    );
-    const stranger = spawn(process.execPath, [scriptPath], {
-      detached: true,
-      stdio: "ignore",
-    });
-    fixtureClosers.push(async () => void stranger.kill("SIGKILL"));
+  it("reports a stranger on its port and leaves it running", async () => {
+    const { root, port, stranger } = await createStrangerOnOwnPort();
+    const reset = await resetLocalDev({ cwd: root });
+    expect(reset.stoppedUnmanaged).toEqual([]);
+    expect(reset.remainingUnmanaged).toMatchObject([
+      { pid: stranger.pid, ports: [port], ours: false },
+    ]);
+    expect(reset.advice).toContain("vite-website.mjs");
     await waitForHttpOk(port);
+  });
 
+  it("leaves a process alone that took over a recorded number", async () => {
+    const { root, port, stranger } = await createStrangerOnOwnPort();
     const record = path.join(root, ".airjam/devtools/managed-processes.json");
     await writeJson(record, {
       schemaVersion: 1,
@@ -1106,19 +1123,12 @@ http.createServer((_request, response) => response.end("ok")).listen(${port}, "1
           pid: stranger.pid,
           startedAt: "2026-01-01T00:00:00.000Z",
           ports: [port],
-          recorded: [{ processId: stranger.pid, started: "1", boot: null }],
+          recorded: [{ ...recordProcess(stranger.pid!), started: "1" }],
         },
       ],
     });
     expect((await stopDev({ cwd: root })).stopped).toEqual([]);
     expect(JSON.parse(await readFile(record, "utf8")).processes).toEqual([]);
-
-    const reset = await resetLocalDev({ cwd: root });
-    expect(reset.stoppedUnmanaged).toEqual([]);
-    expect(reset.remainingUnmanaged).toMatchObject([
-      { pid: stranger.pid, ports: [port], ours: false },
-    ]);
-    expect(reset.advice).toContain("vite-website.mjs");
     await waitForHttpOk(port);
   });
 });

@@ -144,8 +144,14 @@ pnpm exec airjam ai-pack repair --dir .
 
 ### Local port already in use
 
-If port 4000 belongs to another program, `pnpm run dev` names it and stops. Quit that
-program, or set `AIR_JAM_SERVER_PORT=4001` in `.env.local`.
+A start on a port that anything else holds, another Air Jam game included, fails. The
+message names the port, the process and its folder, and gives `VITE_PORT` and
+`AIR_JAM_SERVER_PORT` lines with two free ports. Put both in `.env.local` and start
+again. Air Jam never moves to other ports by itself.
+
+`pnpm exec airjam status` shows who holds this project's ports.
+`pnpm exec airjam reset local` ends only this project's own dev processes, including
+what a crash left behind, and reports anything else.
 
 Each parallel agent or project can run an isolated stack without stopping another one:
 

@@ -231,7 +231,7 @@ export const explainPortHolders = async ({
       : []),
     ...(shell.length > 0
       ? [
-          `${shell.join(" and ")} also comes from the environment this command runs in, which wins over the file; change it there.`,
+          `The environment this command runs in sets ${shell.join(" and ")} too and wins over the file; change it there.`,
         ]
       : []),
     ...origins.map(
