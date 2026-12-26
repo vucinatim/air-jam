@@ -12,7 +12,6 @@ import {
 import { defaultWorkspaceGameId, findRepoGame } from "./repo-games.mjs";
 import { waitForUrl } from "./url-readiness.mjs";
 import {
-  assertWorkspacePortsAvailable,
   createWorkspaceProcessGroup,
   ensureWorkspacePackageBuild,
   findAvailablePort,
@@ -35,8 +34,8 @@ export const startWorkspaceStandaloneLiveStack = async ({
     );
   }
 
-  loadEnvFile(path.join(rootDir, ".env"));
   loadEnvFile(path.join(rootDir, ".env.local"));
+  loadEnvFile(path.join(rootDir, ".env"));
 
   const processGroup = createWorkspaceProcessGroup({
     rootDir,
@@ -62,9 +61,8 @@ export const startWorkspaceStandaloneLiveStack = async ({
       })
     : null;
 
-  await assertWorkspacePortsAvailable({
-    ports: [serverPort, gamePort],
-  });
+  const { assertPortsFree } = await import("@air-jam/devtools/live-dev");
+  await assertPortsFree({ folder: rootDir, ports: [serverPort, gamePort] });
 
   ensureWorkspacePackageBuild({
     rootDir,

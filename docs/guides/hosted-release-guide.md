@@ -1,6 +1,6 @@
 # Hosted Release Guide
 
-Last updated: 2026-08-30
+Last updated: 2026-12-26
 Status: current guide
 
 Related docs:
@@ -92,6 +92,39 @@ contract through `airjam.release_upload`, `airjam.release_finalize`, and
 Finalization returns the exact processing job. If a wait times out or the caller
 disconnects, the job remains durable and inspectable; do not resubmit merely
 because the client stopped waiting.
+
+## Cancelled and lost calls
+
+Every MCP release tool is an ordinary call; none needs task support. A client
+that cancels a call, or gives up on it, hears nothing more about it. Many
+clients give up by themselves after 60 seconds, which is shorter than most
+waits for processing. For those, publish in three calls:
+
+1. `airjam.release_submit` without `waitForProcessing` or `publish`
+2. `airjam.release_inspect` until the release is `ready`
+3. `airjam.release_publish`
+
+If the build alone takes too long, call again with `skipBuild` once it has
+ended; its output is still in `dist`.
+
+What a cancel does depends on when it arrives:
+
+- Before the publish request is sent, the work stops at its next step and
+  nothing becomes public. A running build cannot be interrupted, so there the
+  cancel takes effect when the build ends. A draft or generation that already
+  exists on the platform stays.
+- After the publish request is sent, it cannot be called back. It can still
+  take effect, or the platform may refuse it. Only the release itself tells.
+
+So after a cancelled or timed-out call, find the release with
+`airjam.release_list`, look at it with `airjam.release_inspect`, and go on from
+there instead of submitting again.
+
+If the publish request was sent but its answer was lost, CLI and MCP both say
+that the release may or may not be live, and name it. Inspect that release
+before publishing again. The tools never archive a release to undo a publish:
+archiving does not bring the previous release back, and it hides the game from
+the public Arcade.
 
 ## Inspect and retire a release
 

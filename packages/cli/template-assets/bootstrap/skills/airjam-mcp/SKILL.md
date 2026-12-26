@@ -26,6 +26,7 @@ Prefer the Air Jam MCP for:
 4. topology inspection
 5. live game-session reads and host staging action invocation
 6. quality gates
+7. hosted releases; read the Hosted Release Rule in `docs/airjam/agent-mcp.md` before publishing
 
 For terminal-only agents, use the canonical `pnpm exec airjam` equivalents.
 The persistent `airjam session open/read/input/invoke/close` lifecycle exposes
@@ -43,6 +44,7 @@ Do not use raw `vite` for normal Air Jam development because it skips the local 
 If you need HTTPS/secure dev, use the normal `pnpm run dev -- --secure` flow.
 For Claude Code or similar preview surfaces, keep host and preview controllers in the same visible preview screen when possible. Add multiple preview-controller windows from the host workspace for multiple local players instead of opening unrelated OS browser tabs unless the user asks for tabs.
 For visible controller UI smoke proof, use real browser click/drag/release gestures on preview controllers. Do not synthesize pointer events into controller iframes from parent-page eval.
+If `airjam.start_dev` refuses a taken port, put the two lines from its message in `.env.local` and call it again. `airjam.reset_local` ends only this project's own processes and reports the rest.
 After editing host-only runtime refs, physics loops, or `useHostActionListener` side effects, hard refresh the host or run `pnpm exec airjam reset local` if actions appear duplicated or rendered state no longer matches replicated state.
 
 Use secondary browser MCPs such as Chrome DevTools only when that first-party browser tooling is unavailable or when lower-level DOM, network, or performance inspection is required.

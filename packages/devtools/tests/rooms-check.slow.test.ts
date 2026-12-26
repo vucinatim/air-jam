@@ -6,7 +6,9 @@ import { DEFAULT_ROOM_LIMITS } from "@air-jam/sdk/room-protocol";
 import { createServerLogger, loadServerEnv } from "@air-jam/server";
 import type { RoomGate } from "@air-jam/server/room";
 import { createRoomServer } from "@air-jam/server/room-server";
+import type { AddressInfo } from "node:net";
 import { afterAll, expect, it } from "vitest";
+import WebSocket, { WebSocketServer } from "ws";
 
 const PAGE_ORIGIN = "https://play.example";
 const LOAD_ROOM_CAP = 4;
@@ -52,6 +54,50 @@ const server = createRoomServer({
 
 afterAll(() => server.stop());
 
+/**
+ * The real rooms behind a front door that breaks three rules: any host key
+ * opens the last room, locks are forgotten and private fields are not marked.
+ */
+const startCarelessServer = async (roomsPort: number) => {
+  let hostKey: string | undefined;
+  const careless = (text: string): string | null => {
+    if (!text.startsWith("{")) return text;
+    const frame = JSON.parse(text);
+    if (frame.type === "hello") frame.key = hostKey ??= frame.key;
+    if (frame.type === "room" && "locked" in frame) return null;
+    if (frame.type === "state") delete frame.private;
+    return JSON.stringify(frame);
+  };
+  const front = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  front.on("connection", (device, request) => {
+    const isHost = request.url?.startsWith("/v1/host");
+    if (request.url === "/v1/host") hostKey = undefined;
+    const room = new WebSocket(`ws://127.0.0.1:${roomsPort}${request.url}`, {
+      origin: request.headers.origin,
+    });
+    const opened = new Promise((resolve) => room.once("open", resolve));
+    device.on("message", async (data, isBinary) => {
+      await opened;
+      const message = isBinary
+        ? data
+        : isHost
+          ? careless(data.toString())
+          : data.toString();
+      if (message !== null) room.send(message);
+    });
+    room.on("message", (data, isBinary) =>
+      device.send(isBinary ? data : data.toString()),
+    );
+    room.on("close", (code) =>
+      code >= 4000 ? device.close(code) : device.terminate(),
+    );
+    room.on("error", () => device.terminate());
+    device.on("close", () => room.terminate());
+  });
+  await new Promise((resolve) => front.once("listening", resolve));
+  return front;
+};
+
 it("passes every room acceptance scenario against the Node room server", async () => {
   const port = await server.start(0);
   const report = await runRoomsCheck({
@@ -83,3 +129,24 @@ it("passes every room acceptance scenario against the Node room server", async (
     window: { heldMs: 2_000, interruptions: 0 },
   });
 }, 180_000);
+
+it("fails a rooms server that lets in a wrong host key, forgets the lock and leaks private entries", async () => {
+  const front = await startCarelessServer(await server.start(0));
+  try {
+    const report = await runRoomsCheck({
+      url: `http://127.0.0.1:${(front.address() as AddressInfo).port}`,
+      origin: PAGE_ORIGIN,
+      hostCredentialCommand: `"${process.execPath}" -p "'grant-' + crypto.randomUUID()"`,
+      scenarios: ["join", "wrong-host-key", "locked-room", "private-state"],
+    });
+    expect(report.passed).toBe(false);
+    expect(report.scenarios.map(({ failure }) => failure)).toEqual([
+      undefined,
+      "A host with a wrong key took the room.",
+      "A new phone joined a locked room.",
+      expect.stringMatching(/was sent the private entry of p\d/),
+    ]);
+  } finally {
+    front.close();
+  }
+}, 120_000);

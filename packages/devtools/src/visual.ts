@@ -1,12 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { runCommandResult } from "./commands.js";
-import {
-  getTopology,
-  startDev,
-  stopDev,
-  tryAttachToRunningDev,
-} from "./dev.js";
+import { startDev, stopDev } from "./dev.js";
 import { pathExists, readJsonFile } from "./fs-utils.js";
 import { inspectGame } from "./games.js";
 import {
@@ -14,6 +9,7 @@ import {
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
 import type {
+  AirJamRuntimeTopology,
   AirJamSurfaceUrlSummary,
   AirJamVisualArtifactMode,
   AirJamVisualCaptureInspection,
@@ -168,7 +164,7 @@ const withVisualSession = async <T>({
   run: (input: {
     game: Awaited<ReturnType<typeof inspectGame>>;
     visualSource: ResolvedVisualSource;
-    topology: Awaited<ReturnType<typeof getTopology>>;
+    topology: AirJamRuntimeTopology;
   }) => Promise<T>;
 }): Promise<T> => {
   const game = await inspectGame({ cwd, gameId });
@@ -179,31 +175,12 @@ const withVisualSession = async <T>({
     );
   }
 
-  const attachedTopology = await tryAttachToRunningDev({
-    cwd,
-    gameId: game.id,
-    mode,
-    secure,
-  });
-  const session = attachedTopology
-    ? {
-        topology: attachedTopology,
-        reusedExistingProcess: true,
-        managedProcessId: attachedTopology.process?.id ?? null,
-      }
-    : await startDev({ cwd, gameId: game.id, mode, secure }).then(
-        (started) => ({
-          topology: started.topology,
-          reusedExistingProcess: started.reusedExistingProcess,
-          managedProcessId: started.process.id,
-        }),
-      );
-
+  const session = await startDev({ cwd, gameId: game.id, mode, secure });
   try {
     return await run({ game, visualSource, topology: session.topology });
   } finally {
-    if (!session.reusedExistingProcess && session.managedProcessId) {
-      await stopDev({ cwd, processId: session.managedProcessId });
+    if (!session.reusedExistingProcess && session.process) {
+      await stopDev({ cwd, processId: session.process.id });
     }
   }
 };

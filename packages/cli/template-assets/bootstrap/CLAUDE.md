@@ -24,6 +24,8 @@ pnpm exec airjam reset local
 pnpm exec air-jam-server logs --view=signal
 ```
 
+Reset ends only this project's own dev processes and reports anything else on its ports. When a start is refused because a port is taken, put the two lines from the message in `.env.local` and start again.
+
 After editing host-only runtime refs, physics loops, or `useHostActionListener` side effects, hard refresh the host or run `pnpm exec airjam reset local` if actions appear duplicated or rendered state no longer matches replicated state.
 
 ## Preview Controllers

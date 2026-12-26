@@ -95,7 +95,8 @@ process. Like the rest of `.airjam/devtools/`, it is run state, never source.
 `airjam topology --mode=standalone-dev` (and agent game sessions using it) reads
 that record before the game's environment files. A workspace's root port
 overrides therefore reach inspection through the same topology the game uses.
-The launcher removes its record on exit; records with a dead owner are ignored.
+The launcher removes its record on exit. A record counts only while the process with
+its number and start time still runs.
 Without a running game, topology inspection continues to resolve the game's
 environment. Production topology never reads the development record.
 

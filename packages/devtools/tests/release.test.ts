@@ -20,6 +20,11 @@ import {
   validateLocalRelease,
 } from "../dist/release.js";
 import { declarationSource } from "./game-declaration-fixture.js";
+import {
+  RELEASE_PLATFORM_URL,
+  releaseFixtures,
+  stubReleasePlatform,
+} from "./release-platform-fixture.js";
 
 const tempRoots: string[] = [];
 const repoRoot = path.resolve(
@@ -142,6 +147,20 @@ const readZipEntries = async (
       zipFile.once("error", reject);
     });
   });
+
+const publishRequest = "POST /api/cli/releases/rel_1/publish";
+const submission = {
+  platformUrl: RELEASE_PLATFORM_URL,
+  token: "agent-token",
+  slugOrId: "pong",
+  publish: true,
+};
+
+const createUploadFile = async (): Promise<string> => {
+  const file = path.join(await createTempRoot(), "release.zip");
+  await writeFile(file, "release upload fixture");
+  return file;
+};
 
 const createMonorepoFixture = async (): Promise<string> => {
   const root = await createTempRoot();
@@ -279,6 +298,18 @@ describe("local release tooling", () => {
         controller: "/controller",
       },
     });
+  });
+
+  it("rejects an unwritable bundle path without an uncaught read error", async () => {
+    const root = await createReleaseFixture();
+    // Enough files that the zip is still being read when the write fails.
+    for (let index = 0; index < 200; index += 1) {
+      await writeFile(path.join(root, "dist", "assets", `${index}.js`), "x");
+    }
+
+    await expect(
+      bundleLocalRelease({ cwd: root, skipBuild: true, out: "dist" }),
+    ).rejects.toThrow(/EISDIR/u);
   });
 
   it("vendors remote font stylesheets and font assets into the hosted release bundle", async () => {
@@ -473,335 +504,202 @@ describe("local release tooling", () => {
     ).toHaveLength(downloadCallsBeforeExistingPath);
   });
 
-  it("removes a partial release export when the streamed size is invalid", async () => {
-    const root = await createTempRoot();
-    const outputFile = path.join(root, "truncated.zip");
-    const generation = {
-      id: "gen_truncated",
-      releaseId: "rel_truncated",
-      sequence: 1,
-      status: "ready" as const,
-      originalFilename: "truncated.zip",
-      contentType: "application/zip",
-      declaredSizeBytes: 10,
-      observedSizeBytes: 10,
-      observedContentType: "application/zip",
-      observedEtag: '"etag-truncated"',
-      observedLastModifiedAt: "2026-04-25T10:05:00.000Z",
-      extractedSizeBytes: 10,
-      fileCount: 1,
-      entryPath: "index.html",
-      contentHash: "content-hash",
-      createdAt: "2026-04-25T10:01:00.000Z",
-      uploadObservedAt: "2026-04-25T10:05:00.000Z",
-      processingStartedAt: "2026-04-25T10:05:30.000Z",
-      readyAt: "2026-04-25T10:06:00.000Z",
-      failedAt: null,
-      abandonedAt: null,
-      storageRetention: {
-        state: "active" as const,
-        inactiveAt: null,
-        warnedAt: null,
-        eligibleAt: null,
-        cleanupStartedAt: null,
-        deletedAt: null,
-      },
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input) => {
-        if (String(input).includes("/api/cli/releases/")) {
-          return new Response(
-            JSON.stringify({
-              generation,
-              download: {
-                method: "GET",
-                url: "https://downloads.airjam.test/truncated.zip",
-                filename: "truncated.zip",
-                expiresAt: "2026-04-25T11:00:00.000Z",
-              },
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(Buffer.from("short"), { status: 200 });
-      }),
-    );
-
-    await expect(
-      exportPlatformReleaseGeneration({
-        platformUrl: "https://platform.airjam.test",
-        token: "agent-token",
+  it.each([
+    { reason: "the streamed size is invalid", error: /size mismatch/u },
+    { reason: "the call is cancelled", error: /abort/u, cancelled: true },
+  ])(
+    "removes a partial release export when $reason",
+    async ({ error, cancelled }) => {
+      const cancel = new AbortController();
+      const root = await createTempRoot();
+      const outputFile = path.join(root, "truncated.zip");
+      const generation = {
+        id: "gen_truncated",
         releaseId: "rel_truncated",
-        generationId: "gen_truncated",
-        cwd: root,
-      }),
-    ).rejects.toThrow(/size mismatch/u);
-    await expect(readFile(outputFile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  });
+        sequence: 1,
+        status: "ready" as const,
+        originalFilename: "truncated.zip",
+        contentType: "application/zip",
+        declaredSizeBytes: 10,
+        observedSizeBytes: 10,
+        observedContentType: "application/zip",
+        observedEtag: '"etag-truncated"',
+        observedLastModifiedAt: "2026-04-25T10:05:00.000Z",
+        extractedSizeBytes: 10,
+        fileCount: 1,
+        entryPath: "index.html",
+        contentHash: "content-hash",
+        createdAt: "2026-04-25T10:01:00.000Z",
+        uploadObservedAt: "2026-04-25T10:05:00.000Z",
+        processingStartedAt: "2026-04-25T10:05:30.000Z",
+        readyAt: "2026-04-25T10:06:00.000Z",
+        failedAt: null,
+        abandonedAt: null,
+        storageRetention: {
+          state: "active" as const,
+          inactiveAt: null,
+          warnedAt: null,
+          eligibleAt: null,
+          cleanupStartedAt: null,
+          deletedAt: null,
+        },
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: unknown, init: RequestInit) => {
+          if (String(input).includes("/api/cli/releases/")) {
+            return new Response(
+              JSON.stringify({
+                generation,
+                download: {
+                  method: "GET",
+                  url: "https://downloads.airjam.test/truncated.zip",
+                  filename: "truncated.zip",
+                  expiresAt: "2026-04-25T11:00:00.000Z",
+                },
+              }),
+              { status: 200 },
+            );
+          }
+          if (!cancelled) return new Response(Buffer.from("short"));
+          return new Response(
+            new ReadableStream({
+              start(stream) {
+                stream.enqueue(Buffer.from("short"));
+                init.signal?.addEventListener("abort", () =>
+                  stream.error(init.signal?.reason),
+                );
+              },
+              pull: () => cancel.abort(),
+            }),
+          );
+        }),
+      );
+
+      await expect(
+        exportPlatformReleaseGeneration({
+          platformUrl: "https://platform.airjam.test",
+          token: "agent-token",
+          releaseId: "rel_truncated",
+          generationId: "gen_truncated",
+          cwd: root,
+          signal: cancel.signal,
+        }),
+      ).rejects.toThrow(error);
+      await expect(readFile(outputFile)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
 
   it("submits and publishes a hosted release through the agent API", async () => {
-    const root = await createTempRoot();
-    const bundlePath = path.join(root, "release.zip");
+    const bundlePath = path.join(await createTempRoot(), "release.zip");
     const archive = Buffer.from("release upload fixture");
     await writeFile(bundlePath, archive);
-    const game = {
-      id: "game_1",
-      slug: "pong",
-      name: "Pong",
-      description: null,
-      url: null,
-      arcadeVisibility: "hidden",
-      arcadeListing: { status: "not_requested", reason: null },
-      sourceUrl: null,
-      templateId: "pong",
-      createdAt: "2026-04-25T09:00:00.000Z",
-      updatedAt: "2026-04-25T09:30:00.000Z",
-    };
-    const generation = ({
-      status,
-    }: {
-      status: "awaiting_upload" | "processing" | "ready";
-    }) => ({
-      id: "gen_1",
-      releaseId: "rel_1",
-      sequence: 1,
-      status,
-      originalFilename: path.basename(bundlePath),
-      contentType: "application/zip",
-      declaredSizeBytes: 123,
-      observedSizeBytes: status === "awaiting_upload" ? null : 123,
-      observedContentType:
-        status === "awaiting_upload" ? null : "application/zip",
-      observedEtag: status === "awaiting_upload" ? null : '"etag-1"',
-      observedLastModifiedAt:
-        status === "awaiting_upload" ? null : "2026-04-25T10:05:00.000Z",
-      extractedSizeBytes: status === "ready" ? 456 : null,
-      fileCount: status === "ready" ? 3 : null,
-      entryPath: status === "ready" ? "index.html" : null,
-      contentHash: status === "ready" ? "hash" : null,
-      createdAt: "2026-04-25T10:01:00.000Z",
-      uploadObservedAt:
-        status === "awaiting_upload" ? null : "2026-04-25T10:05:00.000Z",
-      processingStartedAt:
-        status === "awaiting_upload" ? null : "2026-04-25T10:05:30.000Z",
-      readyAt: status === "ready" ? "2026-04-25T10:06:00.000Z" : null,
-      failedAt: null,
-      abandonedAt: null,
-      storageRetention: {
-        state: "active" as const,
-        inactiveAt: null,
-        warnedAt: null,
-        eligibleAt: null,
-        cleanupStartedAt: null,
-        deletedAt: null,
-      },
+    const { requests, uploads } = stubReleasePlatform({
+      inspected: ["checking", "ready"],
     });
-    const processingJob = ({ status }: { status: "queued" | "succeeded" }) => ({
-      id: "job_1",
-      kind: "release_artifact_processing" as const,
-      status,
-      releaseId: "rel_1",
-      generationId: "gen_1",
-      correlationId: "release:rel_1:generation:gen_1",
-      attemptCount: status === "succeeded" ? 1 : 0,
-      maxAttempts: 3,
-      progressStage: status === "succeeded" ? "completed" : null,
-      progressMessage: null,
-      lastErrorCode: null,
-      lastErrorRetryable: null,
-      availableAt: "2026-04-25T10:05:00.000Z",
-      deadlineAt: "2026-04-25T10:15:00.000Z",
-      createdAt: "2026-04-25T10:05:00.000Z",
-      startedAt: status === "succeeded" ? "2026-04-25T10:05:10.000Z" : null,
-      finishedAt: status === "succeeded" ? "2026-04-25T10:06:00.000Z" : null,
-      updatedAt: "2026-04-25T10:06:00.000Z",
-    });
-    const release = ({
-      status,
-      generation: releaseGeneration = null,
-      promoted = false,
-      jobs = [],
-    }: {
-      status: "draft" | "uploading" | "checking" | "ready" | "live";
-      generation?: ReturnType<typeof generation> | null;
-      promoted?: boolean;
-      jobs?: Array<ReturnType<typeof processingJob>>;
-    }) => ({
-      id: "rel_1",
-      gameId: "game_1",
-      sourceKind: "upload",
-      status,
-      candidateGenerationId: releaseGeneration?.id ?? null,
-      promotedGenerationId: promoted ? (releaseGeneration?.id ?? null) : null,
-      versionLabel: "v1",
-      createdAt: "2026-04-25T10:00:00.000Z",
-      uploadedAt: releaseGeneration?.uploadObservedAt ?? null,
-      checkedAt: releaseGeneration?.readyAt ?? null,
-      publishedAt: promoted ? "2026-04-25T10:07:00.000Z" : null,
-      quarantinedAt: null,
-      archivedAt: null,
-      game,
-      candidateGeneration: releaseGeneration,
-      promotedGeneration: promoted ? releaseGeneration : null,
-      generations: releaseGeneration ? [releaseGeneration] : [],
-      checks: [],
-      jobs,
-      reports: [],
-      playUrl: "https://platform.airjam.test/play/rel_1",
-      hostUrl:
-        status === "ready" || status === "live"
-          ? "https://cdn.airjam.test/games/game_1/releases/rel_1/"
-          : null,
-      controllerUrl:
-        status === "ready" || status === "live"
-          ? "https://cdn.airjam.test/games/game_1/releases/rel_1/controller"
-          : null,
-    });
-    const awaitingGeneration = generation({ status: "awaiting_upload" });
-    const processingGeneration = generation({ status: "processing" });
-    const readyGeneration = generation({ status: "ready" });
-    const queuedJob = processingJob({ status: "queued" });
-    const succeededJob = processingJob({ status: "succeeded" });
-    let inspectionCount = 0;
-
-    const fetchMock = vi.fn(async (input, init) => {
-      const url = String(input);
-
-      if (url === "https://platform.airjam.test/api/cli/releases") {
-        expect(init?.method).toBe("POST");
-        return new Response(
-          JSON.stringify({
-            release: release({ status: "draft" }),
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (
-        url ===
-        "https://platform.airjam.test/api/cli/releases/rel_1/upload-target"
-      ) {
-        expect(init?.method).toBe("POST");
-        return new Response(
-          JSON.stringify({
-            release: release({
-              status: "uploading",
-              generation: awaitingGeneration,
-            }),
-            generation: awaitingGeneration,
-            upload: {
-              method: "PUT",
-              url: "https://uploads.airjam.test/release.zip",
-              headers: {
-                "content-type": "application/zip",
-                "if-none-match": "*",
-              },
-              expiresAt: "2026-04-25T11:00:00.000Z",
-            },
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "https://uploads.airjam.test/release.zip") {
-        expect(init?.method).toBe("PUT");
-        expect(init?.body).toBeInstanceOf(Uint8Array);
-        expect(Buffer.from(init.body)).toEqual(archive);
-        expect(init?.headers).toEqual({
-          "content-type": "application/zip",
-          "if-none-match": "*",
-        });
-        return new Response(null, { status: 200 });
-      }
-
-      if (
-        url ===
-        "https://platform.airjam.test/api/cli/releases/rel_1/generations/gen_1/finalize"
-      ) {
-        expect(init?.method).toBe("POST");
-        return new Response(
-          JSON.stringify({
-            release: release({
-              status: "checking",
-              generation: processingGeneration,
-              jobs: [queuedJob],
-            }),
-            generation: processingGeneration,
-            job: queuedJob,
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "https://platform.airjam.test/api/cli/releases/rel_1") {
-        expect(init?.method).toBe("GET");
-        inspectionCount += 1;
-        if (inspectionCount === 1) {
-          return new Response(
-            JSON.stringify({
-              release: release({
-                status: "checking",
-                generation: readyGeneration,
-                promoted: true,
-                jobs: [succeededJob],
-              }),
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(
-          JSON.stringify({
-            release: release({
-              status: "ready",
-              generation: readyGeneration,
-              promoted: true,
-              jobs: [succeededJob],
-            }),
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (
-        url === "https://platform.airjam.test/api/cli/releases/rel_1/publish"
-      ) {
-        expect(init?.method).toBe("POST");
-        return new Response(
-          JSON.stringify({
-            release: release({
-              status: "live",
-              generation: readyGeneration,
-              promoted: true,
-            }),
-          }),
-          { status: 200 },
-        );
-      }
-
-      throw new Error(`Unexpected fetch ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
 
     const result = await submitPlatformRelease({
-      platformUrl: "https://platform.airjam.test",
-      token: "agent-token",
-      slugOrId: "pong",
-      versionLabel: "v1",
+      ...submission,
       bundlePath,
+      versionLabel: "v1",
       processingPollIntervalMs: 1,
-      publish: true,
     });
 
     expect(result.createdRelease.status).toBe("draft");
-    expect(result.createdGeneration).toEqual(awaitingGeneration);
+    expect(result.createdGeneration).toEqual(
+      releaseFixtures.awaitingGeneration,
+    );
     expect(result.submittedRelease.status).toBe("checking");
-    expect(result.submittedGeneration).toEqual(processingGeneration);
-    expect(result.processingJob).toEqual(queuedJob);
+    expect(result.submittedGeneration).toEqual(
+      releaseFixtures.processingGeneration,
+    );
+    expect(result.processingJob).toEqual(releaseFixtures.queuedJob);
     expect(result.processedRelease?.status).toBe("ready");
     expect(result.publishedRelease?.status).toBe("live");
-    expect(inspectionCount).toBe(2);
+    expect(uploads).toHaveLength(1);
+    expect(Buffer.from(uploads[0]!.body as Uint8Array)).toEqual(archive);
+    expect(uploads[0]!.headers).toEqual({
+      "content-type": "application/zip",
+      "if-none-match": "*",
+    });
+    expect(requests).toEqual([
+      "POST /api/cli/releases",
+      "POST /api/cli/releases/rel_1/upload-target",
+      "PUT /release.zip",
+      "POST /api/cli/releases/rel_1/generations/gen_1/finalize",
+      "GET /api/cli/releases/rel_1",
+      "GET /api/cli/releases/rel_1",
+      publishRequest,
+    ]);
+  });
+
+  it("stops waiting and publishes nothing when cancelled before the publish", async () => {
+    const cancel = new AbortController();
+    const { requests } = stubReleasePlatform({
+      inspected: ["checking"],
+      onInspect: () => cancel.abort(),
+    });
+
+    await expect(
+      submitPlatformRelease({
+        ...submission,
+        bundlePath: await createUploadFile(),
+        processingPollIntervalMs: 60_000,
+        signal: cancel.signal,
+      }),
+    ).rejects.toThrow(/abort/u);
+    expect(requests.at(-1)).toBe("GET /api/cli/releases/rel_1");
+  });
+
+  it("waits for the answer and undoes nothing when cancelled after the publish was sent", async () => {
+    const cancel = new AbortController();
+    let publishSignal: AbortSignal | null | undefined;
+    const { requests } = stubReleasePlatform({
+      onPublish: ({ signal }) => {
+        publishSignal = signal;
+        cancel.abort();
+      },
+    });
+
+    const result = await submitPlatformRelease({
+      ...submission,
+      bundlePath: await createUploadFile(),
+      signal: cancel.signal,
+    });
+
+    expect(result.publishedRelease?.status).toBe("live");
+    expect(publishSignal?.aborted).not.toBe(true);
+    expect(requests.at(-1)).toBe(publishRequest);
+  });
+
+  it("says it does not know when the publish answer is lost", async () => {
+    stubReleasePlatform({
+      onPublish: () => {
+        throw new TypeError("fetch failed");
+      },
+    });
+
+    await expect(
+      submitPlatformRelease({
+        ...submission,
+        bundlePath: await createUploadFile(),
+      }),
+    ).rejects.toThrow(
+      /rel_1 may or may not be live.*airjam release inspect --release rel_1/u,
+    );
+  });
+
+  it("reports a release that went live during the wait instead of failing", async () => {
+    const { requests } = stubReleasePlatform({ inspected: ["live"] });
+
+    const result = await submitPlatformRelease({
+      ...submission,
+      bundlePath: await createUploadFile(),
+    });
+
+    expect(result.publishedRelease?.status).toBe("live");
+    expect(requests).not.toContain(publishRequest);
   });
 });

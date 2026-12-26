@@ -1,3 +1,4 @@
+import { readLiveDevTopology } from "@air-jam/devtools/live-dev";
 import { resolveProjectRuntimeTopology } from "@air-jam/sdk/runtime-topology";
 import path from "node:path";
 import {
@@ -6,7 +7,6 @@ import {
   hasFlag,
   loadEnvFile,
 } from "./dev-utils.mjs";
-import { readLiveDevTopology } from "./live-dev-topology.mjs";
 import { resolveLocalBackendOrigin } from "./local-network.mjs";
 import { loadCreateAirJamRuntimeEnv } from "./runtime-env.mjs";
 import {
@@ -124,7 +124,9 @@ export const runProjectTopologyCli = async ({
   }
 
   const liveTopology =
-    mode === "standalone-dev" ? readLiveDevTopology(cwd) : null;
+    mode === "standalone-dev"
+      ? (readLiveDevTopology(cwd)?.topology ?? null)
+      : null;
   if (
     liveTopology &&
     (liveTopology.runtimeMode === "standalone-secure") !== secure
@@ -135,8 +137,8 @@ export const runProjectTopologyCli = async ({
   }
   let runtimeEnv;
   if (!liveTopology) {
-    loadEnvFile(path.join(cwd, ".env"), env);
     loadEnvFile(path.join(cwd, ".env.local"), env);
+    loadEnvFile(path.join(cwd, ".env"), env);
     runtimeEnv = loadCreateAirJamRuntimeEnv({
       env,
       boundary: "create-airjam.topology",

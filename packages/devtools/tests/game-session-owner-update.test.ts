@@ -13,6 +13,7 @@ import {
   stopGameSessionBroker,
 } from "../src/game-session-broker.js";
 import { startGameRun } from "../src/game-session.js";
+import { recordProcess } from "../src/recorded-processes.js";
 
 /** Answers as the owner of a beta.38 project does: the same run protocol, and no owner revision. */
 async function ownerFromBeforeTheUpdate(projectDir: string) {
@@ -92,6 +93,32 @@ it("an owner from before an update never admits a new test, and only an explicit
       stopped: true,
     });
     expect(await readGameSessionBrokerState(projectDir)).toBeNull();
+  } finally {
+    await rm(projectDir, { recursive: true, force: true });
+  }
+});
+
+it("a record whose number now belongs to another process no longer blocks a stop", async () => {
+  const projectDir = await mkdtemp(path.join(os.tmpdir(), "airjam-reused-"));
+  try {
+    const statePath = resolveGameSessionBrokerStatePath(projectDir);
+    await mkdir(path.dirname(statePath), { recursive: true });
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        instanceId: randomUUID(),
+        pid: process.pid,
+        process: { ...recordProcess(process.pid), started: "before" },
+        projectDir,
+        origin: "http://127.0.0.1:1",
+        secret: "s".repeat(43),
+        startedAt: new Date().toISOString(),
+      }),
+    );
+    await expect(stopGameSessionBroker(projectDir)).resolves.toMatchObject({
+      staleStateRemoved: true,
+    });
   } finally {
     await rm(projectDir, { recursive: true, force: true });
   }

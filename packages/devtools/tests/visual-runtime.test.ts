@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCommandResult } from "../src/commands.js";
-import { startDev, stopDev, tryAttachToRunningDev } from "../src/dev.js";
+import { startDev, stopDev } from "../src/dev.js";
 import { inspectGame } from "../src/games.js";
 import {
   captureVisualsAtRuntime,
@@ -16,7 +16,6 @@ vi.mock("../src/dev.js", () => ({
   getTopology: vi.fn(),
   startDev: vi.fn(),
   stopDev: vi.fn(),
-  tryAttachToRunningDev: vi.fn(),
 }));
 vi.mock("../src/games.js", () => ({ inspectGame: vi.fn() }));
 
@@ -131,7 +130,6 @@ describe("capture against a caller-owned runtime", () => {
     );
     expect(startDev).not.toHaveBeenCalled();
     expect(stopDev).not.toHaveBeenCalled();
-    expect(tryAttachToRunningDev).not.toHaveBeenCalled();
   });
 
   it("keeps standalone capture on the same implementation", async () => {

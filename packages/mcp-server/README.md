@@ -64,7 +64,14 @@ saved platforms require an explicit choice. See the [CLI auth guide](../cli/READ
 including hidden live releases. `airjam.release_archive` accepts `releaseId` and
 optional `platformUrl`, uses the same owner-checked service as Create's
 **Releases** section, and returns the updated release. Archiving retires the release; it
-does not publish anything. See the [hosted release guide](../../docs/guides/hosted-release-guide.md).
+does not publish anything.
+
+A cancelled or timed-out call returns nothing, and many clients time out after
+60 seconds. Before a publish request is sent, a cancel stops the work and nothing
+becomes public; after that, the request can still take effect, or the platform
+may refuse it. Look with
+`airjam.release_list` and `airjam.release_inspect` before repeating a release
+call. See the [hosted release guide](../../docs/guides/hosted-release-guide.md).
 
 ## License
 

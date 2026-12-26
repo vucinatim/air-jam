@@ -54,7 +54,6 @@
     "runtime/vite-dev.mjs",
     "runtime/generated-state.mjs",
     "runtime/idle-bundler.mjs",
-    "runtime/live-dev-topology.mjs",
     "runtime/vite-config.d.mts",
     "runtime/vite-https.mjs",
     "runtime/vite-https.d.mts",

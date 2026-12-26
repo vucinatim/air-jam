@@ -86,7 +86,7 @@ test("airjam exposes status help", () => {
 
   assert.match(output, /Usage: airjam status/);
   assert.match(output, /--dir <path>/);
-  assert.match(output, /known-port status/);
+  assert.match(output, /who else holds its ports/);
 });
 
 test("airjam exposes reset local help", () => {
@@ -94,7 +94,7 @@ test("airjam exposes reset local help", () => {
 
   assert.match(output, /Usage: airjam reset local/);
   assert.match(output, /--dir <path>/);
-  assert.match(output, /stale known-port/);
+  assert.match(output, /report anything else/);
 });
 
 test("airjam exposes ai-pack help", () => {

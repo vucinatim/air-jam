@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, readlinkSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
-const processIdentitySchema = z
+export const processIdentitySchema = z
   .object({
     processId: z.number().int().positive(),
     started: z.string().min(1),
@@ -74,18 +74,80 @@ export function processScopeNamespace() {
       : `darwin:${execFileSync("sysctl", ["-n", "kern.boottime"], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim()}`);
 }
 
-function processTable(): ProcessRow[] {
+/** What Linux tells about a process, its start in clock ticks since boot; null once it has ended. */
+function linuxProcess(processId: number) {
+  try {
+    const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return {
+      processId,
+      state: fields[0],
+      parentProcessId: Number(fields[1]),
+      groupId: Number(fields[2]),
+      started: `linux:${fields[19]}`,
+    };
+  } catch (error) {
+    if (
+      ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")
+    )
+      return null;
+    throw error;
+  }
+}
+
+/** The numbers of all processes Linux shows us. */
+export const linuxProcessIds = (): number[] =>
+  readdirSync("/proc").map(Number).filter(Number.isInteger);
+
+function linuxProcessTable(): ProcessRow[] {
+  return linuxProcessIds().flatMap((processId) => {
+    try {
+      const command = readFileSync(`/proc/${processId}/cmdline`, "utf8");
+      const current = linuxProcess(processId);
+      return current && current.groupId > 0
+        ? [{ ...current, command: command.replaceAll("\0", " ").trim() }]
+        : [];
+    } catch (error) {
+      if (
+        ["ENOENT", "ESRCH"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        return [];
+      throw error;
+    }
+  });
+}
+
+function windowsStart(processId: number) {
+  const { stdout } = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `(Get-Process -Id ${processId}).StartTime.ToUniversalTime().Ticks`,
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 10_000 },
+  );
+  const ticks = /^\d+$/.exec(stdout?.trim() ?? "");
+  return ticks ? `windows:${ticks[0]}` : null;
+}
+
+export function processTable(): ProcessRow[] {
   if (process.platform === "win32")
     throw new Error(
       "Process scope verification requires a POSIX process table.",
     );
+  if (process.platform === "linux") return linuxProcessTable();
   const source = execFileSync(
     "ps",
     ["-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,stat=,command="],
     {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, LC_ALL: "C" },
+      // macOS prints start times in local time, which may change while a record lives.
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
     },
   );
   return source.split("\n").flatMap((line) => {
@@ -99,36 +161,34 @@ function processTable(): ProcessRow[] {
       return [];
     }
     if (Number(match[3]) === 0) return [];
-    const processId = Number(match[1]);
-    let started = match[4];
-    if (process.platform === "linux") {
-      try {
-        const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
-        started = `linux:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`;
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code === "ENOENT" ||
-          (error as NodeJS.ErrnoException).code === "ESRCH"
-        )
-          return [];
-        throw error;
-      }
-    }
     return [
       processRowSchema.parse({
-        processId,
+        processId: Number(match[1]),
         parentProcessId: Number(match[2]),
         groupId: Number(match[3]),
-        started,
+        started: match[4],
         state: match[5],
         command: match[6],
       }),
     ];
   });
 }
+/** Which process holds this number now; null when it has ended or cannot be told. */
 export function processIdentity(processId: number) {
+  if (process.platform === "linux") {
+    const current = linuxProcess(processId);
+    return current && current.state !== "Z"
+      ? { processId, started: current.started }
+      : null;
+  }
+  if (process.platform === "win32") {
+    const started = windowsStart(processId);
+    return started ? { processId, started } : null;
+  }
   const row = processTable().find((row) => row.processId === processId);
-  return row ? { processId: row.processId, started: row.started } : null;
+  return row && !row.state.startsWith("Z")
+    ? { processId: row.processId, started: row.started }
+    : null;
 }
 function carriesToken(row: ProcessRow, token: string) {
   return row.command.split(/\s+/).includes(processScopeMarker(token));
