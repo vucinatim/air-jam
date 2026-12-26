@@ -48,8 +48,6 @@ export const Ringer = component("ringer", {
   /** Runs from the last blow given or taken, which freezes both for some steps. */
   struck: stopwatch(),
   frozenFor: int(),
-  /** How many steps old the act was when it froze. */
-  frozenAt: int(),
   staggeredFor: int(),
   /** Runs from the end of the last freeze that hurt. */
   hurt: stopwatch(),

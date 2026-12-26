@@ -47,12 +47,14 @@ export const isFrozen = ({
   readonly frozenFor: number;
 }) => struck < seconds(frozenFor) - 1e-6;
 
-/** Steps the act has run, standing still while a blow freezes it. */
-export const actAge = (
-  ringer: Readonly<
-    Pick<RingerEntity["ringer"], "acting" | "struck" | "frozenFor" | "frozenAt">
-  >,
-) => (isFrozen(ringer) ? ringer.frozenAt : ringer.acting * STEPS_PER_SECOND);
+/** Steps the act has run, without those a blow landed in it has frozen. */
+export const actAge = ({
+  acting,
+  struck,
+  frozenFor,
+}: Readonly<Pick<RingerEntity["ringer"], "acting" | "struck" | "frozenFor">>) =>
+  acting * STEPS_PER_SECOND -
+  (struck < acting ? Math.min(struck * STEPS_PER_SECOND, frozenFor) : 0);
 
 /** Starts an act, now or once the freeze of a blow is over. */
 const begin = (ringer: RingerEntity["ringer"], act: Act, after = 0) => {
@@ -62,9 +64,7 @@ const begin = (ringer: RingerEntity["ringer"], act: Act, after = 0) => {
   ringer.wants = "nothing";
 };
 
-/** Stops a body for some steps, wherever it is in its act. */
-const freeze = (ringer: RingerEntity["ringer"], age: number, hold: number) => {
-  ringer.frozenAt = age;
+const freeze = (ringer: RingerEntity["ringer"], hold: number) => {
   ringer.frozenFor = hold;
   ringer.struck = 0;
 };
@@ -109,7 +109,7 @@ export const strikeRinger = (
   if (ringer.hurt < seconds(ROUND.mercy)) return false;
   ringer.health = Math.max(0, ringer.health - blow.damage);
   begin(ringer, ringer.health === 0 ? "out" : "stagger", blow.hold);
-  freeze(ringer, 0, blow.hold);
+  freeze(ringer, blow.hold);
   ringer.hurt = -seconds(blow.hold);
   const push = ringer.health === 0 ? blow.push * 1.35 : blow.push;
   body.velocity.x = blow.toward.x * push;
@@ -394,8 +394,7 @@ export const strike = system(
 
     if (hold === 0) return;
     ringer.landed = true;
-    freeze(ringer, age, hold);
-    ringer.acting = seconds(age - hold);
+    freeze(ringer, hold);
   },
 );
 
