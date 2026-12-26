@@ -12,14 +12,14 @@ const CHOSEN = "chosen";
 /** Objects tried at once for each match, so that one of them is likely to be near, and how often. */
 const CANDIDATES = 8;
 const ROUNDS = 2;
-/** How long a room is remembered after somebody last came to it. */
-const REMEMBER_ROOM_MS = 7 * 24 * 60 * 60 * 1000;
+/** How often a room's book looks whether its match is still there. */
+const LOOK_AFTER_ROOM_MS = 24 * 60 * 60 * 1000;
 /** Where a request entered Cloudflare's network, or an object runs in it. */
 const TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 
 const ask = async (
   object: DurableObjectStub,
-  question: "place" | "choice",
+  question: "place" | "choice" | "life",
   answer?: string,
 ): Promise<string> => {
   const response = await object.fetch(`https://object/${question}`, {
@@ -43,7 +43,7 @@ export const joinRoom = async (
 ): Promise<Response> => {
   if (request.headers.get("upgrade") !== "websocket")
     return new Response("A match is joined over WebSocket.", { status: 426 });
-  const named = (name: string) => objects.get(objects.idFromName(name));
+  const named = (name: string) => objects.getByName(name);
   const book = named(`room/${room}`);
   let chosen = await ask(book, "choice");
   if (!chosen) {
@@ -71,8 +71,10 @@ export const joinRoom = async (
  * in memory while anyone is there. A restart sets the match back to its last
  * finished save, and with nobody left it is forgotten.
  */
-export const matchObject = (
+export const matchObject = <Env>(
   game: Game,
+  /** The binding of this very class, which `joinRoom` is given too. */
+  objects: (env: Env) => DurableObjectNamespace,
   options: Omit<TableOptions, "saved"> = {},
 ) =>
   class MatchObject {
@@ -84,7 +86,10 @@ export const matchObject = (
     /** The newest step known to be on the disk, and when it was the match's. */
     checkpoint: { tick: number; at: number } | null = null;
 
-    constructor(readonly state: DurableObjectState) {}
+    constructor(
+      readonly state: DurableObjectState,
+      readonly env: Env,
+    ) {}
 
     async fetch(request: Request): Promise<Response> {
       if (request.headers.get("upgrade") !== "websocket")
@@ -121,6 +126,10 @@ export const matchObject = (
         const trace = await (await fetch(TRACE_URL)).text();
         return new Response(/^colo=(\w+)$/m.exec(trace)?.[1] ?? "");
       }
+      if (pathname === "/life")
+        return new Response(
+          this.table || (await storage.get(SAVED)) ? "alive" : "",
+        );
       if (pathname !== "/choice") return new Response(null, { status: 404 });
       let chosen = await storage.get<string>(CHOSEN);
       if (!chosen && request.method === "PUT") {
@@ -128,15 +137,29 @@ export const matchObject = (
         chosen = await storage.get<string>(CHOSEN);
         if (!chosen) await storage.put(CHOSEN, (chosen = offered));
       }
-      if (chosen) await storage.setAlarm(Date.now() + REMEMBER_ROOM_MS);
+      if (chosen) await storage.setAlarm(Date.now() + LOOK_AFTER_ROOM_MS);
       return new Response(chosen ?? "");
     }
 
-    /** Everyone has been gone for as long as their seats waited. */
+    /** Every save puts it off, so nobody has been here for as long as seats wait. */
     async alarm(): Promise<void> {
-      if (this.table && !this.table.empty) return;
+      const { storage } = this.state;
+      const chosen = await storage.get<string>(CHOSEN);
+      if (chosen) return this.lookAfterRoom(chosen);
+      if (this.table && !this.table.empty)
+        return storage.setAlarm(Date.now() + this.table.keepSeatMs);
       this.table = null;
-      await this.state.storage.deleteAll();
+      await storage.deleteAll();
+    }
+
+    /** A room leads to the same match for as long as that match lives. */
+    private async lookAfterRoom(chosen: string): Promise<void> {
+      const { storage } = this.state;
+      const match = objects(this.env).getByName(chosen);
+      if (await ask(match, "life"))
+        return storage.setAlarm(Date.now() + LOOK_AFTER_ROOM_MS);
+      // Whoever came while the match was asked has set the alarm anew.
+      if ((await storage.getAlarm()) === null) await storage.deleteAll();
     }
 
     get authority(): Authority | null {
@@ -164,7 +187,11 @@ export const matchObject = (
       const { storage } = this.state;
       try {
         // Otherwise every message to the players would wait for the disk.
-        await storage.put(SAVED, table.save(), { allowUnconfirmed: true });
+        const soon = { allowUnconfirmed: true };
+        await Promise.all([
+          storage.put(SAVED, table.save(), soon),
+          storage.setAlarm(now + table.keepSeatMs, soon),
+        ]);
         await storage.sync();
         this.checkpoint = { tick, at: now };
       } catch (error) {
@@ -189,7 +216,6 @@ export const matchObject = (
           void this.save(table, now);
         if (left) {
           this.timer = null;
-          void this.state.storage.setAlarm(now + table.keepSeatMs);
           return;
         }
         this.timer = setTimeout(

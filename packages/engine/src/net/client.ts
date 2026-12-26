@@ -44,6 +44,7 @@ const REMEMBER_MS = 8000;
 /** Steps a guessed event is remembered for, to be claimed by the authority's own. */
 const REMEMBERED_STEPS = 128;
 const REMEMBER_LEAD_MS = 5000;
+const REMEMBER_GAPS_MS = 2000;
 /** A round trip this much longer than the quickest, and controls come too late to count. */
 const OUT_OF_REACH_MS = MAX_COVER_MS;
 /** For as long as this, or it is only a stall. */
@@ -186,6 +187,8 @@ export class Client implements NetworkSession {
   private view = 0;
   private own = 0;
   private lastFrameAt: number | null = null;
+  /** Milliseconds between this page's own frames lately. */
+  private readonly gaps = new RecentSamples(REMEMBER_GAPS_MS);
   /** When this page last stood still, and the newest step it had to catch up. */
   private stoodStill = { until: Number.NEGATIVE_INFINITY, step: 0 };
 
@@ -360,8 +363,7 @@ export class Client implements NetworkSession {
     this.lastFrameAt = now;
     this.now = now;
     const stoodStill = elapsedMs > STOOD_STILL_MS;
-    // Answers wait for a page that stands still, and say nothing of the line.
-    if (stoodStill) this.reachedAt = now;
+    this.gaps.add(elapsedMs, now);
     const { newest } = this.past;
     const quickest = this.quickest.within(1);
     if (newest && !this.ended && quickest !== null) {
@@ -460,8 +462,11 @@ export class Client implements NetworkSession {
    * lived through seconds late, so none are taken, and the player is told.
    */
   private watchLine(now: number): void {
-    const delayed = this.delayedMs(now);
     const { poor } = this.report;
+    // A message waits for a slow page twice, to leave and to be read. One
+    // hitch may excuse a line, but never clears one that was found full.
+    const gap = this.gaps.within(poor ? 0.5 : 1) ?? 0;
+    const delayed = this.delayedMs(now) - (gap > STOOD_STILL_MS ? gap * 2 : 0);
     if (delayed <= (poor ? IN_REACH_MS : OUT_OF_REACH_MS)) this.reachedAt = now;
     // A stall after a lost packet passes by itself; a full line stays.
     this.report.poor = now - this.reachedAt > POOR_AFTER_MS;

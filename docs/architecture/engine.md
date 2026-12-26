@@ -158,14 +158,15 @@ silent, when to stop) is `MatchTable`, a plain program. A platform's host only
 gives it sockets, time and random numbers. The match stands still while nobody is
 connected.
 
-`matchObject(game)` from `@air-jam/engine/durable-object` makes the same server a
+`matchObject(game, (env) => env.MATCHES)` from `@air-jam/engine/durable-object` makes the same server a
 Cloudflare Durable Object class. The platform stops an object without warning, so
 it saves every two seconds and whenever a seat changes hands: a crash sets the
 match back to the last save that reached the disk. When everyone has been gone for as long as their seats
 wait, it forgets the match. `joinRoom(request, objects, room)` sends a player there. Cloudflare puts an object
 in any of several cities around whoever asked first and never moves it, which can
 double the way. So a new room has several made, and its match goes to one in the
-city its first player came in through.
+city its first player came in through. The room keeps leading there for as long as
+that match lives.
 
 ## Drawing
 
