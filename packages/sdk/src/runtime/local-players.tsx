@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import {
   createContext,
   useContext,
@@ -7,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { useAirJamConfig } from "../context/air-jam-context";
-import type { AirJamInput } from "../core/input";
 import type { AirJamInputBindings } from "../core/input-bindings";
 import { embeddedRuntimeParent } from "./embedded-parent";
 import {

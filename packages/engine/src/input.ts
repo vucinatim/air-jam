@@ -226,3 +226,90 @@ export const airJamInputDescriptionSchema = z.record(
       .strict(),
   ]),
 );
+
+/** What a player's controls mean in one step, by control name. */
+export type StepControls = Readonly<
+  Record<string, boolean | number | AirJamVector>
+>;
+
+/**
+ * Turns the controls sources report at any time into what single steps read:
+ * a press becomes true for one step and is neither lost nor doubled, and a
+ * stick that keeps its direction remembers it while centred.
+ */
+export class ControlSampler {
+  /** Presses each button has already turned into a step. */
+  private readonly consumed = new Map<string, number>();
+  private readonly kept = new Map<string, AirJamVector>();
+
+  constructor(private readonly input: AirJamInput) {}
+
+  /** Lets go of every press made so far: nobody took it, and later is too late. */
+  forget(state: AirJamInputState): void {
+    for (const control of Object.values(this.input))
+      if (control.kind === "button")
+        this.consumed.set(
+          control.name,
+          (state[control.name] as AirJamButtonState).presses,
+        );
+  }
+
+  sample(state: AirJamInputState): StepControls {
+    const values: Record<string, boolean | number | AirJamVector> = {};
+    for (const control of Object.values(this.input)) {
+      const value = state[control.name];
+      if (control.kind === "button") {
+        const { down, presses } = value as AirJamButtonState;
+        const consumed = this.consumed.get(control.name) ?? 0;
+        const pressed = presses > consumed;
+        this.consumed.set(control.name, pressed ? consumed + 1 : consumed);
+        values[control.name] =
+          control.mode === "pressed" ? pressed : down || pressed;
+      } else if (control.kind === "stick" && control.keepDirection) {
+        const vector = value as AirJamVector;
+        if (vector.x !== 0 || vector.y !== 0)
+          this.kept.set(control.name, vector);
+        values[control.name] = this.kept.get(control.name) ?? vector;
+      } else values[control.name] = value as number | AirJamVector;
+    }
+    return values;
+  }
+}
+
+/** Controls as a game hands them over: a button may simply be held or not. */
+export type HeldControls = Readonly<
+  Record<
+    string,
+    boolean | AirJamButtonState | number | AirJamVector | undefined
+  >
+>;
+
+/**
+ * Every control as it is held from now on, with those left out released or
+ * centred. A button given as true counts one press when it was not held.
+ */
+export const holdControls = (
+  input: AirJamInput,
+  before: AirJamInputState,
+  held: HeldControls,
+): AirJamInputState => {
+  for (const name of Object.keys(held))
+    if (!input[name]) throw new Error(`The game has no control ${name}.`);
+  const released = Object.fromEntries(
+    Object.values(input).map((control) => [
+      control.name,
+      control.kind === "button"
+        ? { ...(before[control.name] as AirJamButtonState), down: false }
+        : neutralState(control),
+    ]),
+  );
+  const given = Object.fromEntries(
+    Object.entries(held)
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => [
+        name,
+        typeof value === "object" ? { ...value } : value,
+      ]),
+  );
+  return { ...released, ...agentValuesToInputState(before, given) };
+};

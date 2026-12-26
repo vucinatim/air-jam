@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
+import { defineAirJamInput, stick } from "@air-jam/engine/input";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ControllerInput } from "../src/core/controller-input";
-import { defineAirJamInput, stick } from "../src/core/input";
 import { defineAirJamInputBindings, wasd } from "../src/core/input-bindings";
 import type { PreviewControllerSession } from "../src/preview/manager";
 import { useWorkspaceLocalSeats } from "../src/preview/workspace-local-seats";

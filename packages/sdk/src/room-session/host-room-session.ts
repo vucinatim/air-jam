@@ -1,4 +1,4 @@
-import type { AirJamInput, AirJamInputState } from "../core/input";
+import type { AirJamInput, AirJamInputState } from "@air-jam/engine/input";
 import {
   DEFAULT_ROOM_LIMITS,
   encodeFrame,

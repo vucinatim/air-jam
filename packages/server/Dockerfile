@@ -9,6 +9,7 @@ RUN corepack enable
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY patches ./patches
 COPY packages/cli/package.json ./packages/cli/
+COPY packages/engine/package.json ./packages/engine/
 COPY packages/sdk/package.json ./packages/sdk/
 COPY packages/env/package.json ./packages/env/
 COPY packages/server/package.json ./packages/server/

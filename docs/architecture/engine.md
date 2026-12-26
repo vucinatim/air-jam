@@ -1,0 +1,179 @@
+# Engine
+
+`packages/engine` is Air Jam's game engine, not published yet. This page says how
+it works today; what comes next is planned in the private product repository.
+
+## One world
+
+A game declares its data once: components with typed fields, facts the world has
+one of, and prefabs that name sets of components. The engine keeps every number
+in one block of memory, so copying a world is copying bytes, and a world can be
+compared, hashed, blended with another and described as plain JSON without the
+game's help. Numbers are stored in 32 bits, exactly as they will travel. Slow,
+irregular data is `plain`: JSON checked by a zod schema, copied when it is set so
+nothing outside can change it, and replaced whole.
+
+A `stopwatch` holds the step something began: a swing, a dash, the last hit. It
+is set once, sent once and runs by itself, smoothly in a picture and at the moment
+the entity is shown at, so an animation driven by it always fits the movement.
+
+Entities are visited in the order of their ids on every machine. An id says in
+its top byte for whom the entity was made and counts up from there.
+
+## Systems and rules
+
+The hardest question in online play is what a player's own machine may work out
+ahead of the authority. A game answers it by which of two words it writes:
+
+- A **system** is what one kind of entity does in a step. `self` is the entity
+  acting, and only its owner's controls can be read. The authority runs it for
+  every entity. A player's machine runs it for that player's own, so controls
+  feel instant. Changing another entity there is a guess that the authority's
+  answer replaces.
+- A **rule** is what only the game decides: phases, scores, spawning, dealing
+  cards. It runs only on the authority.
+
+Secrets follow from the same split. A component or facts `knownTo: "authority"`
+does not typecheck inside a system, and the chance a rule draws comes from a seed
+no other machine holds. Chance in a system is shared by every machine. Both are
+named by where they are drawn, not by what was drawn before, because a player's
+machine runs only part of each step.
+
+In a system, `seen` is the world as the acting player saw it and `world` is the
+world as it is: rivals stand where that player's screen drew them, and everything
+else where it is now. Aim is judged by the first, a dodge by the second.
+
+Removing another player's entity in a system is a guess nobody is shown: their
+machine and this one draw it until the authority agrees.
+
+## Commands
+
+A command declares what it accepts and who may send it, and both are required.
+What does not fit never reaches the game's code. A command that is refused, or
+whose code throws, leaves the world untouched and everybody else playing.
+
+## A match
+
+`Match` takes everything that reaches it from outside as the arrivals of one step
+and holds no clock. Those arrivals are its recording, and `replay` plays them
+again and compares the worlds and everything the steps reported and answered,
+refusing a game that keeps something outside. A step is over when it returns, so
+code that waits is refused. A
+step that throws ends the match at the last good world, and the recording leads
+back to the error. The secret behind rules' chance is 32 random bytes the host
+draws for each match, and the stream drawn from it does not give it away.
+
+`playLocally` from `@air-jam/engine/play` runs a match on one machine behind the
+`Session` a screen talks to. A screen calls `frame` and draws `world`, which is
+smooth between steps and holds only what its player may know, as it does online.
+
+## Online
+
+`Authority` decides a match and `Client` is one player's `Session` to it. Both
+are plain programs: a host gives them the time, a `Link` to send on and the
+messages that arrive.
+
+On a WebSocket nothing is ever lost, only late, so each thing is said once there.
+On a line that drops messages, everything is said again until the other side
+confirms it. Commands are the exception that outlives a connection: a page asks
+again until it has the answer, and the authority remembers, in its saves too,
+which it has already carried out.
+
+**Controls** travel stamped with their step, ahead of the authority by as much as
+the worst recent delay asked for. The authority reports how early they came. When
+a few are missing it holds on to what was held; after a fifth of a second the
+player stands still, because they may have let go. A press that came late, by up
+to half a second, is still played, with where it aimed and what its player saw.
+
+**A full line**, as when somebody sends a video beside the game, shows in answers
+that come later than the quickest did. Up to 400 milliseconds are covered by
+sending controls earlier. When it stays worse than that for a second,
+`report.poor` says so: no controls are taken, since they would be lived through
+seconds late, and nothing piles up. It ends when answers come in time again.
+
+**Snapshots** go out as the difference from the one before on a WebSocket, or from
+the last one the player confirmed where messages can be lost. They hold only what
+that player may know. In a match of up to eight players they go out every step, and
+so do controls; in a larger one every second step, since an authority can take only
+so many messages. Both ease off on a line whose answers come later than they could.
+
+**Guessing.** The client steps its player's own entities at once. When a snapshot
+disagrees, it starts over from the snapshot and takes every step since again. The
+world is corrected at once; the picture keeps its place and motion and bends over
+a fifth of a second towards what is right.
+
+**Everyone else** is drawn a little in the past, between two snapshots that both
+arrived. How far is set by seven in ten of the recent deliveries. A Mac's radio
+goes away for almost a tenth of a second twice a second; waiting for the slowest
+would show a rival a tenth of a second later all the time to cover that. Instead
+they move on by themselves until the late one comes, slowing to a rest, and bend to
+where they are. Controls are sent early enough for eight in ten of them to be in time. On a line
+that loses packets this costs about one in ten of the hits an attacker saw land,
+which waiting for every step would keep, a tenth of a second later for everyone.
+
+`seen` on the authority is the world at that same moment, for up to three quarters
+of a second back. It is where the others really were. While they went on by
+themselves on the player's screen, the two can differ.
+
+**What nobody owns**, such as a ball, stands between two moments: the player is
+drawn now and a rival a little in the past. So the ball has a moment of its own.
+It comes to the player's as they get near enough to touch it, which is why it
+answers at once, and to the rival's when they are much nearer, so nobody is seen
+kicking a ball that already left. On the way its time runs up to a third faster or
+slower, more only when the player reaches it sooner than that. Because the page
+works it out by the game's own systems, it also keeps to its walls when nothing
+new comes. This needs to know where entities are, which is what `position2` and
+`position3` say. An entity without one joins the player's moment when their
+systems change it.
+
+**Mistakes** in the picture bend right rather than jump. A large one takes longer,
+so that nothing races across the screen much faster than it can move.
+
+## The server
+
+`serveMatch` from `@air-jam/engine/node` decides one match on this machine, and
+`joinMatch` from `@air-jam/engine/join` is a page's session to it:
+
+```ts
+const server = await serveMatch(arena, { port: 4100 });
+const session = joinMatch(arena, "ws://localhost:4100", { name: "Ana", seat });
+```
+
+`seat` is a secret the page keeps, made by `newSeatKey`. Whoever has it has the
+seat, so a lost connection or a reloaded page comes back to the same place. A page
+connects again by itself and shows the last picture meanwhile. A seat waits a
+minute for its player, then it is free and the lead passes on.
+
+`save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
+goes on from there: the world, the clock, the seats, the chance and the past that
+aiming looks back on. A save made by a version of the game that declares other data
+is refused. The text holds the match's secret, so it belongs where players cannot
+read it.
+
+The recording of a served match reaches back between one and two minutes, from a
+save on the way, so a long match costs no more memory than a short one.
+
+Everything about the people around a match (greeting them, their seats, who is
+silent, when to stop) is `MatchTable`, a plain program. A platform's host only
+gives it sockets, time and random numbers. The match stands still while nobody is
+connected.
+
+`matchObject(game, (env) => env.MATCHES)` from `@air-jam/engine/durable-object` makes the same server a
+Cloudflare Durable Object class. The platform stops an object without warning, so
+it saves every two seconds and whenever a seat changes hands: a crash sets the
+match back to the last save that reached the disk. When everyone has been gone for as long as their seats
+wait, it forgets the match. `joinRoom(request, objects, room)` sends a player there. Cloudflare puts an object
+in any of several cities around whoever asked first and never moves it, which can
+double the way. So a new room has several made, and its match goes to one in the
+city its first player came in through. The room keeps leading there for as long as
+that match lives.
+
+## Measuring feel
+
+`pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one
+process and no real time, over a network that delays, loses and, as a WebSocket
+does, holds everything back behind one lost packet.
+`practiceOnline` puts a person in one seat of such a match, on this machine alone,
+with a line that can be changed while they play.
+`pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
+line, worst moments included.

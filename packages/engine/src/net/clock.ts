@@ -1,0 +1,117 @@
+/** Recent samples, each forgotten after a while, and how bad they get. */
+export class RecentSamples {
+  private readonly samples: { at: number; value: number }[] = [];
+  private sorted: readonly number[] | null = null;
+
+  constructor(private readonly forgetAfterMs: number) {}
+
+  add(value: number, now: number): void {
+    const { samples } = this;
+    while (samples.length > 0 && now - samples[0].at > this.forgetAfterMs)
+      samples.shift();
+    samples.push({ at: now, value });
+    this.sorted = null;
+  }
+
+  /** The value a share of the samples stay within; 1 is the worst. */
+  within(share: number): number | null {
+    this.sorted ??= this.samples
+      .map(({ value }) => value)
+      .sort((one, other) => one - other);
+    const { length } = this.sorted;
+    if (length === 0) return null;
+    return this.sorted[Math.min(length - 1, Math.floor(share * length))];
+  }
+}
+
+/** Answers later than the quickest by this much more, each time, halve the pace, then more. */
+const EASE_EVERY_MS = 150;
+const SLOWEST = 4;
+
+/**
+ * How many times longer to wait between messages on a line whose answers come
+ * this much later than the quickest. A message bundles what it waited for, so
+ * fewer of them take less of a line that has little left.
+ */
+export const easeOff = (delayedMs: number): number =>
+  Math.min(SLOWEST, 1 + Math.floor(Math.max(0, delayedMs) / EASE_EVERY_MS));
+
+/** What is under way on a line, and how long there and back takes at best. */
+export class Flight {
+  private readonly sent: { mark: number; at: number }[] = [];
+  private readonly trips = new RecentSamples(30_000);
+
+  /** Something was sent; `mark` grows with each. */
+  sends(mark: number, now: number): void {
+    this.sent.push({ mark, at: now });
+  }
+
+  /** The other side has everything up to `mark`. */
+  arrived(mark: number, now: number): void {
+    while (this.sent.length > 0 && this.sent[0].mark <= mark) {
+      const { mark: sent, at } = this.sent.shift()!;
+      if (sent === mark) this.trips.add(now - at, now);
+    }
+  }
+
+  get empty(): boolean {
+    return this.sent.length === 0;
+  }
+
+  /** The quickest there and back lately, or null before the first. */
+  get quickestMs(): number | null {
+    return this.trips.within(0);
+  }
+
+  /** How long the oldest thing still under way has been so. */
+  waitedMs(now: number): number {
+    return this.sent.length === 0 ? 0 : now - this.sent[0].at;
+  }
+}
+
+/** Steps away at which a clock would run at twice its speed, had it no limit. */
+const HURRY_STEPS = 40;
+/** The share of its speed it gains or loses at least, while it is not there. */
+const LEAST = 0.02;
+
+/**
+ * A clock counting steps that follows a target without ever jumping or
+ * running backwards: it runs a little faster or slower until it is there.
+ */
+export class GentleClock {
+  private at: number | null = null;
+  private lastNow = 0;
+
+  constructor(
+    private readonly stepMs: number,
+    /** The largest share of its speed it gains or loses. */
+    private readonly most: { faster: number; slower: number },
+    /** Further away than this many steps it gives up being gentle. */
+    private readonly jumpBeyond: number,
+  ) {}
+
+  get steps(): number | null {
+    return this.at;
+  }
+
+  follow(target: number, now: number): number {
+    const passed = Math.max(0, now - this.lastNow) / this.stepMs;
+    this.lastNow = now;
+    if (
+      this.at === null ||
+      Math.abs(target - this.at - passed) > this.jumpBeyond
+    )
+      return (this.at = target);
+    const behind = target - (this.at + passed);
+    // The further away, the more it hurries, so small changes stay unseen.
+    const hurry = behind / HURRY_STEPS;
+    this.at += Math.max(
+      passed * (1 + Math.max(-this.most.slower, Math.min(hurry, -LEAST))),
+      Math.min(
+        passed * (1 + Math.min(this.most.faster, Math.max(hurry, LEAST))),
+        passed + behind,
+      ),
+    );
+    return this.at;
+  }
+}

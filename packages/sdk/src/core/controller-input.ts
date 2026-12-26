@@ -4,7 +4,7 @@ import {
   type AirJamInput,
   type AirJamInputState,
   type AirJamVector,
-} from "./input";
+} from "@air-jam/engine/input";
 
 const roundUnit = (value: number): number =>
   Math.round(Math.max(-1, Math.min(1, value)) * 100) / 100 || 0;

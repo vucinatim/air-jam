@@ -77,6 +77,7 @@ export const testProjects = () => [
     "mcp-server",
     "cli",
     "server",
+    "engine",
     "sdk",
     "create-airjam",
   ].map((id) => ({

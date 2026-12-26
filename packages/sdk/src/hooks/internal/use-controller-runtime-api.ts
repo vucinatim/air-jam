@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import { useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import { useAirJamContext } from "../../context/air-jam-context";
@@ -6,7 +7,6 @@ import {
   useClaimSessionRuntimeOwner,
 } from "../../context/session-scope";
 import { ControllerRuntime } from "../../core/controller-runtime";
-import type { AirJamInput } from "../../core/input";
 import type { AttachableStore } from "../../core/replicated-store";
 import {
   createBrowserControllerEnvironment,

@@ -1,3 +1,9 @@
+import type {
+  AirJamAxisControl,
+  AirJamButtonControl,
+  AirJamStickControl,
+  AirJamVector,
+} from "@air-jam/engine/input";
 import {
   useCallback,
   useContext,
@@ -12,12 +18,6 @@ import {
   type ReactNode,
 } from "react";
 import type { ControllerInput } from "../core/controller-input";
-import type {
-  AirJamAxisControl,
-  AirJamButtonControl,
-  AirJamStickControl,
-  AirJamVector,
-} from "../core/input";
 import { createAirJamDiagnosticError } from "../diagnostics";
 import type { AirJamControllerRuntimeControls } from "../hooks/use-air-jam-controller";
 import {

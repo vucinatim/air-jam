@@ -1,0 +1,287 @@
+import { secretChance } from "./chance";
+import type { Sender } from "./declarations";
+import type { PlayerId } from "./fields";
+import type { Game } from "./game";
+import { completeInputState, ControlSampler, type StepControls } from "./input";
+import { ownJson } from "./owned";
+import { Recorder, type Recording } from "./recording";
+import { loadMatch, saveMatch } from "./saved";
+import {
+  createEmit,
+  GameFault,
+  momentOf,
+  requireDone,
+  runSystems,
+  type Happening,
+} from "./step";
+import { paceOf, PastWorlds } from "./view";
+import { World, type Player, type ReadWorld } from "./world";
+
+/** A command as it arrived; `from` is stamped by the room, never by the sender. */
+export interface SentCommand {
+  readonly from: PlayerId;
+  readonly name: string;
+  /** Plain JSON, or nothing. */
+  readonly payload?: unknown;
+  /** Its payload could not be taken in, so it can only be refused. */
+  readonly unfit?: true;
+}
+
+/** Everything that reaches a match from outside before one step. */
+export interface StepArrivals {
+  /** Who is seated, when that changed. */
+  readonly players?: readonly Player[];
+  /** Each player's controls for this step; at rest when left out. */
+  readonly controls?: ReadonlyMap<PlayerId, StepControls>;
+  /**
+   * The step each player's screen was showing of everyone else when they
+   * acted, with its fraction; the present when left out.
+   */
+  readonly seen?: ReadonlyMap<PlayerId, number>;
+  readonly commands?: readonly SentCommand[];
+}
+
+export type Answer =
+  | { readonly accepted: true }
+  | { readonly accepted: false; readonly reason: string };
+
+export interface StepResult {
+  readonly happenings: readonly Happening[];
+  /** One answer per command, in their order. */
+  readonly answers: readonly Answer[];
+  /** Commands whose own code broke. Their sender was refused and nobody else noticed. */
+  readonly faults: readonly GameFault[];
+}
+
+export interface MatchOptions {
+  /** Known to every machine; systems draw their chance from it. */
+  readonly seed: number;
+  /**
+   * 32 random bytes in hexadecimal, drawn fresh for each match and known only
+   * where it is decided; rules and commands draw their chance from it.
+   */
+  readonly secret: string;
+  /** Steps the recording reaches back at least; the whole match when left out. */
+  readonly recordSteps?: number;
+}
+
+const COMMAND_CHANCE = 0x10000;
+/**
+ * How far back an aim is judged. A player whose connection is worse than that
+ * has to lead their target, rather than others being hit long after they left.
+ */
+const MAX_REWIND_STEPS = 45;
+
+const isRival = (owner: PlayerId, player: PlayerId): boolean =>
+  owner !== 0 && owner !== player;
+
+/** A payload as the match and its recording hold it: owned, or known to be unfit. */
+export const takePayload = (
+  name: string,
+  payload: unknown,
+): Pick<SentCommand, "payload" | "unfit"> => {
+  if (payload === undefined) return {};
+  try {
+    return { payload: ownJson(payload, name) };
+  } catch {
+    return { unfit: true };
+  }
+};
+
+/** Keeps what arrived from changing afterwards, in the world as in the recording. */
+const ownArrivals = (given: StepArrivals): StepArrivals => ({
+  ...given,
+  ...(given.players && {
+    players: ownJson(given.players, "The players") as readonly Player[],
+  }),
+  ...(given.commands && {
+    commands: given.commands.map(({ from, name, payload, unfit }) => ({
+      from,
+      name,
+      ...(unfit ? { unfit } : takePayload(name, payload)),
+    })),
+  }),
+});
+
+/** The controls of a player who touches nothing. */
+export const controlsAtRest = (game: Game): StepControls =>
+  new ControlSampler(game.input).sample(completeInputState(game.input, {}));
+
+/**
+ * One match of a game: a world and the steps that move it. It holds no clock
+ * and touches nothing outside, so the same arrivals always give the same match.
+ */
+export class Match {
+  readonly world: World;
+  /** The world at the steps snapshots are taken of, for a second and more back. */
+  readonly past: PastWorlds;
+  /** The error that ended the match, or null. The world stays as it was before that step. */
+  broken: GameFault | null = null;
+
+  private readonly before: World;
+  private readonly beforeCommand: World;
+  private readonly atRest: StepControls;
+  private readonly recorder: Recorder;
+  private readonly views = new Map<PlayerId, World>();
+
+  constructor(
+    readonly game: Game,
+    readonly options: MatchOptions,
+  ) {
+    this.world = new World(game);
+    this.before = new World(game);
+    this.beforeCommand = new World(game);
+    this.past = new PastWorlds(game);
+    this.atRest = controlsAtRest(game);
+    this.recorder = new Recorder(game, options);
+  }
+
+  /** Goes on with a saved match, exactly where it was. */
+  static resume(
+    game: Game,
+    saved: Uint8Array,
+    options: Pick<MatchOptions, "recordSteps"> = {},
+  ): Match {
+    const world = new World(game);
+    const past = new PastWorlds(game);
+    const match = new Match(game, {
+      ...options,
+      ...loadMatch(game, saved, world, past),
+    });
+    match.world.copy(world);
+    for (const one of past.since(0)) match.past.keep(one);
+    match.recorder.startFrom(saved, world.tick);
+    return match;
+  }
+
+  /** The whole match as bytes, to go on with after a restart. Its secret is in it. */
+  save(): Uint8Array {
+    return saveMatch(this.game, this.options, this.world, this.past);
+  }
+
+  step(given: StepArrivals = {}): StepResult {
+    if (this.broken) throw this.broken;
+    const arrivals = ownArrivals(given);
+    const result = this.take(arrivals);
+    this.recorder.note(result);
+    return result;
+  }
+
+  private take(arrivals: StepArrivals): StepResult {
+    const { world, game } = this;
+    if (this.recorder.isFull(world.tick))
+      this.recorder.startFrom(this.save(), world.tick);
+    this.recorder.record(world.tick + 1, arrivals);
+    this.before.copy(world);
+    world.tick += 1;
+    if (arrivals.players) world.players = arrivals.players;
+    const happenings: Happening[] = [];
+    const faults: GameFault[] = [];
+    try {
+      const answers = (arrivals.commands ?? []).map((sent, index) =>
+        this.answer(sent, index, happenings, faults),
+      );
+      for (const view of this.views.values()) view.tick = -1;
+      runSystems(game, {
+        world,
+        seed: this.options.seed,
+        secret: this.options.secret,
+        controls: (player) =>
+          (player === null ? undefined : arrivals.controls?.get(player)) ??
+          this.atRest,
+        seen: (player) => this.seenBy(player, arrivals),
+        happenings,
+      });
+      if (world.tick % paceOf(world) === 0) this.past.keep(world);
+      return { happenings, answers, faults };
+    } catch (error) {
+      if (!(error instanceof GameFault)) throw error;
+      this.broken = error;
+      world.copy(this.before);
+      return { happenings: [], answers: [], faults: [error] };
+    }
+  }
+
+  /** What reached the match so far; `replay` plays it again exactly. */
+  recording(): Recording {
+    return this.recorder.recording(this.world);
+  }
+
+  /**
+   * The rivals as the player's screen showed them, and the rest as it is:
+   * their own, and what nobody owns, which is shown now where it is near them.
+   */
+  private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
+    const tick = player === null ? undefined : seen?.get(player);
+    if (player === null || tick === undefined || this.past.newest === null)
+      return this.world;
+    const view = this.views.get(player) ?? new World(this.game);
+    this.views.set(player, view);
+    if (view.tick !== this.world.tick) {
+      this.past.show(view, Math.max(tick, this.world.tick - MAX_REWIND_STEPS));
+      view.tick = this.world.tick;
+      view.takeFacts(this.world);
+    }
+    for (const slot of [...view.living()])
+      if (!isRival(view.owners.array[slot], player)) view.removeAt(slot);
+    view.sweep();
+    for (const slot of this.world.living())
+      if (!isRival(this.world.owners.array[slot], player))
+        view.take(this.world, slot);
+    return view;
+  }
+
+  private answer(
+    sent: SentCommand,
+    index: number,
+    happenings: Happening[],
+    faults: GameFault[],
+  ): Answer {
+    const refused = (reason: string): Answer => ({ accepted: false, reason });
+    const { world, game } = this;
+    const command = game.commands.find(({ name }) => name === sent.name);
+    if (!command) return refused(`There is no command ${sent.name}.`);
+    this.beforeCommand.copy(world);
+    const caused: Happening[] = [];
+    try {
+      if (!this.maySend(command.from, sent.from))
+        return refused(`You cannot send ${sent.name} now.`);
+      const payload = command.accepts.safeParse(sent.payload);
+      if (sent.unfit || !payload.success)
+        return refused(`${sent.name} does not take that.`);
+      const context = {
+        ...momentOf(game, world.tick),
+        world,
+        from: sent.from,
+        payload: payload.data as never,
+        random: secretChance(
+          this.options.secret,
+          world.tick,
+          COMMAND_CHANCE + index,
+        ),
+        emit: createEmit(world.tick, caused),
+      };
+      const refusal = world.change(() => command.run(context));
+      requireDone(refusal);
+      world.sweep();
+      if (!refusal) {
+        happenings.push(...caused);
+        return { accepted: true };
+      }
+      world.copy(this.beforeCommand);
+      return refused(refusal.refused);
+    } catch (error) {
+      world.copy(this.beforeCommand);
+      faults.push(new GameFault(`The command ${sent.name}`, world.tick, error));
+      return refused(`${sent.name} did not work.`);
+    }
+  }
+
+  private maySend(rule: Sender, from: PlayerId): boolean {
+    const player = this.world.player(from);
+    if (!player) return false;
+    if (rule === "anyone") return true;
+    if (rule === "leader") return player.leader;
+    return rule({ player: from, world: this.world });
+  }
+}

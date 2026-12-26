@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
+import { axis, button, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { AxisButton, ControlButton, Stick } from "../src/components/controls";
 import { GamepadLayout } from "../src/components/gamepad-layout";
 import { ControllerInput } from "../src/core/controller-input";
-import { axis, button, defineAirJamInput, stick } from "../src/core/input";
 import {
   controllerRuntimeContext,
   fixedControllerOrientationContext,

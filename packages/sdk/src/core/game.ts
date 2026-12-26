@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import { z } from "zod";
 import type { AirJamAgentContract } from "../agent/agent-contract";
 import {
@@ -8,7 +9,6 @@ import {
 import type { PrefabDeclarationCatalog } from "../prefabs/types";
 import { airJamAssetsSchema, type AirJamAssets } from "./assets";
 import { HostRuntime, type HostRuntimeFactory } from "./host-runtime";
-import type { AirJamInput } from "./input";
 import type { AirJamInputBindings } from "./input-bindings";
 import type { AttachableStore } from "./replicated-store";
 import type { AirJamSettings, SettingsValues } from "./settings";

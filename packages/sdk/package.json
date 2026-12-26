@@ -269,6 +269,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@air-jam/engine": "workspace:*",
     "@testing-library/react": "^16.3.2",
     "@types/howler": "^2.2.12",
     "@types/jsdom": "^30.0.0",

@@ -1,6 +1,6 @@
+import { axis, button, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { describe, expect, it } from "vitest";
 import { ControllerInput } from "../src/core/controller-input";
-import { axis, button, defineAirJamInput, stick } from "../src/core/input";
 import {
   arrows,
   defineAirJamInputBindings,

@@ -1,4 +1,9 @@
 // Runs in plain Node: the core host runtime needs no React and no DOM.
+import {
+  axis,
+  defineAirJamInput,
+  type AirJamInputValues,
+} from "@air-jam/engine/input";
 import { describe, expect, it, vi } from "vitest";
 import {
   agentStore,
@@ -12,11 +17,6 @@ import {
 import { type AirJamHostEnvironment } from "../src/core/environment";
 import { defineAirJamGame } from "../src/core/game";
 import { HostRuntime } from "../src/core/host-runtime";
-import {
-  axis,
-  defineAirJamInput,
-  type AirJamInputValues,
-} from "../src/core/input";
 import { replayAirJamInputLog } from "../src/core/replay-input-log";
 import {
   createAirJamStore,
