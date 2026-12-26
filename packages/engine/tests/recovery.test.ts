@@ -332,6 +332,78 @@ it("judges each strike by where the rival stood on the striker's screen just the
   expect(bad[Math.floor(bad.length * 0.8)]).toBeLessThan(0.05);
 });
 
+it("shows a strike what nobody owns where the striker's screen drew it, beside a rival too", () => {
+  const input = defineAirJamInput({ strike: button("pressed") });
+  const Body = component("body", { position: position2() });
+  const RunnerPrefab = prefab("runner", [Body]);
+  const FlyPrefab = prefab("fly", [Body]);
+  const Struck = event("struck", { at: position2() });
+  const orbit = (tick: number, radius: number) => ({
+    x: 30 + Math.sin(tick / 20) * radius,
+    y: Math.cos(tick / 20) * radius,
+  });
+  const pond = defineGame({
+    name: "pond",
+    input,
+    world: [Body],
+    prefabs: [RunnerPrefab, FlyPrefab],
+    events: [Struck],
+    systems: [
+      rule("arrive", ({ world, tick }) => {
+        if (tick === 1) world.spawn(FlyPrefab);
+        for (const { id } of world.players)
+          if (!world.each(Body).some(({ owner }) => owner === id))
+            world.spawn(RunnerPrefab, { owner: id });
+      }),
+      // The second player circles far away, and the fly beside them.
+      system("move", [Body], ({ self, tick }) => {
+        if (self.owner === 1) self.body.position = { x: tick % 2, y: 0 };
+        else self.body.position = orbit(tick, self.owner === null ? 9 : 8);
+      }),
+      system("strike", [Body], ({ seen, input: read, emit }) => {
+        if (!read(input).strike) return;
+        for (const { owner, body } of seen.each(Body))
+          if (owner === null) emit(Struck, { at: body.position });
+      }),
+    ],
+  });
+  const drawn: Vec2[] = [];
+  let strikes = 0;
+  const match = pretendMatch(pond, {
+    bots: [
+      ({ session, now }) => {
+        const strike = now > 3000 && Math.floor(now / 200) > strikes;
+        if (!strike) return {};
+        strikes = Math.floor(now / 200);
+        const fly = session.world.each(Body).find(({ owner }) => !owner)!;
+        drawn.push({ x: fly.body.position.x, y: fly.body.position.y });
+        return { strike };
+      },
+      still,
+    ],
+    network: networkProfiles.far,
+    seed: 5,
+  });
+  const judged: Vec2[] = [];
+  const { match: decided } = match.authority;
+  const step = decided.step.bind(decided);
+  decided.step = (arrivals) => {
+    const result = step(arrivals);
+    for (const { values } of result.happenings)
+      judged.push((values as { at: Vec2 }).at);
+    return result;
+  };
+  match.play(10);
+  expect(judged.length).toBeGreaterThan(30);
+  const apart = judged.map((at, index) =>
+    Math.hypot(at.x - drawn[index].x, at.y - drawn[index].y),
+  );
+  // The fly moves 0.45 a step, and was drawn a frame before the strike.
+  expect(Math.max(...apart)).toBeLessThan(1);
+  const recording = JSON.parse(JSON.stringify(decided.recording()));
+  expect(replay(pond, recording).world.hash()).toBe(decided.world.hash());
+});
+
 it("a recording of commands that carry nothing, or what no command can, replays", () => {
   const match = new Match(counting, options);
   match.step({

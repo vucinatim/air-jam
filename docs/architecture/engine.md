@@ -40,11 +40,15 @@ named by where they are drawn, not by what was drawn before, because a player's
 machine runs only part of each step.
 
 In a system, `seen` is the world as the acting player saw it and `world` is the
-world as it is: rivals stand where that player's screen drew them, and everything
-else where it is now. Aim is judged by the first, a dodge by the second.
+world as it is. In `seen`, rivals and what nobody owns stand where that player's
+screen drew them, and their own entities where they are now. Aim is judged by the
+first, a dodge by the second. What a player reaches for may be gone from `world`
+already, because somebody else was there first.
 
-Removing another player's entity in a system is a guess nobody is shown: their
-machine and this one draw it until the authority agrees.
+What a system removes disappears at once on the acting player's own screen when
+nobody owns it, such as a coin, and comes back only if the authority disagrees. A
+rival's entity is another matter: a wrong death is not shown and taken back, so
+everybody goes on drawing it until the authority has decided.
 
 ## Commands
 
@@ -112,8 +116,10 @@ that loses packets this costs about one in ten of the hits an attacker saw land,
 which waiting for every step would keep, a tenth of a second later for everyone.
 
 `seen` on the authority is the world at that same moment, for up to three quarters
-of a second back. It is where the others really were. While they went on by
-themselves on the player's screen, the two can differ.
+of a second back, and what nobody owns at the moment of its own described next: the
+page tells with each step which moment it showed what is contested nearby. Things
+stand there as they really were. While rivals went on by themselves on the
+player's screen, or a mistake was bending right, the two can differ.
 
 **What nobody owns**, such as a ball, stands between two moments: the player is
 drawn now and a rival a little in the past. So the ball has a moment of its own.
@@ -172,6 +178,9 @@ city its first player came in through.
 `pretendMatch` from `@air-jam/engine/testing` plays whole matches with bots in one
 process and no real time, over a network that delays, loses and, as a WebSocket
 does, holds everything back behind one lost packet.
+Whenever a screen is due, its bot acts first, then the frame is drawn, then the
+watcher given to `play` sees it. The match decides its steps in between.
+
 `practiceOnline` puts a person in one seat of such a match, on this machine alone,
 with a line that can be changed while they play.
 `pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
