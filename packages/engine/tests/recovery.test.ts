@@ -18,6 +18,7 @@ import {
   prefab,
   replay,
   rule,
+  stick,
   system,
   type Vec2,
 } from "../src/index";
@@ -333,7 +334,11 @@ it("judges each strike by where the rival stood on the striker's screen just the
   expect(bad[Math.floor(bad.length * 0.8)]).toBeLessThan(0.05);
 });
 
-const reaching = defineAirJamInput({ strike: button("pressed") });
+const reaching = defineAirJamInput({
+  strike: button("pressed"),
+  /** Which strike it is, in hundredths. */
+  count: stick(),
+});
 const Body = component("body", { position: position2() });
 const Fly = component("fly", { nth: int() });
 const RunnerPrefab = prefab("runner", [Body]);
@@ -342,6 +347,7 @@ const Struck = event("struck", {
   at: position2(),
   owner: player(),
   nth: int(),
+  strike: int(),
 });
 const FLIES = 40;
 const orbit = (tick: number, radius: number, x: number, turned = 0) => ({
@@ -373,63 +379,85 @@ const pond = defineGame({
       self.body.position = orbit(tick, 9, nth % 2 ? 0 : 30, nth);
     }),
     system("strike", [Body], ({ self, seen, input: read, emit }) => {
-      if (self.owner === null || !read(reaching).strike) return;
+      const { strike, count } = read(reaching);
+      if (self.owner === null || !strike) return;
       for (const { id, owner, body } of seen.each(Body)) {
         const nth = seen.get(id, Fly)?.fly.nth ?? 0;
         if (owner !== self.owner)
-          emit(Struck, { at: body.position, owner, nth });
+          emit(Struck, {
+            at: body.position,
+            owner,
+            nth,
+            strike: Math.round(count.x * 100),
+          });
       }
     }),
   ],
 });
 
-it("shows a strike everything nobody owns where the striker's screen drew it, however much there is", () => {
-  const drawn: Vec2[][] = [];
-  let strikes = 0;
-  const match = pretendMatch(pond, {
-    bots: [
-      ({ session, now }) => {
-        const strike = now > 3000 && Math.floor(now / 200) > strikes;
-        if (!strike) return {};
-        strikes = Math.floor(now / 200);
-        const flies: Vec2[] = [];
-        for (const { body, fly } of session.world.each(Body, Fly))
-          flies[fly.nth] = { x: body.position.x, y: body.position.y };
-        drawn.push(flies);
-        return { strike };
+it.each([
+  ["on a line that keeps up", { network: networkProfiles.far, everyMs: 200 }],
+  [
+    // The one before is long bent right when the next strike falls into a stall.
+    "while no news comes",
+    {
+      network: {
+        ...networkProfiles.far,
+        pauses: { everyMs: 1500, lastMs: 400 },
       },
-      still,
-    ],
-    network: networkProfiles.far,
-    seed: 5,
-  });
-  const judged: { nth: number; at: Vec2 }[][] = [];
-  const { match: decided } = match.authority;
-  const step = decided.step.bind(decided);
-  decided.step = (arrivals) => {
-    const result = step(arrivals);
-    const struck = result.happenings
-      .map(({ values }) => values as { owner: number; nth: number; at: Vec2 })
-      .filter(({ owner }) => owner === null);
-    if (struck.length > 0) judged.push(struck);
-    return result;
-  };
-  match.play(8);
-  expect(judged.length).toBeGreaterThan(20);
-  const apart = judged.flatMap((flies, strike) =>
-    flies.map(({ nth, at }) => {
-      const { x, y } = drawn[strike][nth];
-      return Math.hypot(at.x - x, at.y - y);
-    }),
-  );
-  expect(apart.length).toBe(judged.length * FLIES);
-  // A fly moves 0.45 a step and was drawn a frame before the strike, which is
-  // up to three steps for one on its way to the player.
-  expect(Math.max(...apart)).toBeLessThan(1.35);
-  const recording = JSON.parse(JSON.stringify(decided.recording()));
-  expect(replay(pond, recording).world.hash()).toBe(decided.world.hash());
-  expect(() => replay(pond, { ...recording, version: 1 })).toThrow(/version 1/);
-});
+      everyMs: 1500,
+    },
+  ],
+])(
+  "shows a strike everything nobody owns where the striker's screen drew it, %s",
+  (_line, { network, everyMs }) => {
+    const drawn: Vec2[][] = [];
+    let last = 0;
+    const match = pretendMatch(pond, {
+      bots: [
+        ({ session, now }) => {
+          if (now < 3400 + drawn.length * everyMs) return {};
+          const flies: Vec2[] = [];
+          for (const { body, fly } of session.world.each(Body, Fly))
+            flies[fly.nth] = { x: body.position.x, y: body.position.y };
+          last = drawn.push(flies) - 1;
+          return { strike: true, count: { x: last / 100, y: 0 } };
+        },
+        still,
+      ],
+      network,
+      seed: 5,
+    });
+    match.upload = networkProfiles.far;
+    const apart: number[] = [];
+    const { match: decided } = match.authority;
+    const step = decided.step.bind(decided);
+    decided.step = (arrivals) => {
+      const result = step(arrivals);
+      for (const { values } of result.happenings) {
+        const { at, owner, nth, strike } = values as {
+          at: Vec2;
+          owner: number | null;
+          nth: number;
+          strike: number;
+        };
+        const { x, y } = owner === null ? drawn[strike][nth] : at;
+        if (owner === null) apart.push(Math.hypot(at.x - x, at.y - y));
+      }
+      return result;
+    };
+    match.play(8);
+    expect(apart.length).toBeGreaterThanOrEqual(3 * FLIES);
+    // A fly moves 0.45 a step and was drawn a frame before the strike, which
+    // is up to three steps for one on its way to the player.
+    expect(Math.max(...apart)).toBeLessThan(1.35);
+    const recording = JSON.parse(JSON.stringify(decided.recording()));
+    expect(replay(pond, recording).world.hash()).toBe(decided.world.hash());
+    expect(() => replay(pond, { ...recording, version: 1 })).toThrow(
+      /version 1/,
+    );
+  },
+);
 
 it("takes a coin off the collector's screen at once, and off the other's when it is gone", () => {
   const Coin = component("coin", {});
@@ -489,7 +517,7 @@ it("does not let a page choose the moment one rival is judged at", () => {
       .map(({ id }) => [id, tick - stepsAgo] as const);
     const sight = { others: tick, things };
     const { happenings } = match.step({
-      controls: new Map([[1, { strike: true }]]),
+      controls: new Map([[1, { strike: true, count: { x: 0, y: 0 } }]]),
       seen: new Map([[1, sight]]),
     });
     // The recording holds what was seen, whatever its giver does with it next.

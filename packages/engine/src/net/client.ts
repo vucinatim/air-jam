@@ -398,7 +398,7 @@ export class Client implements NetworkSession {
           drawn: this.shown,
           me: this.me,
           speeds: this.speeds,
-          view,
+          view: this.othersAt(view),
           own: own - 1,
           now,
           passed: elapsedMs / this.stepMs,
@@ -506,10 +506,10 @@ export class Client implements NetworkSession {
         : roundControls(this.game.input, this.sampler.sample(this.held)),
       seen: {
         others: roundSeen(tick, Math.min(tick, this.othersAt(view))),
-        things: this.shared.apart().map(([id, at]) => [
+        things: this.shared.apart().map(({ id, at, isNow }) => [
           id,
-          // With the player's own it is now; the step before is the last to look up.
-          at >= this.own ? tick : roundSeen(tick, Math.min(tick - 1, at)),
+          // The step before is the last there is to look up.
+          isNow ? tick : roundSeen(tick, Math.min(tick - 1, at)),
         ]),
       },
     };
@@ -584,7 +584,7 @@ export class Client implements NetworkSession {
       const id = world.ids.array[slot];
       if (id === 0 || world.owners.array[slot] !== 0) continue;
       if (!this.shared.has(id)) touched = true;
-      this.shared.touch(id, this.now, this.view);
+      this.shared.touch(id, this.now, this.othersAt(this.view));
     }
     return touched;
   }
@@ -691,7 +691,8 @@ export class Client implements NetworkSession {
   private composePicture(target: World, back: number): void {
     const { past, shared } = this;
     const newest = past.newest!;
-    past.show(target, this.othersAt(this.view - back));
+    const others = this.othersAt(this.view - back);
+    past.show(target, others);
     for (const slot of target.living())
       if (
         this.isHere(target, slot) ||
@@ -703,12 +704,16 @@ export class Client implements NetworkSession {
     target.sweep();
     const latest = this.guesses.get(this.tick)?.world ?? newest;
     // Steps are drawn from one behind the newest, so there is always a next.
-    const now = this.own - 1;
+    const now = this.own - 1 - back;
     for (const slot of latest.living()) {
       if (!this.isHere(latest, slot)) continue;
       const id = latest.ids.array[slot];
-      const at = shared.atOf(id) ?? now;
-      this.takeAt(target, id, Math.min(this.tick, at - back));
+      let at = now;
+      if (latest.owners.array[slot] !== this.me) {
+        const apart = shared.apartAt(id);
+        at = apart === null ? others : Math.max(others, apart - back);
+      }
+      this.takeAt(target, id, Math.min(this.tick, at));
     }
   }
 

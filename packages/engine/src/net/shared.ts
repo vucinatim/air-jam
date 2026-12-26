@@ -51,21 +51,24 @@ export interface Look {
  */
 export class SharedEntities {
   private readonly entities = new Map<EntityId, SharedEntity>();
+  /** The player's own step at the last look. */
+  private own = 0;
 
   has(id: EntityId): boolean {
     return this.entities.has(id);
   }
 
-  /** The step an entity is shown at, or undefined when it is not shared. */
-  atOf(id: EntityId): number | undefined {
-    return this.entities.get(id)?.at;
+  /** The step an entity is shown at, or null when that is the others'. */
+  apartAt(id: EntityId): number | null {
+    const entity = this.entities.get(id);
+    return entity?.isApart ? entity.at : null;
   }
 
-  /** What is shown at another moment than the others, and at which. */
-  apart(): [id: EntityId, at: number][] {
+  /** What is shown at another moment than the others, at which, and whether that is the player's own. */
+  apart(): { id: EntityId; at: number; isNow: boolean }[] {
     return [...this.entities]
       .filter(([, { isApart }]) => isApart)
-      .map(([id, { at }]) => [id, at]);
+      .map(([id, { at }]) => ({ id, at, isNow: at === this.own }));
   }
 
   /** The player changed it, so it is theirs to see now, wherever it is. */
@@ -78,6 +81,7 @@ export class SharedEntities {
    * worked out here that was not before.
    */
   look({ drawn, me, speeds, view, own, now, passed }: Look): boolean {
+    this.own = own;
     const mine: Mover[] = [];
     const rivals: Mover[] = [];
     let gained = false;
