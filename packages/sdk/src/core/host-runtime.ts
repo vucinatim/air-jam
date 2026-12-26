@@ -148,6 +148,9 @@ const ROOM_GONE = new Set<string>(["not-found", "closed"]);
 /** How often a run's time is saved with its room while somebody plays. */
 const RUN_SAVED_EVERY_MS = 1_000;
 
+/** The phases in which no time runs that a reload could lose, so an idle room may sleep. */
+const BETWEEN_MATCHES = new Set<string | null>(["lobby", "ended"]);
+
 /** A picture that stood still this long was asleep or hidden; a heavy scene stalls for less. */
 const PICTURE_GONE_MS = 5_000;
 
@@ -701,9 +704,11 @@ export class HostRuntime {
   }
 
   private saveRunWhenDue(run: HostRun): void {
+    const { matchPhase, players } = this.store.getState();
     if (
       run.timeMs - this.runSavedAt >= RUN_SAVED_EVERY_MS &&
-      this.store.getState().players.some((player) => player.connected)
+      !BETWEEN_MATCHES.has(matchPhase) &&
+      players.some((player) => player.connected)
     )
       this.publishPresentation();
   }

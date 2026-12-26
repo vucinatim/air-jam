@@ -811,6 +811,17 @@ describe("a run of a game", () => {
     );
     const stopAna = ana.start();
     await clock.advance();
+    // A lobby writes nothing by itself, so a hosted room can sleep.
+    runtime.store.getState().setMatchPhase("lobby");
+    await clock.advance(1_000);
+    const states = () =>
+      link?.sent.filter((data) => String(data).includes('"type":"state"'))
+        .length;
+    const quiet = states();
+    expect(quiet).toBeGreaterThan(0);
+    await clock.advance(30_000);
+    expect(states()).toBe(quiet);
+
     await round.actions.start();
     runtime.store.getState().setMatchPhase("playing");
     const left = (screen = runtime) =>
