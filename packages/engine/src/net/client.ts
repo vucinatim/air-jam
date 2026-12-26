@@ -13,7 +13,7 @@ import { controlsAtRest, takePayload, type Answer } from "../match";
 import type { Session, SessionStatus } from "../play";
 import { fingerprintOf } from "../saved";
 import { runSystems, type Happening } from "../step";
-import { paceOf, PastWorlds } from "../view";
+import { paceOf, PastWorlds, type Sight } from "../view";
 import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
 import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
@@ -24,6 +24,7 @@ import {
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
   MAX_STEPS_PER_MESSAGE,
+  MAX_THINGS_SEEN,
   readAuthorityMessage,
   roundSeen,
   writeClientMessage,
@@ -52,6 +53,8 @@ const POOR_AFTER_MS = 1_000;
 const IN_REACH_MS = 300;
 /** Steps after which nobody needs to hear of a step any more. */
 const STALE_STEPS = 30;
+/** What is drawn within this of the step being taken is shown now. */
+const NOW_STEPS = 2.5;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
 /** Steps after catching up before a report speaks only of steps taken in time. */
@@ -129,6 +132,7 @@ export class Client implements NetworkSession {
   private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
   private readonly spareWorlds: World[] = [];
+  private readonly sight: World;
   private readonly pictureBefore: MovingPicture;
   private readonly pictureAfter: MovingPicture;
   private offsets: Offsets;
@@ -197,6 +201,7 @@ export class Client implements NetworkSession {
     this.fingerprint = fingerprintOf(game);
     this.stepMs = 1000 / game.stepsPerSecond;
     this.shown = new World(game);
+    this.sight = new World(game);
     this.pictureBefore = { now: new World(game), earlier: new World(game) };
     this.pictureAfter = { now: new World(game), earlier: new World(game) };
     this.atRest = controlsAtRest(game);
@@ -494,7 +499,13 @@ export class Client implements NetworkSession {
       controls: this.report.poor
         ? this.atRest
         : roundControls(this.game.input, this.sampler.sample(this.held)),
-      seen: roundSeen(tick, Math.min(tick, this.othersAt(view))),
+      seen: {
+        others: roundSeen(tick, Math.min(tick, this.othersAt(view))),
+        things: this.shared
+          .shownBefore(tick - NOW_STEPS)
+          .slice(0, MAX_THINGS_SEEN)
+          .map(([id, at]) => [id, roundSeen(tick, at)]),
+      },
     };
     if (!this.report.poor) this.stepsToSend.push(stamped);
     this.stepsSinceSent += 1;
@@ -538,7 +549,7 @@ export class Client implements NetworkSession {
     const { tick, controls, seen } = stamped;
     const world = this.guesses.get(tick)?.world ?? this.blankWorld();
     this.guesses.set(tick, { world, stamped });
-    this.compose(world, seen, this.guesses.get(tick - 1)?.world ?? null);
+    this.compose(world, seen.others, this.guesses.get(tick - 1)?.world ?? null);
     world.tick = tick;
     world.guessed = true;
     world.touches.slots.clear();
@@ -552,7 +563,7 @@ export class Client implements NetworkSession {
       seed: this.seed,
       secret: null,
       controls: (player) => (player === this.me ? controls : this.atRest),
-      seen: () => world,
+      seen: () => this.sightOf(world, seen),
       moves: ({ id, owner }) => owner === this.me || this.shared.has(id),
       watch: this.me,
       happenings,
@@ -569,6 +580,15 @@ export class Client implements NetworkSession {
       this.shared.touch(id, this.now, this.view);
     }
     return touched;
+  }
+
+  /** The world a step sees: as it is, but for the things its picture showed earlier. */
+  private sightOf(world: World, { things }: Sight): World {
+    if (things.length === 0) return world;
+    this.sight.copy(world);
+    this.sight.tick = world.tick;
+    for (const [id, step] of things) this.takeAt(this.sight, id, step);
+    return this.sight;
   }
 
   /** Puts together the world a step starts from. */
@@ -636,7 +656,7 @@ export class Client implements NetworkSession {
         const stamped = this.guesses.get(tick)?.stamped ?? {
           tick,
           controls: this.atRest,
-          seen: newest.tick,
+          seen: { others: newest.tick, things: [] },
         };
         touched = this.guess(stamped, false) || touched;
         this.report.stepsRunAgain += 1;

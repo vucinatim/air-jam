@@ -3,15 +3,16 @@ import type { Game } from "../game";
 import type { StepControls } from "../input";
 import type { Answer } from "../match";
 import type { Happening } from "../step";
+import type { Sight } from "../view";
 import { ByteReader, type ByteWriter } from "./bytes";
 import { readControls, writeControls } from "./controls";
 import { readValues, writeValues } from "./values";
 
-/** One player's controls for one step, and the step they saw of the others. */
+/** One player's controls for one step, and what they saw. */
 export interface StampedControls {
   readonly tick: number;
   readonly controls: StepControls;
-  readonly seen: number;
+  readonly seen: Sight;
 }
 
 export interface NumberedCommand {
@@ -51,6 +52,10 @@ export const MAX_COMMANDS_OPEN = 32;
 export const MAX_PAYLOAD_LENGTH = 2_000;
 
 const SEEN_PARTS = 256;
+const CONTROLS_CHANGED = 1;
+const THINGS_SEEN = 2;
+/** Things of their own moment told with one step: those the player could reach soonest. */
+export const MAX_THINGS_SEEN = 8;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
 export const roundSeen = (tick: number, seen: number): number =>
   tick -
@@ -73,10 +78,19 @@ export const writeClientMessage = (
   message.steps.forEach(({ tick, controls, seen }, index) => {
     if (index === 0) writer.u32(tick);
     const now = JSON.stringify(controls);
-    writer.u8(now === previous ? 0 : 1);
+    writer.u8(
+      (now === previous ? 0 : CONTROLS_CHANGED) |
+        (seen.things.length > 0 ? THINGS_SEEN : 0),
+    );
     if (now !== previous) writeControls(writer, game.input, controls);
     previous = now;
-    writer.u16(Math.round((tick - seen) * SEEN_PARTS));
+    writer.u16(Math.round((tick - seen.others) * SEEN_PARTS));
+    if (seen.things.length === 0) return;
+    writer.u8(seen.things.length);
+    for (const [id, step] of seen.things) {
+      writer.count(id);
+      writer.u16(Math.round((tick - step) * SEEN_PARTS));
+    }
   });
   writer.count(message.answered);
   writer.u8(message.commands.length);
@@ -109,12 +123,21 @@ export const readClientMessage = (
   const first = stepCount > 0 ? reader.u32() : 0;
   const steps: StampedControls[] = [];
   for (let index = 0; index < stepCount; index += 1) {
-    const same = reader.u8() === 0;
+    const flags = reader.u8();
+    const same = (flags & CONTROLS_CHANGED) === 0;
     const previous = steps[index - 1]?.controls;
     if (same && !previous) throw new RangeError("Nothing to repeat.");
     const controls = same ? previous : readControls(reader, game.input);
     const tick = first + index;
-    steps.push({ tick, controls, seen: tick - reader.u16() / SEEN_PARTS });
+    const others = tick - reader.u16() / SEEN_PARTS;
+    const thingCount = (flags & THINGS_SEEN) === 0 ? 0 : reader.u8();
+    if (thingCount > MAX_THINGS_SEEN)
+      throw new RangeError("Too many things seen in one step.");
+    const things = Array.from(
+      { length: thingCount },
+      () => [reader.count(), tick - reader.u16() / SEEN_PARTS] as const,
+    );
+    steps.push({ tick, controls, seen: { others, things } });
   }
   const answered = reader.count();
   const commandCount = reader.u8();

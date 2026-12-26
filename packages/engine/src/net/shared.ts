@@ -20,6 +20,8 @@ interface SharedEntity {
   at: number;
   neededAt: number;
   touchedAt: number;
+  /** Steps until the player could be there. */
+  reach: number;
 }
 
 export interface Look {
@@ -54,6 +56,14 @@ export class SharedEntities {
   /** The step an entity is shown at, or undefined when it is not shared. */
   atOf(id: EntityId): number | undefined {
     return this.entities.get(id)?.at;
+  }
+
+  /** What is shown earlier than a step, with its own, soonest reached first. */
+  shownBefore(step: number): [id: EntityId, at: number][] {
+    return [...this.entities]
+      .filter(([, { at }]) => at < step)
+      .sort(([, one], [, other]) => one.reach - other.reach)
+      .map(([id, { at }]) => [id, at]);
   }
 
   /** The player changed it, so it is theirs to see now, wherever it is. */
@@ -94,6 +104,7 @@ export class SharedEntities {
       }
       const known = this.entities.get(id);
       if (!known) continue;
+      known.reach = toMe;
       const { at } = known;
       const toNow = (own - at) / COMFORTABLE + EARLY_STEPS;
       const toThen = (at - view) / COMFORTABLE + EARLY_STEPS;
@@ -132,6 +143,7 @@ export class SharedEntities {
       at: view,
       neededAt: now,
       touchedAt: Number.NEGATIVE_INFINITY,
+      reach: Number.POSITIVE_INFINITY,
     };
     entity.neededAt = now;
     this.entities.set(id, entity);

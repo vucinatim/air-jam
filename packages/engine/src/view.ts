@@ -1,3 +1,4 @@
+import type { EntityId } from "./fields";
 import type { Game } from "./game";
 import { World, type ReadWorld } from "./world";
 
@@ -13,6 +14,14 @@ export const paceOf = ({ players }: ReadWorld): number =>
 
 /** Snapshots kept: two seconds of them in a small match. */
 export const KEPT_SNAPSHOTS = 128;
+
+/** Which moments a player's screen showed when they acted. */
+export interface Sight {
+  /** The step the others stood at, with its fraction. */
+  readonly others: number;
+  /** What nobody owns and was shown before now, each with its own step. */
+  readonly things: readonly (readonly [id: EntityId, step: number])[];
+}
 
 /** The world at past snapshots, newest last, and any moment between them. */
 export class PastWorlds {
@@ -68,6 +77,12 @@ export class PastWorlds {
       later,
       amount: span === 0 ? 1 : Math.max(0, (tick - earlier.tick) / span),
     };
+  }
+
+  /** Takes one entity into a world as it was at a step, unless it was not there. */
+  takeAt(target: World, id: EntityId, tick: number): void {
+    const { earlier, later, amount } = this.around(tick);
+    target.takeBlend(earlier, later, id, amount);
   }
 
   /**
