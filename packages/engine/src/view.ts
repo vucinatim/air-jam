@@ -17,9 +17,9 @@ export const KEPT_SNAPSHOTS = 128;
 
 /** Which moments a player's screen showed when they acted. */
 export interface Sight {
-  /** The step the others stood at, with its fraction. */
+  /** The step everything but the player's own stood at, with its fraction. */
   readonly others: number;
-  /** What nobody owns and was shown before now, each with its own step. */
+  /** What nobody owns and was shown at another step; the step taken itself means now. */
   readonly things: readonly (readonly [id: EntityId, step: number])[];
 }
 

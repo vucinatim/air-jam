@@ -24,7 +24,6 @@ import {
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
   MAX_STEPS_PER_MESSAGE,
-  MAX_THINGS_SEEN,
   readAuthorityMessage,
   roundSeen,
   writeClientMessage,
@@ -54,8 +53,6 @@ const POOR_AFTER_MS = 1_000;
 const IN_REACH_MS = 300;
 /** Steps after which nobody needs to hear of a step any more. */
 const STALE_STEPS = 30;
-/** What is drawn within this of the step being taken is shown now. */
-const NOW_STEPS = 2.5;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
 /** Steps after catching up before a report speaks only of steps taken in time. */
@@ -171,7 +168,10 @@ export class Client implements NetworkSession {
   private compared = 0;
   private shared = new SharedEntities();
   /** Others' entities the player removed as a guess, with the step. */
-  private guessedGone = new Map<EntityId, number>();
+  private guessedGone = new Map<
+    EntityId,
+    { readonly tick: number; agreedAt: number | null }
+  >();
   private stepsToSend: StampedControls[] = [];
   private stepsSinceSent = 0;
   private lastSentAt = Number.NEGATIVE_INFINITY;
@@ -506,10 +506,11 @@ export class Client implements NetworkSession {
         : roundControls(this.game.input, this.sampler.sample(this.held)),
       seen: {
         others: roundSeen(tick, Math.min(tick, this.othersAt(view))),
-        things: this.shared
-          .shownBefore(tick - NOW_STEPS)
-          .slice(0, MAX_THINGS_SEEN)
-          .map(([id, at]) => [id, roundSeen(tick, at)]),
+        things: this.shared.apart().map(([id, at]) => [
+          id,
+          // With the player's own it is now; the step before is the last to look up.
+          at >= this.own ? tick : roundSeen(tick, Math.min(tick - 1, at)),
+        ]),
       },
     };
     if (!this.report.poor) this.stepsToSend.push(stamped);
@@ -575,7 +576,8 @@ export class Client implements NetworkSession {
     });
     this.playGuessed(happenings, first);
     for (const id of others)
-      if (world.slotOf(id) === undefined) this.guessedGone.set(id, tick);
+      if (world.slotOf(id) === undefined)
+        this.guessedGone.set(id, { tick, agreedAt: null });
 
     let touched = false;
     for (const slot of world.touches.slots) {
@@ -587,13 +589,19 @@ export class Client implements NetworkSession {
     return touched;
   }
 
-  /** The world a step sees: as it is, but for the things its picture showed earlier. */
-  private sightOf(world: World, { things }: Sight): World {
-    if (things.length === 0) return world;
-    this.sight.copy(world);
-    this.sight.tick = world.tick;
-    for (const [id, step] of things) this.takeAt(this.sight, id, step);
-    return this.sight;
+  /** The world a step sees, as the authority will put it together: see `Match`. */
+  private sightOf(world: World, { others, things }: Sight): World {
+    const { sight } = this;
+    const steps = new Map(things);
+    sight.copy(world);
+    sight.tick = world.tick;
+    for (const slot of world.living()) {
+      const id = world.ids.array[slot];
+      if (world.owners.array[slot] !== 0 || !this.shared.has(id)) continue;
+      const step = steps.get(id) ?? others;
+      if (step < world.tick) this.takeAt(sight, id, step);
+    }
+    return sight;
   }
 
   /** Puts together the world a step starts from. */
@@ -618,8 +626,13 @@ export class Client implements NetworkSession {
   private takeNews(newest: World): void {
     if (newest.tick === this.compared) return;
     this.compared = newest.tick;
-    for (const [id, tick] of this.guessedGone)
-      if (tick <= newest.tick) this.guessedGone.delete(id);
+    for (const [id, gone] of this.guessedGone) {
+      if (gone.tick > newest.tick) continue;
+      if (newest.slotOf(id) !== undefined) this.guessedGone.delete(id);
+      // The past still shown has it, until that comes to the moment it went.
+      else if (this.view >= (gone.agreedAt ??= newest.tick))
+        this.guessedGone.delete(id);
+    }
     if (this.tick <= newest.tick) {
       // The match went on without us, as after a pause of this page.
       this.tick = newest.tick;
@@ -680,7 +693,13 @@ export class Client implements NetworkSession {
     const newest = past.newest!;
     past.show(target, this.othersAt(this.view - back));
     for (const slot of target.living())
-      if (this.isHere(target, slot)) target.removeAt(slot);
+      if (
+        this.isHere(target, slot) ||
+        // A rival's end waits for the authority; nobody's thing goes at once.
+        (target.owners.array[slot] === 0 &&
+          this.guessedGone.has(target.ids.array[slot]))
+      )
+        target.removeAt(slot);
     target.sweep();
     const latest = this.guesses.get(this.tick)?.world ?? newest;
     // Steps are drawn from one behind the newest, so there is always a next.

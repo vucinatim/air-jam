@@ -1,5 +1,6 @@
 import type { EntityId, PlayerId } from "../fields";
 import type { World } from "../world";
+import { MAX_THINGS_SEEN } from "./messages";
 import { distance, type Speeds } from "./speeds";
 
 /** How much faster or slower than real an entity's time may run while nobody needs it at once. */
@@ -12,16 +13,18 @@ const RIVAL_NEARER = 3;
 const EARLY_STEPS = 6;
 /** Milliseconds an entity stays worked out here after it last needed to be. */
 const LINGER_MS = 500;
+/** Closer than this to the others' moment is with them. */
+const WITH_OTHERS = 0.01;
 /** What could not reach the player for this many steps does not concern them. */
 const FAR_STEPS = 120;
 
 interface SharedEntity {
   /** The step it is shown at, with its fraction. */
   at: number;
+  /** Whether that is another step than the others'. */
+  isApart: boolean;
   neededAt: number;
   touchedAt: number;
-  /** Steps until the player could be there. */
-  reach: number;
 }
 
 export interface Look {
@@ -58,11 +61,10 @@ export class SharedEntities {
     return this.entities.get(id)?.at;
   }
 
-  /** What is shown earlier than a step, with its own, soonest reached first. */
-  shownBefore(step: number): [id: EntityId, at: number][] {
+  /** What is shown at another moment than the others, and at which. */
+  apart(): [id: EntityId, at: number][] {
     return [...this.entities]
-      .filter(([, { at }]) => at < step)
-      .sort(([, one], [, other]) => one.reach - other.reach)
+      .filter(([, { isApart }]) => isApart)
       .map(([id, { at }]) => [id, at]);
   }
 
@@ -104,7 +106,6 @@ export class SharedEntities {
       }
       const known = this.entities.get(id);
       if (!known) continue;
-      known.reach = toMe;
       const { at } = known;
       const toNow = (own - at) / COMFORTABLE + EARLY_STEPS;
       const toThen = (at - view) / COMFORTABLE + EARLY_STEPS;
@@ -112,8 +113,12 @@ export class SharedEntities {
       if (toMe <= toNow && toMe <= toRival * RIVAL_NEARER) wanted.set(id, toMe);
       else if (toRival < toMe && toRival <= toThen) wanted.set(id, -1);
     }
+    const reachOf = (id: EntityId, { touchedAt }: SharedEntity) =>
+      now - touchedAt < LINGER_MS ? 0 : wanted.get(id);
+    const served = this.served(reachOf);
     for (const [id, entity] of this.entities) {
-      const reach = now - entity.touchedAt < LINGER_MS ? 0 : wanted.get(id);
+      const isServed = served.has(id);
+      const reach = isServed ? reachOf(id, entity) : -1;
       let rate = 0;
       if (reach !== undefined && reach >= 0) {
         const gap = own - entity.at;
@@ -128,22 +133,53 @@ export class SharedEntities {
         rate >= 0
           ? Math.min(target, entity.at + stepsOn)
           : Math.max(target, entity.at + stepsOn);
-      entity.at = Math.max(view, Math.min(own, entity.at));
+      entity.at =
+        isServed || entity.isApart
+          ? Math.max(view, Math.min(own, entity.at))
+          : view;
+      entity.isApart = entity.at - view > WITH_OTHERS;
       if (now - entity.neededAt > LINGER_MS) {
         // Nobody needs it here any more: it goes back to the others' moment.
         entity.at = Math.max(view, entity.at - passed * COMFORTABLE);
-        if (entity.at - view < 0.01) this.entities.delete(id);
+        if (entity.at - view < WITH_OTHERS) this.entities.delete(id);
       }
     }
     return gained;
   }
 
+  /**
+   * The entities that may be apart from the others: those already on their
+   * way first, so there are never more than can be told, and when something
+   * nearer waits for a place, the furthest of them turns back.
+   */
+  private served(
+    reachOf: (id: EntityId, entity: SharedEntity) => number | undefined,
+  ): Set<EntityId> {
+    const nearest = [...this.entities]
+      .map(([id, entity]) => {
+        const reach = reachOf(id, entity) ?? -1;
+        return {
+          id,
+          isApart: entity.isApart,
+          reach: reach < 0 ? Number.POSITIVE_INFINITY : reach,
+        };
+      })
+      .filter(({ isApart, reach }) => isApart || Number.isFinite(reach))
+      .sort((one, other) => one.reach - other.reach);
+    let free =
+      MAX_THINGS_SEEN - nearest.filter(({ isApart }) => isApart).length;
+    const served = nearest
+      .slice(0, MAX_THINGS_SEEN)
+      .filter(({ isApart }) => isApart || (free -= 1) >= 0);
+    return new Set(served.map(({ id }) => id));
+  }
+
   private need(id: EntityId, now: number, view: number): SharedEntity {
     const entity = this.entities.get(id) ?? {
       at: view,
+      isApart: false,
       neededAt: now,
       touchedAt: Number.NEGATIVE_INFINITY,
-      reach: Number.POSITIVE_INFINITY,
     };
     entity.neededAt = now;
     this.entities.set(id, entity);

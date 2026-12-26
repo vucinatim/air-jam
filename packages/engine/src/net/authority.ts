@@ -82,6 +82,12 @@ class Seat {
   constructor(public player: Player) {}
 }
 
+/** What a screen shows some steps on, as far as anyone knows. */
+const laterBy = (steps: number, { others, things }: Sight): Sight => ({
+  others: others + steps,
+  things: things.map(([id, step]) => [id, step + steps]),
+});
+
 /** One player's connection as its host drives it. */
 export interface Connection {
   /** Hands over a message that arrived now. A malformed one throws, and its sender should be cut off. */
@@ -366,12 +372,9 @@ export class Authority {
     const base = arrived ?? {
       tick,
       controls: holds ? heldControls(input, seat.last!.controls) : this.atRest,
-      seen: {
-        others: seat.last
-          ? seat.last.seen.others + (tick - seat.last.tick)
-          : tick,
-        things: [],
-      },
+      seen: seat.last
+        ? laterBy(tick - seat.last.tick, seat.last.seen)
+        : { others: tick, things: [] },
     };
     seat.last = base;
     // A late press is played now with all that belonged to it: where it aimed

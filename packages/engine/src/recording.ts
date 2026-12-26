@@ -13,6 +13,9 @@ import { fromBase64, toBase64 } from "./saved";
 import type { Sight } from "./view";
 import type { Player, World } from "./world";
 
+/** Goes up when an older recording can no longer be replayed. */
+const VERSION = 2;
+
 interface RecordedStep {
   readonly tick: number;
   readonly players?: readonly Player[];
@@ -25,7 +28,7 @@ interface RecordedStep {
 
 /** Everything that reached a match, as plain JSON. */
 export interface Recording {
-  readonly version: 1;
+  readonly version: typeof VERSION;
   readonly game: string;
   readonly stepsPerSecond: number;
   readonly seed: number;
@@ -122,7 +125,11 @@ export class Recorder {
       tick,
       ...(players && { players }),
       ...(Object.keys(changed).length > 0 && { controls: changed }),
-      ...(seen?.size && { seen: Object.fromEntries(seen) }),
+      ...(seen?.size && {
+        seen: Object.fromEntries(
+          [...seen].map(([player, sight]) => [player, structuredClone(sight)]),
+        ),
+      }),
       ...(commands?.length && { commands }),
     };
     if (Object.keys(step).length > 1) this.stretches.at(-1)!.steps.push(step);
@@ -131,7 +138,7 @@ export class Recorder {
   recording(world: World): Recording {
     const [{ start }] = this.stretches;
     return {
-      version: 1,
+      version: VERSION,
       game: this.game.name,
       stepsPerSecond: this.game.stepsPerSecond,
       seed: this.options.seed,
@@ -159,6 +166,12 @@ export const replay = (game: Game, recording: Recording): Match => {
   )
     throw new Error(
       `This is a recording of ${recording.game}, not ${game.name}.`,
+    );
+  // It may come from a file, whatever its type says.
+  const version: number = recording.version;
+  if (version !== VERSION)
+    throw new Error(
+      `This recording has version ${version}, and this engine replays version ${VERSION}. Replay it with the engine that made it.`,
     );
   const { seed, secret, start } = recording;
   const match =

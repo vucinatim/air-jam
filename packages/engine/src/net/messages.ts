@@ -54,8 +54,8 @@ export const MAX_PAYLOAD_LENGTH = 2_000;
 const SEEN_PARTS = 256;
 const CONTROLS_CHANGED = 1;
 const THINGS_SEEN = 2;
-/** Things of their own moment told with one step: those the player could reach soonest. */
-export const MAX_THINGS_SEEN = 8;
+/** Things nobody owns that a page shows at another moment than the others, all told with every step. */
+export const MAX_THINGS_SEEN = 16;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
 export const roundSeen = (tick: number, seen: number): number =>
   tick -

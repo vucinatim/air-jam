@@ -116,10 +116,10 @@ that loses packets this costs about one in ten of the hits an attacker saw land,
 which waiting for every step would keep, a tenth of a second later for everyone.
 
 `seen` on the authority is the world at that same moment, for up to three quarters
-of a second back, and what nobody owns at the moment of its own described next: the
-page tells with each step which moment it showed what is contested nearby. Things
-stand there as they really were. While rivals went on by themselves on the
-player's screen, or a mistake was bending right, the two can differ.
+of a second back. What nobody owns may be shown at a moment of its own, described
+next, and the page names those with every step. Things stand there as they really
+were. While rivals went on by themselves on the player's screen, or a mistake was
+bending right, the two can differ.
 
 **What nobody owns**, such as a ball, stands between two moments: the player is
 drawn now and a rival a little in the past. So the ball has a moment of its own.
@@ -131,6 +131,8 @@ works it out by the game's own systems, it also keeps to its walls when nothing
 new comes. This needs to know where entities are, which is what `position2` and
 `position3` say. An entity without one joins the player's moment when their
 systems change it.
+At most 16 things are shown apart from the others' moment at once, those the player
+could reach soonest.
 
 **Mistakes** in the picture bend right rather than jump. A large one takes longer,
 so that nothing races across the screen much faster than it can move.
