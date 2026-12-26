@@ -68,6 +68,7 @@ export const decideMatch = (
     clearTimeout(timer);
     if (stopped) return;
     const at = now();
+    table.authority.decidedBy = ownSeat?.player ?? null;
     if (fair) own.follow(othersTripMs(), at);
     own.advance(at);
     table.advance(at);

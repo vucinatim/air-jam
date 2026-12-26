@@ -39,6 +39,11 @@ export interface Session {
   readonly me: PlayerId;
   /** Which run of the match `world` shows. After another one, the same id is another entity. */
   readonly run: number;
+  /**
+   * The player on whose own machine the match is decided, or null for a
+   * server. Every line then leads to them, so a slow one is between the two.
+   */
+  readonly decidedBy: PlayerId | null;
   readonly status: SessionStatus;
   /** The world as it looks at the last frame: smooth between steps, and only to read. */
   readonly world: ReadWorld;
@@ -148,6 +153,7 @@ export const playLocally = (
   const sessionOf = (seat: (typeof seats)[number]): Session => ({
     me: seat.id,
     run: 0,
+    decidedBy: seats[0].id,
     world: seat.shown,
     // Only the screen in front of the match moves it on.
     frame: () => {},

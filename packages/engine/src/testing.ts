@@ -70,11 +70,16 @@ export const pretendMatch = (
   requireSeats(game, bots.length);
   const network = new PretendNetwork(seed);
   const secret = seed.toString(16).padStart(64, "0");
-  const decide = (match: Match, run: number) =>
-    new Authority(match, run, (fault) => {
-      throw fault;
-    });
-  let authority = decide(new Match(game, { seed, secret }), 1);
+  const onFault = (fault: Error) => {
+    throw fault;
+  };
+  const decide = (deciding: Authority) => {
+    deciding.decidedBy = decides?.player ?? null;
+    return deciding;
+  };
+  let authority = decide(
+    new Authority(new Match(game, { seed, secret }), 1, onFault),
+  );
   const profileNow = () => match.network;
   let now = 0;
   const seats = bots.map((bot, index) => {
@@ -179,9 +184,7 @@ export const pretendMatch = (
     restart(saved = authority.save()) {
       seats.forEach(disconnect);
       runs += 1;
-      authority = Authority.resume(game, saved, runs, (fault) => {
-        throw fault;
-      });
+      authority = decide(Authority.resume(game, saved, runs, onFault));
       seats.forEach(connect);
     },
     play(seconds, watch) {
@@ -254,6 +257,9 @@ export const practiceOnline = (
       },
       get run() {
         return client.run;
+      },
+      get decidedBy() {
+        return client.decidedBy;
       },
       get status() {
         return client.status;

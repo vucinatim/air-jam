@@ -30,6 +30,60 @@ const slowWords = (own: boolean, full: boolean) => {
     : "Slow connection. It’s the line, not you";
 };
 
+/** Three beads and the words beside them, while a connection is slow. */
+const SlowSign = ({
+  words,
+  mirrored = false,
+}: {
+  words: string | null;
+  mirrored?: boolean;
+}) => (
+  <p
+    role="status"
+    className={`flex w-fit items-center gap-2 rounded-full px-3 py-1 transition duration-300 ${mirrored ? "flex-row-reverse" : ""} ${words ? "bg-ink/70" : "-translate-y-1 opacity-0"}`}
+  >
+    {words && (
+      <>
+        <span
+          aria-hidden
+          className={`flex gap-1 ${mirrored ? "flex-row-reverse" : ""}`}
+        >
+          {count(3).map((index) => (
+            <span
+              key={index}
+              className="late bg-gold size-1.5 rounded-full"
+              style={{ animationDelay: `${index * 200}ms` }}
+            />
+          ))}
+        </span>
+        {words}
+      </>
+    )}
+  </p>
+);
+
+/** Two who play directly share one connection, and nobody can say whose fault it is. */
+const LineBetween = ({
+  session,
+  beat,
+  report,
+}: Pick<HudProps, "session" | "beat" | "report">) => {
+  const words = useWatched(beat, () => {
+    const { decidedBy, me, status, world } = session;
+    if (decidedBy === null || status.phase !== "playing") return null;
+    const other = world.players.find(({ id }) => id !== decidedBy);
+    if (!other?.connected) return null;
+    if (me === other.id && report?.poor)
+      return "The line between you is full. Your ringer waits";
+    return other.slow ? "Slow connection between you" : null;
+  });
+  return (
+    <div className="absolute inset-x-0 top-6 flex justify-center">
+      <SlowSign words={words} />
+    </div>
+  );
+};
+
 const Side = ({
   session,
   beat,
@@ -43,11 +97,11 @@ const Side = ({
   const health = useWatched(beat, () => mine()?.ringer.health ?? 0);
   const wins = useWatched(beat, () => mine()?.ringer.wins ?? 0);
   const own = useWatched(beat, () => session.me) === player;
-  const slow = useWatched(
-    beat,
-    () => session.world.player(player)?.slow ?? false,
+  const slowly = useWatched(beat, () =>
+    session.decidedBy === null && session.world.player(player)?.slow
+      ? slowWords(own, report?.poor ?? false)
+      : null,
   );
-  const full = useWatched(beat, () => own && (report?.poor ?? false));
   const place = useWatched(beat, () => mine()?.ringer.place ?? 0);
   const right = place % 2 === 1;
   const colors = PLACE_COLORS[place];
@@ -90,28 +144,7 @@ const Side = ({
           </span>
         ))}
       </div>
-      <p
-        role="status"
-        className={`flex items-center gap-2 rounded-full px-3 py-1 transition duration-300 ${right ? "flex-row-reverse" : ""} ${slow ? "bg-ink/70" : "-translate-y-1 opacity-0"}`}
-      >
-        {slow && (
-          <>
-            <span
-              aria-hidden
-              className={`flex gap-1 ${right ? "flex-row-reverse" : ""}`}
-            >
-              {count(3).map((index) => (
-                <span
-                  key={index}
-                  className="late bg-gold size-1.5 rounded-full"
-                  style={{ animationDelay: `${index * 200}ms` }}
-                />
-              ))}
-            </span>
-            {slowWords(own, full)}
-          </>
-        )}
-      </p>
+      <SlowSign words={slowly} mirrored={right} />
     </section>
   );
 };
@@ -168,7 +201,7 @@ const troubleOf = (status: SessionStatus): string | null => {
     case "reconnecting":
       return "Connection lost. Coming back to your seat";
     case "waiting":
-      return "Whoever invited you left. You’ll play on when they’re back";
+      return "Waiting for your friend to come back";
     case "refused":
       return `No seat here: ${status.reason}`;
     case "outdated":
@@ -248,6 +281,7 @@ export const Hud = ({
             />
           ))}
       </div>
+      <LineBetween session={session} beat={beat} report={report} />
       <Call session={session} beat={beat} way={way} />
       {invitation && (
         <Invitation session={session} beat={beat} link={invitation} />
