@@ -10,6 +10,7 @@ import {
   type StepResult,
 } from "./match";
 import { fromBase64, toBase64 } from "./saved";
+import type { Sight } from "./view";
 import type { Player, World } from "./world";
 
 interface RecordedStep {
@@ -17,8 +18,8 @@ interface RecordedStep {
   readonly players?: readonly Player[];
   /** Controls that differ from the step before; null when a player's are at rest again. */
   readonly controls?: Readonly<Record<PlayerId, StepControls | null>>;
-  /** The step each player saw of the others when they acted, as `StepArrivals` has it. */
-  readonly seen?: Readonly<Record<PlayerId, number>>;
+  /** What each player saw when they acted, as `StepArrivals` has it. */
+  readonly seen?: Readonly<Record<PlayerId, Sight>>;
   readonly commands?: readonly SentCommand[];
 }
 

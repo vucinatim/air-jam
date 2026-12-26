@@ -13,6 +13,7 @@ import {
   int,
   Match,
   plain,
+  player,
   position2,
   prefab,
   replay,
@@ -330,6 +331,104 @@ it("judges each strike by where the rival stood on the striker's screen just the
   expect(far.at(-1)).toBeLessThan(0.05);
   const bad = agreement(networkProfiles.bad);
   expect(bad[Math.floor(bad.length * 0.8)]).toBeLessThan(0.05);
+});
+
+const reaching = defineAirJamInput({ strike: button("pressed") });
+const Body = component("body", { position: position2() });
+const RunnerPrefab = prefab("runner", [Body]);
+const FlyPrefab = prefab("fly", [Body]);
+const Struck = event("struck", { at: position2(), owner: player() });
+const orbit = (tick: number, radius: number) => ({
+  x: 30 + Math.sin(tick / 20) * radius,
+  y: Math.cos(tick / 20) * radius,
+});
+const pond = defineGame({
+  name: "pond",
+  input: reaching,
+  world: [Body],
+  prefabs: [RunnerPrefab, FlyPrefab],
+  events: [Struck],
+  systems: [
+    rule("arrive", ({ world, tick }) => {
+      if (tick === 1) world.spawn(FlyPrefab);
+      for (const { id } of world.players)
+        if (!world.each(Body).some(({ owner }) => owner === id))
+          world.spawn(RunnerPrefab, { owner: id });
+    }),
+    // The second player circles far away, and the fly beside them.
+    system("move", [Body], ({ self, tick }) => {
+      if (self.owner === 1) self.body.position = { x: tick % 2, y: 0 };
+      else self.body.position = orbit(tick, self.owner === null ? 9 : 8);
+    }),
+    system("strike", [Body], ({ self, seen, input: read, emit }) => {
+      if (!read(reaching).strike) return;
+      for (const { owner, body } of seen.each(Body))
+        if (owner !== self.owner) emit(Struck, { at: body.position, owner });
+    }),
+  ],
+});
+it("shows a strike what nobody owns where the striker's screen drew it, beside a rival too", () => {
+  const drawn: Vec2[] = [];
+  let strikes = 0;
+  const match = pretendMatch(pond, {
+    bots: [
+      ({ session, now }) => {
+        const strike = now > 3000 && Math.floor(now / 200) > strikes;
+        if (!strike) return {};
+        strikes = Math.floor(now / 200);
+        const fly = session.world.each(Body).find(({ owner }) => !owner)!;
+        drawn.push({ x: fly.body.position.x, y: fly.body.position.y });
+        return { strike };
+      },
+      still,
+    ],
+    network: networkProfiles.far,
+    seed: 5,
+  });
+  const judged: Vec2[] = [];
+  const { match: decided } = match.authority;
+  const step = decided.step.bind(decided);
+  decided.step = (arrivals) => {
+    const result = step(arrivals);
+    for (const { values } of result.happenings)
+      if (values.owner === null) judged.push(values.at as Vec2);
+    return result;
+  };
+  match.play(10);
+  expect(judged.length).toBeGreaterThan(30);
+  const apart = judged.map((at, index) =>
+    Math.hypot(at.x - drawn[index].x, at.y - drawn[index].y),
+  );
+  // The fly moves 0.45 a step, and was drawn a frame before the strike.
+  expect(Math.max(...apart)).toBeLessThan(1);
+  const recording = JSON.parse(JSON.stringify(decided.recording()));
+  expect(replay(pond, recording).world.hash()).toBe(decided.world.hash());
+});
+
+it("does not let a page choose the moment one rival is judged at", () => {
+  const strikes = (stepsAgo: number) => {
+    const match = new Match(pond, options);
+    const players = [1, 2].map((id) => ({
+      id,
+      name: "",
+      connected: true,
+      leader: id === 1,
+    }));
+    for (let step = 0; step < 40; step += 1) match.step({ players });
+    const { tick } = match.world;
+    const things = match.world
+      .each(Body)
+      .map(({ id }) => [id, tick - stepsAgo] as const);
+    const { happenings } = match.step({
+      controls: new Map([[1, { strike: true }]]),
+      seen: new Map([[1, { others: tick, things }]]),
+    });
+    const at = (owner: number | null) =>
+      happenings.find(({ values }) => values.owner === owner)!.values.at;
+    return { fly: at(null), rival: at(2) };
+  };
+  expect(strikes(20).fly).not.toEqual(strikes(0).fly);
+  expect(strikes(20).rival).toEqual(strikes(0).rival);
 });
 
 it("a recording of commands that carry nothing, or what no command can, replays", () => {
