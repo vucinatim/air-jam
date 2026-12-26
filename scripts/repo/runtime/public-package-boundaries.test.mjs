@@ -20,13 +20,15 @@ test("the public workspace owns only the framework and reference games", () => {
   const publicPackages = new Set(
     resolvePublicPackages().map((entry) => entry.packageName),
   );
+  // Bundled into the packages that use them, so never installed from npm.
+  const unpublished = new Set(["@air-jam/env", "@air-jam/engine"]);
   for (const directory of fs.readdirSync(path.join(repoRoot, "packages"))) {
     const manifestPath = path.join("packages", directory, "package.json");
     if (!fs.existsSync(path.join(repoRoot, manifestPath))) continue;
     const manifest = readJson(manifestPath);
     assert.ok(
       publicPackages.has(manifest.name) ||
-        (manifest.name === "@air-jam/env" && manifest.private === true),
+        (unpublished.has(manifest.name) && manifest.private === true),
       manifestPath,
     );
     for (const section of [
@@ -38,7 +40,7 @@ test("the public workspace owns only the framework and reference games", () => {
         if (specifier.startsWith("workspace:"))
           assert.ok(
             publicPackages.has(name) ||
-              (name === "@air-jam/env" && section === "devDependencies"),
+              (unpublished.has(name) && section === "devDependencies"),
             `${manifest.name} -> ${name}`,
           );
       }

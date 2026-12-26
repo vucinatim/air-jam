@@ -3,7 +3,7 @@ import {
   type AirJamButtonState,
   type AirJamInput,
   type AirJamInputState,
-} from "../core/input";
+} from "@air-jam/engine/input";
 import {
   decodeHostInputFrame,
   decodeInputPayload,

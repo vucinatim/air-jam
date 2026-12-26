@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import type { StoreApi } from "zustand/vanilla";
 import type { AnyAirJamAgentContract } from "../agent/agent-contract";
 import { emitAirJamDiagnostic } from "../diagnostics";
@@ -54,7 +55,6 @@ import {
 import type { AirJamDevRuntimeEventDetail } from "./dev-events";
 import type { AirJamHostEnvironment } from "./environment";
 import { HostInput } from "./host-input";
-import type { AirJamInput } from "./input";
 import {
   InputRecorder,
   type AirJamInputLog,

@@ -52,7 +52,7 @@ test("size qualification requires every package exactly once", () => {
   }
 });
 
-test("SDK maps resolve to shipped sources without embedding duplicate source text", () => {
+test("SDK maps resolve to shipped sources and embed only what is not shipped", () => {
   const sdkRoot = path.join(repoRoot, "packages/sdk");
   const distributionRoot = path.join(sdkRoot, "dist");
   const maps = fs
@@ -66,14 +66,14 @@ test("SDK maps resolve to shipped sources without embedding duplicate source tex
   for (const file of maps) {
     const mapPath = path.join(distributionRoot, file);
     const map = JSON.parse(fs.readFileSync(mapPath, "utf8"));
-    assert.equal(map.sourcesContent, undefined, file);
-    for (const source of map.sources) {
+    for (const [index, source] of map.sources.entries()) {
       const sourcePath = path.resolve(path.dirname(mapPath), source);
-      assert.ok(
-        sourcePath.startsWith(path.join(sdkRoot, "src") + path.sep),
-        source,
+      const shipped = sourcePath.startsWith(
+        path.join(sdkRoot, "src") + path.sep,
       );
-      assert.ok(fs.statSync(sourcePath).isFile(), source);
+      const embedded = map.sourcesContent?.[index] ?? null;
+      assert.equal(embedded === null, shipped, `${file}: ${source}`);
+      if (shipped) assert.ok(fs.statSync(sourcePath).isFile(), source);
     }
   }
   for (const entry of Object.values(manifest.exports)) {

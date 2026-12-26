@@ -1,10 +1,10 @@
+import { axis, button, defineAirJamInput, stick } from "@air-jam/engine/input";
 import { describe, expect, it } from "vitest";
 import { defineAirJamGame, isAirJamGame } from "../src/core/game";
 import {
   airJamGameDescriptionSchema,
   describeAirJamGame,
 } from "../src/core/game-description";
-import { axis, button, defineAirJamInput, stick } from "../src/core/input";
 import { defineAirJamInputBindings } from "../src/core/input-bindings";
 import { defineAirJamGameMetadata } from "../src/metadata";
 const metadata = defineAirJamGameMetadata({

@@ -1,3 +1,4 @@
+import type { AirJamInput } from "@air-jam/engine/input";
 import type { StoreApi } from "zustand/vanilla";
 import type { PlayerProfilePatch, RoomCode } from "../protocol";
 import { AIRJAM_DEV_LOG_EVENTS, playerProfilePatchSchema } from "../protocol";
@@ -14,7 +15,6 @@ import type { AirJamConnectionState } from "./connection-store";
 import { ControllerInput } from "./controller-input";
 import type { AirJamDevRuntimeEventDetail } from "./dev-events";
 import type { AirJamControllerEnvironment } from "./environment";
-import type { AirJamInput } from "./input";
 import type { AirJamStoreRoom, AttachableStore } from "./replicated-store";
 
 /** Options that decide which room a controller joins. */

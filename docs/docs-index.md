@@ -26,6 +26,7 @@ acting as another task tracker.
 - [Capability inventory](./capability-inventory.md)
 - [Discoverability vision](./discoverability-vision.md)
 - [Agent tooling architecture](./architecture/agent-tooling-architecture.md)
+- [Engine](./architecture/engine.md): the game engine being built for 1.0, not published yet
 - [Repository memory model](./monorepo-operating-system.md)
 - [Durable framework follow-ups](./suggestions.md)
 

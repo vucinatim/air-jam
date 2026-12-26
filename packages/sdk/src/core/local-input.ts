@@ -1,5 +1,5 @@
+import type { AirJamInput, AirJamVector } from "@air-jam/engine/input";
 import { z } from "zod";
-import type { AirJamInput, AirJamVector } from "./input";
 import {
   gamepadAxes,
   gamepadButtons,

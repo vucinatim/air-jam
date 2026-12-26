@@ -1,0 +1,835 @@
+import type { Command, GameEvent, ReadonlyRow } from "../declarations";
+import type { EntityId, Fields, PlayerId } from "../fields";
+import type { Game } from "../game";
+import {
+  completeInputState,
+  ControlSampler,
+  holdControls,
+  type AirJamInputState,
+  type HeldControls,
+  type StepControls,
+} from "../input";
+import { controlsAtRest, takePayload, type Answer } from "../match";
+import type { Session, SessionStatus } from "../play";
+import { fingerprintOf } from "../saved";
+import { runSystems, type Happening } from "../step";
+import { paceOf, PastWorlds } from "../view";
+import { World, type ReadWorld } from "../world";
+import { ByteWriter } from "./bytes";
+import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
+import { roundControls } from "./controls";
+import type { Link } from "./link";
+import {
+  MAX_COMMANDS_OPEN,
+  MAX_COMMANDS_PER_MESSAGE,
+  MAX_PAYLOAD_LENGTH,
+  MAX_STEPS_PER_MESSAGE,
+  readAuthorityMessage,
+  roundSeen,
+  writeClientMessage,
+  type NumberedCommand,
+  type SnapshotHeader,
+  type StampedControls,
+} from "./messages";
+import { Offsets, type MovingPicture } from "./offsets";
+import { SharedEntities } from "./shared";
+import { readSnapshot } from "./snapshot";
+import { Speeds } from "./speeds";
+
+/** Steps the controls should arrive ahead of their time, beyond the worst seen lately. */
+const SPARE_STEPS = 1;
+/** Furthest the others are shown in the past, and the own controls sent ahead of need. */
+const MAX_COVER_MS = 400;
+const REMEMBER_MS = 8000;
+/** Steps a guessed event is remembered for, to be claimed by the authority's own. */
+const REMEMBERED_STEPS = 128;
+const REMEMBER_LEAD_MS = 5000;
+const REMEMBER_GAPS_MS = 2000;
+/** A round trip this much longer than the quickest, and controls come too late to count. */
+const OUT_OF_REACH_MS = MAX_COVER_MS;
+/** For as long as this, or it is only a stall. */
+const POOR_AFTER_MS = 1_000;
+/** Below this they count again. */
+const IN_REACH_MS = 300;
+/** Steps after which nobody needs to hear of a step any more. */
+const STALE_STEPS = 30;
+/** A frame this late means that this page stood still, not the line. */
+const STOOD_STILL_MS = 100;
+/** Steps after catching up before a report speaks only of steps taken in time. */
+const CAUGHT_UP_STEPS = 8;
+/** The authority answers with its next snapshot. */
+const ANSWER_MS = 50;
+/** Behind an answer this late nothing more is sent, but for one message as often. */
+const SILENT_MS = 1_000;
+const JOIN_AGAIN_MS = 1_000;
+
+/** How the connection and the guessing are doing, for tools and tests. */
+export interface ClientReport {
+  roundTripMs: number;
+  /** Steps the player's own entities are ahead of the newest snapshot's step. */
+  aheadSteps: number;
+  /** Milliseconds the others are shown in the past of the authority. */
+  behindMs: number;
+  /** Times the authority saw it differently than guessed here. */
+  corrections: number;
+  stepsRunAgain: number;
+  /** The line is too full for controls to count; the player should be told. */
+  poor: boolean;
+  /** Frames that drew the others with nothing new to go by. */
+  coastedFrames: number;
+}
+
+interface GuessedStep {
+  readonly world: World;
+  stamped: StampedControls;
+}
+
+export interface NetworkSession extends Session {
+  receive(message: Uint8Array, now: number): void;
+  readonly report: ClientReport;
+}
+
+/**
+ * One player's side of a match decided elsewhere. Their own entities, and
+ * those they touch, are worked out here at once; everyone else is shown a
+ * little in the past, where snapshots from both sides of the moment are known.
+ */
+export class Client implements NetworkSession {
+  me: PlayerId = 0;
+  readonly report: ClientReport = {
+    roundTripMs: 0,
+    aheadSteps: 0,
+    behindMs: 0,
+    corrections: 0,
+    stepsRunAgain: 0,
+    poor: false,
+    coastedFrames: 0,
+  };
+
+  /**
+   * The share of recent deliveries that come in time to be shown or used, for
+   * the others' picture and the own controls. More makes a slow line smooth by
+   * holding the others further back; less keeps them recent, and moves them on
+   * by themselves when something comes later than that.
+   */
+  readonly covers = {
+    others: 0.7,
+    own: 0.8,
+    /** Steps the others go on by themselves when nothing new comes, slowing to a rest. */
+    coast: 8,
+    /** Milliseconds a small mistake in the picture takes to bend right, four times over. */
+    bendMs: 55,
+  };
+
+  private readonly shown: World;
+  private readonly speeds = new Speeds();
+  /** Snapshots came since the last frame, and `pictureBefore` is how it stood without them. */
+  private hasNews = false;
+  private link: Link | null = null;
+  private ended: SessionStatus | null = null;
+  private past: PastWorlds;
+  private readonly guesses = new Map<number, GuessedStep>();
+  private readonly spareWorlds: World[] = [];
+  private readonly pictureBefore: MovingPicture;
+  private readonly pictureAfter: MovingPicture;
+  private offsets: Offsets;
+  private readonly atRest: StepControls;
+  private readonly sampler: ControlSampler;
+  private readonly writer = new ByteWriter();
+  private readonly stepMs: number;
+
+  private ownClock: GentleClock;
+  private viewClock: GentleClock;
+  /** Server steps minus local time in steps, at the quickest delivery seen lately. */
+  private quickest = new RecentSamples(REMEMBER_MS);
+  private lateness = new RecentSamples(REMEMBER_MS);
+  private leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+  /** Messages under way, by when they were sent. */
+  private flight = new Flight();
+  private lateMs = 0;
+  private newsAt = 0;
+  /** When controls last came in time, as far as this page can tell. */
+  private reachedAt = 0;
+  /** The newest step and command said on this connection. */
+  private saidStep = 0;
+  private saidCommand = 0;
+  /** A snapshot came that builds on one this page does not have. */
+  private lostTrack = false;
+  private lead = 0;
+  private readonly fingerprint: number;
+  private seed = 0;
+
+  private header: SnapshotHeader | null = null;
+  private held: AirJamInputState;
+  /** The newest step worked out here. */
+  private tick = 0;
+  /** The newest snapshot the guesses were compared with. */
+  private compared = 0;
+  private shared = new SharedEntities();
+  /** Others' entities the player removed as a guess, with the step. */
+  private guessedGone = new Map<EntityId, number>();
+  private stepsToSend: StampedControls[] = [];
+  private stepsSinceSent = 0;
+  private lastSentAt = Number.NEGATIVE_INFINITY;
+  private commandNumber = 0;
+  private commands: NumberedCommand[] = [];
+  private readonly answers = new Map<number, (answer: Answer) => void>();
+  private readonly listeners = new Map<
+    string,
+    Set<(happening: Happening) => void>
+  >();
+  private upcoming: Happening[] = [];
+  private happeningsThrough = 0;
+  /** Events already played as guesses, to be claimed by the authority's own. */
+  private played: { happening: Happening; key: string }[] = [];
+  private now = 0;
+  /** The moments last drawn, of the others and of the own. */
+  private view = 0;
+  private own = 0;
+  private lastFrameAt: number | null = null;
+  /** Milliseconds between this page's own frames lately. */
+  private readonly gaps = new RecentSamples(REMEMBER_GAPS_MS);
+  /** When this page last stood still, and the newest step it had to catch up. */
+  private stoodStill = { until: Number.NEGATIVE_INFINITY, step: 0 };
+
+  constructor(
+    readonly game: Game,
+    /** A random number of this page's. */
+    private readonly page: number,
+  ) {
+    this.fingerprint = fingerprintOf(game);
+    this.stepMs = 1000 / game.stepsPerSecond;
+    this.shown = new World(game);
+    this.pictureBefore = { now: new World(game), earlier: new World(game) };
+    this.pictureAfter = { now: new World(game), earlier: new World(game) };
+    this.atRest = controlsAtRest(game);
+    this.sampler = new ControlSampler(game.input);
+    this.held = completeInputState(game.input, {});
+    this.past = new PastWorlds(game);
+    this.offsets = new Offsets(game);
+    this.ownClock = this.newOwnClock();
+    this.viewClock = this.newViewClock();
+  }
+
+  get status(): SessionStatus {
+    if (this.ended) return this.ended;
+    if (!this.header) return { phase: "joining" };
+    return { phase: this.link ? "playing" : "reconnecting" };
+  }
+
+  /** Talks to the authority over a new connection from now on, or over none. */
+  connect(link: Link | null): void {
+    this.link = link;
+    // How late things came on the old one says nothing about the new.
+    this.quickest = new RecentSamples(REMEMBER_MS);
+    this.lateness = new RecentSamples(REMEMBER_MS);
+    this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+    this.flight = new Flight();
+    this.reachedAt = this.now;
+    this.lateMs = 0;
+    this.saidStep = this.saidCommand = 0;
+    this.lostTrack = false;
+    this.lastSentAt = Number.NEGATIVE_INFINITY;
+  }
+
+  private newOwnClock(): GentleClock {
+    return new GentleClock(this.stepMs, { faster: 0.3, slower: 0.12 }, 30);
+  }
+
+  private newViewClock(): GentleClock {
+    return new GentleClock(this.stepMs, { faster: 0.25, slower: 0.15 }, 30);
+  }
+
+  /** Forgets a run of the match that is over; what comes next is another. */
+  private startOver(): void {
+    this.past = new PastWorlds(this.game);
+    this.offsets = new Offsets(this.game);
+    this.ownClock = this.newOwnClock();
+    this.viewClock = this.newViewClock();
+    this.shared = new SharedEntities();
+    this.guessedGone.clear();
+    this.clearGuesses(Number.POSITIVE_INFINITY);
+    this.stepsToSend = [];
+    this.upcoming = [];
+    this.played = [];
+    this.happeningsThrough = 0;
+    this.tick = this.compared = 0;
+    this.hasNews = false;
+    this.connect(this.link);
+  }
+
+  /** Nothing more will come, so nobody goes on waiting for an answer. */
+  end(status: SessionStatus): void {
+    this.ended = status;
+    for (const answer of this.answers.values())
+      answer({ accepted: false, reason: "The match has ended." });
+    this.answers.clear();
+  }
+
+  get world(): ReadWorld {
+    return this.shown;
+  }
+
+  control(held: HeldControls): void {
+    this.held = holdControls(this.game.input, this.held, held);
+  }
+
+  send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer> {
+    if (this.ended)
+      return Promise.resolve({
+        accepted: false,
+        reason: "The match has ended.",
+      });
+    const taken = takePayload(command.name, payload);
+    if (
+      taken.unfit ||
+      (JSON.stringify(taken.payload) ?? "").length > MAX_PAYLOAD_LENGTH
+    )
+      return Promise.resolve({
+        accepted: false,
+        reason: `${command.name} cannot carry that.`,
+      });
+    this.commandNumber += 1;
+    const number = this.commandNumber;
+    this.commands.push({ number, name: command.name, ...taken });
+    return new Promise((answer) => this.answers.set(number, answer));
+  }
+
+  on<F extends Fields>(
+    event: GameEvent<F>,
+    listener: (values: ReadonlyRow<F>) => void,
+  ): () => void {
+    const heard = (happening: Happening) =>
+      listener(happening.values as ReadonlyRow<F>);
+    const all = this.listeners.get(event.name) ?? new Set();
+    this.listeners.set(event.name, all.add(heard));
+    return () => all.delete(heard);
+  }
+
+  receive(bytes: Uint8Array, now: number): void {
+    const message = readAuthorityMessage(bytes, this.game);
+    if (message.type === "broken") {
+      this.end({ phase: "broken", reason: message.reason });
+      return;
+    }
+    const { header, reader } = message;
+    if (header.baseline === 0) {
+      if (header.fingerprint !== this.fingerprint) {
+        this.end({ phase: "outdated" });
+        return;
+      }
+      this.seed = header.seed;
+    }
+    if (this.header && header.run !== this.header.run) this.startOver();
+    const newest = this.past.newest?.tick ?? 0;
+    if (header.tick <= newest) return;
+    const baseline = header.baseline ? this.past.at(header.baseline) : null;
+    this.lostTrack = header.baseline !== 0 && !baseline;
+    if (this.lostTrack) return;
+
+    const world = this.past.blank();
+    world.copy(baseline ?? new World(this.game));
+    world.tick = header.tick;
+    readSnapshot(reader, world, this.game);
+    world.setCounter(header.you, header.made);
+    if (this.tick > 0 && !this.hasNews) {
+      // How the picture stood before anything new was known.
+      this.composeMoving(this.pictureBefore);
+      this.hasNews = true;
+    }
+    if (this.past.newest) this.speeds.watch(this.past.newest, world);
+    this.past.add(world);
+    this.header = header;
+    this.me = header.you;
+
+    this.noteTiming(header, now);
+    this.stepsToSend = this.stepsToSend.filter(
+      ({ tick }) => tick > header.stepsReceived,
+    );
+    for (const { number, answer } of header.answers) {
+      this.answers.get(number)?.(answer);
+      this.answers.delete(number);
+      this.commands = this.commands.filter((sent) => sent.number !== number);
+    }
+    for (const happening of header.happenings)
+      if (happening.tick > this.happeningsThrough)
+        this.upcoming.push(happening);
+    this.happeningsThrough = header.tick;
+  }
+
+  frame(now: number): void {
+    const elapsedMs =
+      this.lastFrameAt === null ? 0 : Math.max(0, now - this.lastFrameAt);
+    this.lastFrameAt = now;
+    this.now = now;
+    const stoodStill = elapsedMs > STOOD_STILL_MS;
+    this.gaps.add(elapsedMs, now);
+    const { newest } = this.past;
+    const quickest = this.quickest.within(1);
+    if (newest && !this.ended && quickest !== null) {
+      const serverNow = now / this.stepMs + quickest;
+      const behind =
+        Math.min(
+          this.lateness.within(this.covers.others)!,
+          MAX_COVER_MS / this.stepMs,
+        ) + this.pace;
+      const view = this.viewClock.follow(serverNow - behind, now);
+      this.report.behindMs = (serverNow - view) * this.stepMs;
+      this.watchLine(now);
+      const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
+      this.lead = own - serverNow;
+
+      if (this.tick === 0) {
+        this.compared = newest.tick;
+        this.tick = Math.max(newest.tick, Math.floor(own));
+        this.guessAgain(newest);
+      } else {
+        if (this.hasNews) {
+          this.takeNews(newest);
+          this.bend();
+          this.hasNews = false;
+        }
+        const gained = this.shared.look({
+          drawn: this.shown,
+          me: this.me,
+          speeds: this.speeds,
+          view,
+          own: own - 1,
+          now,
+          passed: elapsedMs / this.stepMs,
+        });
+        if (gained) this.correct(() => this.guessAgain(newest));
+      }
+      while (this.tick < Math.floor(own)) this.stepOnce(view);
+      if (stoodStill)
+        // What waited for this page meanwhile is handed over right after.
+        this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
+      this.view = view;
+      this.own = own;
+      this.report.aheadSteps = this.tick - newest.tick;
+      this.draw(elapsedMs);
+      this.playUpcoming(view);
+    } else this.sampler.forget(this.held);
+    this.sendDue(now);
+  }
+
+  private noteTiming(header: SnapshotHeader, now: number): void {
+    const arrived = now / this.stepMs;
+    this.quickest.add(header.tick - arrived, now);
+    const here =
+      now < this.stoodStill.until ||
+      now - (this.lastFrameAt ?? now) > STOOD_STILL_MS;
+    if (!here)
+      this.lateness.add(
+        this.quickest.within(1)! - (header.tick - arrived),
+        now,
+      );
+    this.lateMs =
+      (this.quickest.within(1)! - (header.tick - arrived)) * this.stepMs;
+    this.newsAt = now;
+    this.flight.arrived(header.echo, now);
+    const roundTripMs = Math.max(
+      0,
+      ((Math.floor(now) - header.echo) >>> 0) - header.heldMs,
+    );
+    if (roundTripMs < 60_000) this.report.roundTripMs = roundTripMs;
+    if (
+      header.slack !== null &&
+      header.stepsReceived > this.stoodStill.step + CAUGHT_UP_STEPS
+    )
+      this.leadNeeded.add(this.lead - header.slack + SPARE_STEPS, now);
+  }
+
+  private leadTarget(): number {
+    const quickest =
+      (this.flight.quickestMs ?? this.report.roundTripMs) / this.stepMs;
+    const needed = this.leadNeeded.within(this.covers.own);
+    if (needed === null) return quickest + SPARE_STEPS + 2;
+    return Math.max(0, Math.min(needed, quickest + MAX_COVER_MS / this.stepMs));
+  }
+
+  /** How much longer than the quickest a message now takes there and back. */
+  private delayedMs(now: number): number {
+    const { quickestMs } = this.flight;
+    if (quickestMs === null) return 0;
+    // What has no answer yet has taken at least this long.
+    const waited = this.flight.waitedMs(now) - ANSWER_MS;
+    return Math.max(this.report.roundTripMs, waited) - quickestMs;
+  }
+
+  /**
+   * Notices a line too full for controls to arrive in time. They would be
+   * lived through seconds late, so none are taken, and the player is told.
+   */
+  private watchLine(now: number): void {
+    const { poor } = this.report;
+    // A message waits for a slow page twice, to leave and to be read. One
+    // hitch may excuse a line, but never clears one that was found full.
+    const gap = this.gaps.within(poor ? 0.5 : 1) ?? 0;
+    const delayed = this.delayedMs(now) - (gap > STOOD_STILL_MS ? gap * 2 : 0);
+    if (delayed <= (poor ? IN_REACH_MS : OUT_OF_REACH_MS)) this.reachedAt = now;
+    // A stall after a lost packet passes by itself; a full line stays.
+    this.report.poor = now - this.reachedAt > POOR_AFTER_MS;
+    if (!poor || this.report.poor) return;
+    // It is well again: what the full line taught no longer holds.
+    this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
+    this.lateness = new RecentSamples(REMEMBER_MS);
+    this.lateness.add(this.lateMs / this.stepMs, now);
+  }
+
+  private get pace(): number {
+    return this.past.newest ? paceOf(this.past.newest) : 2;
+  }
+
+  /** Whether an entity is worked out here rather than shown as it was. */
+  private isHere(world: World, slot: number): boolean {
+    return (
+      world.owners.array[slot] === this.me ||
+      this.shared.has(world.ids.array[slot])
+    );
+  }
+
+  /** Takes one new step with the controls held now. */
+  private stepOnce(view: number): void {
+    const tick = this.tick + 1;
+    // What is pressed while nothing gets through is not saved up for later.
+    if (this.report.poor) this.sampler.forget(this.held);
+    const stamped: StampedControls = {
+      tick,
+      controls: this.report.poor
+        ? this.atRest
+        : roundControls(this.game.input, this.sampler.sample(this.held)),
+      seen: roundSeen(tick, Math.min(tick, this.othersAt(view))),
+    };
+    if (!this.report.poor) this.stepsToSend.push(stamped);
+    this.stepsSinceSent += 1;
+    const touched = this.guess(stamped, true);
+    this.tick = tick;
+    if (touched) this.correct(() => this.guessAgain(this.past.newest!));
+  }
+
+  /** Changes what is known, and bends the picture from what it showed to what is right. */
+  private correct(change: () => void): void {
+    this.composeMoving(this.pictureBefore);
+    change();
+    this.bend();
+  }
+
+  private bend(): void {
+    this.composeMoving(this.pictureAfter);
+    this.offsets.add(this.pictureBefore, this.pictureAfter, {
+      apartMs: this.stepMs,
+      settleMs: this.covers.bendMs,
+      speedOf: (id) => this.speeds.of(id) / this.stepMs,
+    });
+  }
+
+  /** The step the others are drawn at: slowing to a rest when nothing newer is known. */
+  private othersAt(view: number): number {
+    const { tick } = this.past.newest!;
+    const { coast } = this.covers;
+    if (view <= tick) return view;
+    return coast > 0
+      ? tick + coast * (1 - Math.exp((tick - view) / coast))
+      : tick;
+  }
+
+  /**
+   * Works out one step: everyone else as the player saw them then, their own
+   * as the step before left them. Returns whether the player changed
+   * something nobody owns that was not worked out here before.
+   */
+  private guess(stamped: StampedControls, first: boolean): boolean {
+    const { tick, controls, seen } = stamped;
+    const world = this.guesses.get(tick)?.world ?? this.blankWorld();
+    this.guesses.set(tick, { world, stamped });
+    this.compose(world, seen, this.guesses.get(tick - 1)?.world ?? null);
+    world.tick = tick;
+    world.guessed = true;
+    world.touches.slots.clear();
+    const others = new Set<EntityId>();
+    for (const slot of world.living())
+      if (!this.isHere(world, slot)) others.add(world.ids.array[slot]);
+
+    const happenings: Happening[] = [];
+    runSystems(this.game, {
+      world,
+      seed: this.seed,
+      secret: null,
+      controls: (player) => (player === this.me ? controls : this.atRest),
+      seen: () => world,
+      moves: ({ id, owner }) => owner === this.me || this.shared.has(id),
+      watch: this.me,
+      happenings,
+    });
+    this.playGuessed(happenings, first);
+    for (const id of others)
+      if (world.slotOf(id) === undefined) this.guessedGone.set(id, tick);
+
+    let touched = false;
+    for (const slot of world.touches.slots) {
+      const id = world.ids.array[slot];
+      if (id === 0 || world.owners.array[slot] !== 0) continue;
+      if (!this.shared.has(id)) touched = true;
+      this.shared.touch(id, this.now, this.view);
+    }
+    return touched;
+  }
+
+  /** Puts together the world a step starts from. */
+  private compose(target: World, seen: number, before: World | null): void {
+    const newest = this.past.newest!;
+    this.past.show(target, seen);
+    target.takeFacts(newest);
+    const own = before ?? newest;
+    for (const slot of target.living())
+      if (
+        this.isHere(target, slot) ||
+        this.guessedGone.has(target.ids.array[slot])
+      )
+        target.removeAt(slot);
+    target.sweep();
+    for (const slot of own.living())
+      if (this.isHere(own, slot)) target.take(own, slot);
+    target.takeCounter(own, this.me);
+  }
+
+  /** Holds the guesses against a new snapshot, and guesses again where they differ. */
+  private takeNews(newest: World): void {
+    if (newest.tick === this.compared) return;
+    this.compared = newest.tick;
+    for (const [id, tick] of this.guessedGone)
+      if (tick <= newest.tick) this.guessedGone.delete(id);
+    if (this.tick <= newest.tick) {
+      // The match went on without us, as after a pause of this page.
+      this.tick = newest.tick;
+      this.clearGuesses(Number.POSITIVE_INFINITY);
+      return;
+    }
+    const guess = this.guesses.get(newest.tick)?.world;
+    if (!guess || !this.sameHere(guess, newest)) {
+      this.report.corrections += 1;
+      this.guessAgain(newest);
+    }
+    this.clearGuesses(newest.tick);
+  }
+
+  private sameHere(guess: World, truth: World): boolean {
+    if (guess.counterOf(this.me) !== truth.counterOf(this.me)) return false;
+    for (const slot of truth.living())
+      if (
+        this.isHere(truth, slot) &&
+        !guess.sameEntity(truth, truth.ids.array[slot])
+      )
+        return false;
+    for (const slot of guess.living())
+      if (
+        this.isHere(guess, slot) &&
+        truth.slotOf(guess.ids.array[slot]) === undefined
+      )
+        return false;
+    return true;
+  }
+
+  /** Starts over from what the authority confirmed and takes every step since again. */
+  private guessAgain(newest: World): void {
+    for (let round = 0; round < 3; round += 1) {
+      let touched = false;
+      // The first step stands on the confirmed world, not on an older guess.
+      this.releaseGuess(newest.tick);
+      for (let tick = newest.tick + 1; tick <= this.tick; tick += 1) {
+        const stamped = this.guesses.get(tick)?.stamped ?? {
+          tick,
+          controls: this.atRest,
+          seen: newest.tick,
+        };
+        touched = this.guess(stamped, false) || touched;
+        this.report.stepsRunAgain += 1;
+      }
+      if (!touched) return;
+    }
+  }
+
+  /**
+   * Puts together the picture of the moments last drawn, or of some steps
+   * before: everyone else a little in the past, the player's own now, and
+   * what nobody owns at a moment of its own between the two.
+   */
+  private composePicture(target: World, back: number): void {
+    const { past, shared } = this;
+    const newest = past.newest!;
+    past.show(target, this.othersAt(this.view - back));
+    for (const slot of target.living())
+      if (this.isHere(target, slot)) target.removeAt(slot);
+    target.sweep();
+    const latest = this.guesses.get(this.tick)?.world ?? newest;
+    // Steps are drawn from one behind the newest, so there is always a next.
+    const now = this.own - 1;
+    for (const slot of latest.living()) {
+      if (!this.isHere(latest, slot)) continue;
+      const id = latest.ids.array[slot];
+      const at = shared.atOf(id) ?? now;
+      this.takeAt(target, id, Math.min(this.tick, at - back));
+    }
+  }
+
+  /** Takes over one entity as it was at a step, from snapshots or from guesses. */
+  private takeAt(target: World, id: EntityId, tick: number): void {
+    const newest = this.past.newest!;
+    if (tick <= newest.tick) {
+      const { earlier, later, amount } = this.past.around(tick);
+      target.takeBlend(earlier, later, id, amount);
+      return;
+    }
+    const after = Math.ceil(tick);
+    const later = this.guesses.get(after)?.world;
+    const earlier =
+      after - 1 <= newest.tick ? newest : this.guesses.get(after - 1)?.world;
+    if (later && earlier)
+      target.takeBlend(earlier, later, id, tick - (after - 1));
+  }
+
+  private draw(elapsedMs: number): void {
+    const coasting = this.view > this.past.newest!.tick;
+    if (coasting) this.report.coastedFrames += 1;
+    this.composePicture(this.shown, 0);
+    this.offsets.draw(this.shown, elapsedMs);
+  }
+
+  private composeMoving({ now, earlier }: MovingPicture): void {
+    this.composePicture(now, 0);
+    this.composePicture(earlier, 1);
+  }
+
+  private playGuessed(happenings: readonly Happening[], first: boolean): void {
+    for (const happening of happenings) {
+      if (happening.to && !happening.to.includes(this.me)) continue;
+      const key = keyOf(happening);
+      const known = this.played.some(
+        (one) =>
+          one.key === key &&
+          Math.abs(one.happening.tick - happening.tick) <= (first ? 0 : 30),
+      );
+      if (known) continue;
+      this.played.push({ happening, key });
+      this.tell(happening);
+    }
+    while (
+      this.played.length > 0 &&
+      this.played[0].happening.tick < this.tick - REMEMBERED_STEPS
+    )
+      this.played.shift();
+  }
+
+  private playUpcoming(view: number): void {
+    this.upcoming = this.upcoming.filter((happening) => {
+      const key = keyOf(happening);
+      const guessed = this.played.findIndex(
+        (one) =>
+          one.key === key &&
+          Math.abs(one.happening.tick - happening.tick) <= 30,
+      );
+      if (guessed >= 0) {
+        this.played.splice(guessed, 1);
+        return false;
+      }
+      if (happening.tick > view) return true;
+      this.tell(happening);
+      return false;
+    });
+  }
+
+  private tell(happening: Happening): void {
+    for (const listener of this.listeners.get(happening.event.name) ?? [])
+      listener(happening);
+  }
+
+  private sendDue(now: number): void {
+    const { link } = this;
+    if (!link || this.ended) return;
+    const sinceSent = now - this.lastSentAt;
+    const everySteps = this.pace * easeOff(this.delayedMs(now));
+    const everyMs = everySteps * this.stepMs;
+    // Before the first word on a connection there are no steps to go by.
+    if (this.quickest.within(1) === null) {
+      if (sinceSent < (link.ordered ? JOIN_AGAIN_MS : everyMs)) return;
+    } else if (this.report.poor) {
+      if (sinceSent < everyMs) return;
+    } else if (this.stepsSinceSent < everySteps) return;
+    if (link.congested() || this.lineIsFull(now)) return;
+    this.stepsSinceSent = 0;
+    this.lastSentAt = now;
+    const { ordered } = link;
+    this.stepsToSend = this.stepsToSend
+      .filter(({ tick }) => tick > this.tick - this.lead - STALE_STEPS)
+      .slice(-MAX_STEPS_PER_MESSAGE);
+    const steps = ordered
+      ? this.stepsToSend.filter(({ tick }) => tick > this.saidStep)
+      : this.stepsToSend;
+    // They are answered in their order.
+    const answered = (this.commands[0]?.number ?? this.commandNumber + 1) - 1;
+    const commands = fitting(
+      this.commands.filter(
+        ({ number }) =>
+          number <= answered + MAX_COMMANDS_OPEN &&
+          (!ordered || number > this.saidCommand),
+      ),
+    );
+    this.saidStep = steps.at(-1)?.tick ?? this.saidStep;
+    this.saidCommand = commands.at(-1)?.number ?? this.saidCommand;
+    const writer = this.writer.start();
+    writeClientMessage(writer, this.game, {
+      page: this.page,
+      run: this.header?.run ?? 0,
+      sentAt: Math.floor(now),
+      lateMs: Math.max(0, this.lateMs),
+      confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
+      steps,
+      commands,
+      answered,
+    });
+    this.flight.sends(Math.floor(now), now);
+    link.send(writer.finish());
+  }
+
+  /**
+   * Whether another message would only join a queue on its way. News may
+   * always be answered, or both sides could wait for each other for good.
+   */
+  private lineIsFull(now: number): boolean {
+    if (this.flight.empty || this.newsAt > this.lastSentAt) return false;
+    if (now - this.lastSentAt > SILENT_MS) return false;
+    return this.report.poor || this.delayedMs(now) > SILENT_MS;
+  }
+
+  private blankWorld(): World {
+    return this.spareWorlds.pop() ?? new World(this.game);
+  }
+
+  private releaseGuess(tick: number): void {
+    const guess = this.guesses.get(tick);
+    if (!guess) return;
+    this.spareWorlds.push(guess.world);
+    this.guesses.delete(tick);
+  }
+
+  /** Forgets the guesses before a step the authority has confirmed. */
+  private clearGuesses(before: number): void {
+    for (const tick of this.guesses.keys())
+      if (tick < before) this.releaseGuess(tick);
+  }
+}
+
+/** As many commands as one message carries, oldest first. */
+const fitting = (
+  commands: readonly NumberedCommand[],
+): readonly NumberedCommand[] => {
+  let length = 0;
+  return commands.slice(0, MAX_COMMANDS_PER_MESSAGE).filter(({ payload }) => {
+    length += (JSON.stringify(payload) ?? "").length;
+    return length <= MAX_PAYLOAD_LENGTH * 2;
+  });
+};
+
+const keyOf = ({ event, source }: Happening): string =>
+  `${event.name}/${source.system}/${source.entity}`;

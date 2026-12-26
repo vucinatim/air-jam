@@ -1,24 +1,21 @@
-import { z } from "zod";
-import { emitAirJamDiagnostic } from "../diagnostics";
-import { participantInputSchemaDescriptionSchema } from "../protocol/leased-control";
 import {
   agentValuesToInputState,
   completeInputState,
+  ControlSampler,
   createAgentInputSchema,
   createInputStateSchema,
   neutralInputValues,
   type AirJamButtonState,
   type AirJamInput,
   type AirJamInputState,
-  type AirJamVector,
-} from "./input";
+} from "@air-jam/engine/input";
+import { z } from "zod";
+import { emitAirJamDiagnostic } from "../diagnostics";
+import { participantInputSchemaDescriptionSchema } from "../protocol/leased-control";
 
 interface Seat {
   state: AirJamInputState;
-  /** Presses each button has already turned into a step. */
-  consumed: Map<string, number>;
-  /** The last direction of each stick that keeps it. */
-  kept: Map<string, AirJamVector>;
+  readonly sampler: ControlSampler;
   values: Record<string, unknown>;
   sampled: string | null;
 }
@@ -93,7 +90,7 @@ export class HostInput {
     for (const [controllerId, lease] of this.leases)
       if (!lease.released && now >= lease.deadline) this.release(controllerId);
     for (const [controllerId, seat] of this.seats) {
-      seat.values = this.applyMeanings(seat);
+      seat.values = seat.sampler.sample(seat.state);
       const sampled = JSON.stringify(seat.state);
       if (sampled === seat.sampled) continue;
       seat.sampled = sampled;
@@ -191,31 +188,9 @@ export class HostInput {
     }
     this.seats.set(controllerId, {
       state,
-      consumed: new Map(),
-      kept: new Map(),
+      sampler: new ControlSampler(this.declaration),
       values: this.neutral,
       sampled: null,
     });
-  }
-
-  private applyMeanings(seat: Seat): Record<string, unknown> {
-    const values: Record<string, unknown> = {};
-    for (const control of Object.values(this.declaration)) {
-      const state = seat.state[control.name];
-      if (control.kind === "button") {
-        const { down, presses } = state as AirJamButtonState;
-        const consumed = seat.consumed.get(control.name) ?? 0;
-        const pressed = presses > consumed;
-        seat.consumed.set(control.name, pressed ? consumed + 1 : consumed);
-        values[control.name] =
-          control.mode === "pressed" ? pressed : down || pressed;
-      } else if (control.kind === "stick" && control.keepDirection) {
-        const vector = state as AirJamVector;
-        if (vector.x !== 0 || vector.y !== 0)
-          seat.kept.set(control.name, vector);
-        values[control.name] = seat.kept.get(control.name) ?? vector;
-      } else values[control.name] = state;
-    }
-    return values;
   }
 }
