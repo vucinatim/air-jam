@@ -81,7 +81,11 @@ class Seat {
   /** Whether the page has shown that it follows this very run. */
   follows = false;
 
-  constructor(public player: Player) {}
+  constructor(
+    public player: Player,
+    /** Whether anybody has followed the match from here, before a restart or since. */
+    public played = false,
+  ) {}
 }
 
 /** What a screen shows some steps on, as far as anyone knows. */
@@ -140,7 +144,10 @@ export class Authority {
     for (const player of match.world.players)
       this.seats.set(
         player.id,
-        new Seat({ ...player, connected: false, ready: false, slow: false }),
+        new Seat(
+          { ...player, connected: false, ready: false, slow: false },
+          true,
+        ),
       );
     this.seatsChanged = this.seats.size > 0;
   }
@@ -292,6 +299,11 @@ export class Authority {
     return Math.max(1, Math.ceil((steps * 1000) / this.game.stepsPerSecond));
   }
 
+  /** Whether somebody has followed the match from this seat, so it is worth keeping for them. */
+  hasPlayed(player: PlayerId): boolean {
+    return this.seats.get(player)?.played ?? false;
+  }
+
   controlsReport(player: PlayerId): ControlsReport | undefined {
     return this.seats.get(player)?.report;
   }
@@ -349,6 +361,7 @@ export class Authority {
     }
     this.takeCommands(seat, message);
     seat.follows = message.run === this.run;
+    seat.played ||= seat.follows;
     // Steps counted in an earlier run would stand in the way of this one's.
     if (!seat.follows) return;
     seat.lateMs = message.lateMs;

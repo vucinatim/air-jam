@@ -50,10 +50,9 @@ export const joinMatch = (
   let line: Line | null = null;
   let retryMs = FIRST_RETRY_MS;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  let left = false;
 
   const comeAgain = () => {
-    if (left) return;
+    if (client.hasEnded) return;
     retry = setTimeout(come, retryMs);
     retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
   };
@@ -62,6 +61,8 @@ export const joinMatch = (
       received: (message) => {
         retryMs = FIRST_RETRY_MS;
         client.receive(message, performance.now());
+        // A page that can only be reloaded would keep a seat from somebody.
+        if (client.hasEnded) line?.close();
       },
       closed: (code, reason) => {
         line = null;
@@ -71,7 +72,7 @@ export const joinMatch = (
         else comeAgain();
       },
     }).then((opened) => {
-      if (left) return opened.close();
+      if (client.hasEnded) return opened.close();
       line = opened;
       opened.send(JSON.stringify({ seat, name } satisfies Hello));
       client.connect(opened);
@@ -103,7 +104,6 @@ export const joinMatch = (
     send: (command, payload) => client.send(command, payload),
     on: (event, listener) => client.on(event, listener),
     leave() {
-      left = true;
       client.end({ phase: "left" });
       clearTimeout(retry);
       if (inPage) document.removeEventListener("visibilitychange", noticeLooks);

@@ -269,6 +269,7 @@ it("begins another match when the game has changed, and tells a page left open t
   const Opened = event("opened", { at: int() });
   const changed = defineGame({
     ...counting,
+    players: 1,
     commands: [],
     events: [Opened],
     world: [
@@ -312,7 +313,7 @@ it("begins another match when the game has changed, and tells a page left open t
     );
     guest.receive(JSON.stringify({ seat, name: "Ana" }), now);
     client.connect({ ...link, send: (bytes) => guest.receive(bytes, now) });
-    return () => {
+    const play = () => {
       for (let frame = 0; frame < 60; frame += 1) {
         now += 1000 / 60;
         client.frame(now);
@@ -320,18 +321,20 @@ it("begins another match when the game has changed, and tells a page left open t
       }
       expect(closed).toEqual([]);
     };
+    return { play, leave: () => guest.closed(now) };
   };
   const seat = newSeatKey();
   const before = lay(counting, 1);
   const open = new Client(counting, 1);
-  sit(before, open, seat)();
+  sit(before, open, seat).play();
   expect(open.status.phase).toBe("playing");
 
   const after = lay(changed, 2, before.save());
   // It says something the changed game does not know any more.
   void open.send(add, undefined);
   replies.length = 0;
-  sit(after, open, seat)();
+  const old = sit(after, open, seat);
+  old.play();
   expect(open.status.phase).toBe("outdated");
   // Pages from before this was so read all of the first reply, so nothing of
   // the changed game's own may be in it.
@@ -342,8 +345,10 @@ it("begins another match when the game has changed, and tells a page left open t
   );
   expect(first).toMatchObject({ header: { baseline: 0, happenings: [] } });
 
+  // Whoever opens the link anew, with another key, need not wait for its seat.
+  old.leave();
   const reloaded = new Client(changed, 2);
-  sit(after, reloaded, seat)();
+  sit(after, reloaded, newSeatKey()).play();
   expect(reloaded.status.phase).toBe("playing");
   expect(reloaded.world.players).toMatchObject([{ connected: true }]);
 });

@@ -274,6 +274,11 @@ export class Client implements NetworkSession {
     this.connect(this.link);
   }
 
+  /** Whether this page's part in the match is over for good. */
+  get hasEnded(): boolean {
+    return this.ended !== null;
+  }
+
   /** Nothing more will come, so nobody goes on waiting for an answer. */
   end(status: SessionStatus): void {
     this.ended = status;

@@ -152,15 +152,16 @@ makes a new one and puts it there, so `room.invitation`, or simply the address, 
 what a friend needs. The site the page came from decides the match, at `/match/` and
 the room's code, which is too long to be guessed.
 
-**The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the
-seat, so a lost connection or a reloaded page comes back to the same place, and a
-new tab gets another. It is good for this one room only, because another player's
-computer may be what decides the match and reads it. A page connects again by
-itself and shows the last picture meanwhile. A page whose player turned to another
-tab draws nothing, but it goes on answering what it hears and keeps its seat. A
-seat waits a minute for its player, then it is free and the lead passes on. When
-two pages have the same seat, as in a duplicated tab, the newer one plays and the
-older is `refused`.
+**The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the seat,
+so a lost connection or a reloaded page comes back to the same place, and a new tab
+gets another. It is good for this one room only, because another player's computer
+may be what decides the match and reads it. A page connects again by itself and
+shows the last picture meanwhile. A page whose player turned to another tab draws
+nothing, but it goes on answering what it hears and keeps its seat. A seat waits a
+minute for its player, then it is free and the lead passes on. It does not wait for
+a page that never followed this match, such as one from before an update. When two
+pages have the same seat, as in a duplicated tab, the newer one plays and the older
+is `refused`.
 
 **Ready.** A page that still loads should not lose a round. `session.ready()` says that
 the player can see the game, and rules read `world.player(id)?.ready`. Once is enough:

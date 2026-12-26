@@ -128,7 +128,11 @@ export class MatchTable {
     const guest: Guest = {
       gone: (at) => {
         this.guests.delete(guest);
-        if (guest.connection?.closed()) this.lostAt.set(guest.player!, at);
+        if (!guest.connection?.closed()) return;
+        const player = guest.player!;
+        // A page of another version never played, and reloads as somebody new.
+        if (this.authority.hasPlayed(player)) this.lostAt.set(player, at);
+        else this.free(player);
       },
       socket,
       connection: null,
@@ -213,6 +217,14 @@ export class MatchTable {
       : null;
   }
 
+  private free(player: PlayerId): void {
+    for (const [key, seated] of this.seats)
+      if (seated === player) this.seats.delete(key);
+    this.seatsChanged = true;
+    this.lostAt.delete(player);
+    this.authority.leave(player);
+  }
+
   private lookRound(now: number): void {
     this.lookedRoundAt = now;
     for (const { socket, connection, heardAt, gone } of this.guests) {
@@ -222,13 +234,7 @@ export class MatchTable {
       // The other end may never answer the close, so nobody waits for it.
       gone(now);
     }
-    for (const [key, player] of this.seats) {
-      const lostAt = this.lostAt.get(player);
-      if (lostAt === undefined || now - lostAt < this.keepSeatMs) continue;
-      this.seats.delete(key);
-      this.seatsChanged = true;
-      this.lostAt.delete(player);
-      this.authority.leave(player);
-    }
+    for (const [player, lostAt] of this.lostAt)
+      if (now - lostAt >= this.keepSeatMs) this.free(player);
   }
 }
