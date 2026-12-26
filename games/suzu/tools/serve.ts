@@ -6,6 +6,5 @@ import { MATCH_PORT } from "../src/game/tuning";
 const server = await serveMatches(suzu, {
   port: Number(process.argv[2] ?? MATCH_PORT),
   host: "127.0.0.1",
-  maxPlayers: 2,
 });
 console.log(`Suzu's matches are decided at ws://localhost:${server.port}`);

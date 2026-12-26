@@ -1,5 +1,6 @@
 import type { Game } from "../game";
 import type { Authority } from "../net/authority";
+import { roomAtPath } from "./room-code";
 import { MatchTable, type TableOptions } from "./table";
 
 /**
@@ -31,16 +32,23 @@ const ask = async (
 };
 
 /**
- * Sends a player to the object that decides a room's match. Cloudflare puts
- * an object in any of several cities around whoever asked first, which can
- * double the way there, and never moves it. So whoever opens a room has
- * several made, and the match goes to one in the city they came in through.
+ * Answers a page that joins a room: sends it to the object that decides the
+ * match there. Only a page of this very site may, or any other could open
+ * matches here.
+ *
+ * Cloudflare puts an object in any of several cities around whoever asked
+ * first, which can double the way there, and never moves it. So whoever opens
+ * a room has several made, and the match goes to one in their own city.
  */
 export const joinRoom = async (
   request: Request<unknown, IncomingRequestCfProperties>,
   objects: DurableObjectNamespace,
-  room: string,
 ): Promise<Response> => {
+  const { origin, pathname } = new URL(request.url);
+  const room = roomAtPath(pathname);
+  if (!room) return new Response("There is nothing here.", { status: 404 });
+  if (request.headers.get("origin") !== origin)
+    return new Response("Play it from its own page.", { status: 403 });
   if (request.headers.get("upgrade") !== "websocket")
     return new Response("A match is joined over WebSocket.", { status: 426 });
   const named = (name: string) => objects.getByName(name);

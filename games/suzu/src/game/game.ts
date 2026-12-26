@@ -11,9 +11,7 @@ import {
   controls,
   Dashed,
   Hurt,
-  line,
   Rang,
-  ready,
   Ringer,
   RingerBody,
   Round,
@@ -27,11 +25,11 @@ import {
 
 export const suzu = defineGame({
   name: "suzu",
+  players: 2,
   input: controls,
   world: [Body, Ringer, Bell, Seed, Round],
   prefabs: [RingerBody, BellBody, SeedBody],
   systems: [seat, referee, act, lean, strike, roll, drift],
-  commands: [ready, line],
   events: [Dashed, Swung, Sown, Burst, Hurt, Slipped, Smashed, Rang],
   stepsPerSecond: STEPS_PER_SECOND,
 });

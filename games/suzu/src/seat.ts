@@ -1,6 +1,7 @@
-import { joinMatch, newSeatKey } from "@air-jam/engine/join";
+import { joinMatch } from "@air-jam/engine/join";
 import type { ClientReport } from "@air-jam/engine/net/client";
 import { playLocally, type Session } from "@air-jam/engine/play";
+import { roomInAddress } from "@air-jam/engine/room";
 import { practiceOnline, type Practice } from "@air-jam/engine/testing";
 import { createBot } from "./game/bot";
 import { suzu } from "./game/game";
@@ -13,33 +14,11 @@ export interface Seat {
   readonly session: Session;
   /** The line in between, when it is a pretend one that can be spoiled. */
   readonly practice: Practice | null;
+  /** The link that brings a friend here, where one can come. */
+  readonly invitation: string | null;
   /** How the line to the match is doing; none where the match is decided here. */
   readonly report: ClientReport | null;
 }
-
-const ROOM_LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
-const ROOM_LENGTH = 10;
-
-const newRoom = () => {
-  let room = "";
-  while (room.length < ROOM_LENGTH) {
-    const [byte] = crypto.getRandomValues(new Uint8Array(1));
-    // The bytes left over would make the first letters likelier.
-    if (byte < 256 - (256 % ROOM_LETTERS.length))
-      room += ROOM_LETTERS[byte % ROOM_LETTERS.length];
-  }
-  return room;
-};
-
-/** The room in the address, or a new one put there, so the address is the invitation. */
-const roomOf = (asked: URLSearchParams) => {
-  const given = asked.get("friend");
-  if (given && /^[a-z0-9]{10}$/.test(given)) return given;
-  const room = newRoom();
-  asked.set("friend", room);
-  history.replaceState(null, "", `?${asked}`);
-  return room;
-};
 
 /** `?patience=old` waits for a late line as Suzu did at first, to feel the difference. */
 const waitAsBefore = (covers: Practice["covers"]) => {
@@ -47,14 +26,16 @@ const waitAsBefore = (covers: Practice["covers"]) => {
   covers.own = 1;
 };
 
-/** Kept by the tab, so a reloaded page finds its ringer again and a second tab gets another. */
-const seatKey = (room: string) => {
-  const place = `suzu-seat-${room}`;
-  const kept = sessionStorage.getItem(place);
-  if (kept) return kept;
-  const made = newSeatKey();
-  sessionStorage.setItem(place, made);
-  return made;
+/**
+ * A tab open since before the engine kept the seats reloads into its own again,
+ * or its old self would hold that seat for a minute. Goes out with `patience`.
+ */
+const bringSeat = (room: string | null) => {
+  const before = `suzu-seat-${room}`;
+  const kept = sessionStorage.getItem(before);
+  if (!kept) return;
+  sessionStorage.setItem(`air-jam-seat-${room}`, kept);
+  sessionStorage.removeItem(before);
 };
 
 /** Sits down at the match the address asks for. */
@@ -63,20 +44,24 @@ export const takeSeat = (): Seat => {
   const seed = Date.now() >>> 0;
   const asBefore = asked.get("patience") === "old";
   if (asked.has("friend")) {
-    const room = roomOf(asked);
-    const session = joinMatch(
-      suzu,
-      `${location.origin.replace(/^http/, "ws")}/match/${room}`,
-      { name: "Ringer", seat: seatKey(room) },
-    );
+    bringSeat(asked.get("friend"));
+    const room = roomInAddress("friend");
+    const session = joinMatch(suzu, room, { name: "Ringer" });
     if (asBefore) waitAsBefore(session.covers);
-    return { way: "friend", session, practice: null, report: session.report };
+    return {
+      way: "friend",
+      session,
+      practice: null,
+      invitation: room.invitation,
+      report: session.report,
+    };
   }
   if (asked.has("alone"))
     return {
       way: "alone",
       session: playLocally(suzu, { name: "You", seed }),
       practice: null,
+      invitation: null,
       report: null,
     };
   const practice = practiceOnline(suzu, {
@@ -86,5 +71,5 @@ export const takeSeat = (): Seat => {
   });
   if (asBefore) waitAsBefore(practice.covers);
   const { session, report } = practice;
-  return { way: "bot", session, practice, report };
+  return { way: "bot", session, practice, invitation: null, report };
 };

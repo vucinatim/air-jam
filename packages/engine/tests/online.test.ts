@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replay } from "../src/index";
+import { defineGame, replay, type PlayerId } from "../src/index";
 import {
   networkProfiles,
   practiceOnline,
@@ -319,6 +319,96 @@ describe("an online match", () => {
     match.upload = networkProfiles.crowded;
     drawSlowly(4);
     expect(report.poor).toBe(true);
+  });
+
+  describe("whose line is slow", () => {
+    const start = (framesPerSecond = 60) => {
+      const match = pretendMatch(ballArena, {
+        bots: [ballChaser(), ballChaser()],
+        network: networkProfiles.good,
+        seed: 6,
+        framesPerSecond,
+      });
+      /** Who was called slow on each screen while some seconds were played. */
+      const blamed = (seconds: number) => {
+        const seen = [new Set<PlayerId>(), new Set<PlayerId>()];
+        match.play(seconds, ({ player, client }) => {
+          for (const { id, slow } of client.world.players)
+            if (slow) seen[player - 1].add(id);
+        });
+        return seen.map((ids) => [...ids].sort());
+      };
+      return { match, blamed };
+    };
+
+    it("is told on every screen, and taken back", () => {
+      const { match, blamed } = start();
+      match.upload = networkProfiles.crowded;
+      match.play(4);
+      expect(blamed(0.5)).toEqual([
+        [1, 2],
+        [1, 2],
+      ]);
+      match.upload = null;
+      match.play(9);
+      expect(blamed(0.5)).toEqual([[], []]);
+    });
+
+    it("is nobody's for a page that stands still, is hidden or hardly draws", () => {
+      const { match, blamed } = start();
+      expect(blamed(1)).toEqual([[], []]);
+      match.freeze(1, 3);
+      expect(blamed(5)).toEqual([[], []]);
+      match.clients.get(1)!.turnAway(true, match.now);
+      match.freeze(1, 3);
+      expect(blamed(3)).toEqual([[], []]);
+      match.clients.get(1)!.turnAway(false, match.now);
+      expect(blamed(2)).toEqual([[], []]);
+      for (const picturesPerSecond of [8, 2])
+        expect(start(picturesPerSecond).blamed(5)).toEqual([[], []]);
+    });
+
+    it("is known first on the page whose line is cut, which alone can tell", () => {
+      const { match, blamed } = start();
+      match.play(2);
+      // Nothing gets through for three seconds, and then all of it at once.
+      const cut = { everyMs: 1e9, lastMs: match.now + 3000 };
+      match.upload = { ...networkProfiles.good, pauses: cut };
+      const [own, friends] = blamed(2.8);
+      expect(own).toContain(1);
+      expect(friends).not.toContain(1);
+      match.play(8);
+      expect(blamed(0.5)).toEqual([[], []]);
+    });
+
+    it("is not said of a game that steps seldom, unless its line is slow", () => {
+      const slowIn = (stepsPerSecond: number, delayMs: number) => {
+        const match = pretendMatch(
+          defineGame({
+            name: "slowly",
+            input: {},
+            world: [],
+            systems: [],
+            stepsPerSecond,
+          }),
+          {
+            bots: [still, still],
+            network: { ...networkProfiles.good, delayMs },
+            seed: 1,
+          },
+        );
+        let slow = 0;
+        match.play(4);
+        match.play(6, ({ client }) => {
+          if (client.report.slow) slow += 1 / (2 * 6 * 60);
+        });
+        return slow;
+      };
+      for (const stepsPerSecond of [2, 20]) {
+        expect(slowIn(stepsPerSecond, 20)).toBe(0);
+        expect(slowIn(stepsPerSecond, 400)).toBeGreaterThan(0.95);
+      }
+    });
   });
 
   it("stands still for good once the keys are let go on a line that fills up, and answers the next ones", () => {

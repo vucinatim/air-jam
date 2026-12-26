@@ -54,7 +54,14 @@ const notesWith = (...systems: Parameters<typeof defineGame>[0]["systems"]) =>
     events: [Said],
   });
 
-const ana: Player = { id: 1, name: "Ana", connected: true, leader: true };
+const ana: Player = {
+  id: 1,
+  name: "Ana",
+  connected: true,
+  ready: true,
+  slow: false,
+  leader: true,
+};
 
 describe("what a match holds", () => {
   it("does not change with what the caller does to it afterwards", () => {
