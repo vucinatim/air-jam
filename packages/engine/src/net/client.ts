@@ -134,6 +134,8 @@ export class Client implements NetworkSession {
   private hasNews = false;
   private link: Link | null = null;
   private nobodyDecides = false;
+  /** Whether the match was heard on this connection; an open line alone proves nothing. */
+  private isHeard = false;
   private ended: SessionStatus | null = null;
   private past: PastWorlds;
   private readonly guesses = new Map<number, GuessedStep>();
@@ -232,13 +234,14 @@ export class Client implements NetworkSession {
     if (this.ended) return this.ended;
     if (this.nobodyDecides) return { phase: "waiting" };
     if (!this.header) return { phase: "joining" };
-    return { phase: this.link ? "playing" : "reconnecting" };
+    return { phase: this.isHeard ? "playing" : "reconnecting" };
   }
 
   /** Talks to the authority over a new connection from now on, or over none. */
   connect(link: Link | null): void {
     this.link = link;
     this.nobodyDecides = false;
+    this.isHeard = false;
     // How late things came on the old one says nothing about the new.
     this.quickest = new RecentSamples(REMEMBER_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
@@ -372,6 +375,7 @@ export class Client implements NetworkSession {
     if (this.past.newest) this.speeds.watch(this.past.newest, world);
     this.past.add(world);
     this.header = header;
+    this.isHeard = true;
     this.me = header.you;
 
     this.noteTiming(header, now);

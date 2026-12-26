@@ -189,6 +189,7 @@ export const decideHere = (
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     if (data.type === "saved") kept.match = data.match;
     else if (data.type === "decides") kept.turns = [turn];
+    else if (data.type === "stopped") letGo();
     else if (data.type === "came") introduce(data.guest);
     else if (data.type === "done") forget(data.guest);
     else if (data.type === "told")
@@ -201,7 +202,12 @@ export const decideHere = (
       }, ABANDONED_AFTER_MS);
   };
   say({ type: "decide", url, turn, follows, fair, saved: kept.match });
-  keepAwake();
+  const letSleep = keepAwake();
+  const letGo = () => {
+    forgetAll();
+    letSleep();
+    removeEventListener("pagehide", forgetAll);
+  };
   // Otherwise the others would wait to see whether this page comes back.
   addEventListener("pagehide", forgetAll);
 
@@ -220,27 +226,36 @@ export const decideHere = (
       close: () => {
         port1.close();
         say({ type: "leave" });
-        forgetAll();
+        letGo();
       },
     });
   };
 };
 
+const FIRST_TOUCHES = ["pointerdown", "keydown"];
+
 /**
  * Holds a silent sound output open from the first click or key on, which is
- * when a page may. Chrome counts a hidden page without sound as background
- * work, and then even its workers get little attention.
+ * when a page may, until the returned function is called. Chrome counts a
+ * hidden page without sound as background work, and then even its workers get
+ * little attention.
  */
-const keepAwake = (): void => {
+const keepAwake = (): (() => void) => {
+  let output: AudioContext | null = null;
+  const stopListening = () => {
+    for (const type of FIRST_TOUCHES) removeEventListener(type, open);
+  };
   const open = () => {
-    const output = new AudioContext();
+    stopListening();
+    output = new AudioContext();
     const silence = new GainNode(output, { gain: 0 });
     const source = new ConstantSourceNode(output);
     source.connect(silence).connect(output.destination);
     source.start();
-    for (const type of ["pointerdown", "keydown"])
-      window.removeEventListener(type, open);
   };
-  for (const type of ["pointerdown", "keydown"])
-    window.addEventListener(type, open);
+  for (const type of FIRST_TOUCHES) addEventListener(type, open);
+  return () => {
+    stopListening();
+    void output?.close();
+  };
 };

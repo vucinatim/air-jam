@@ -30,6 +30,8 @@ export type FromWorker =
   | { readonly type: "saved"; readonly match: string }
   /** The room knows this page's turn. */
   | { readonly type: "decides" }
+  /** It decides no more, and needs nothing of this page. */
+  | { readonly type: "stopped" }
   | { readonly type: "came"; readonly guest: number }
   | { readonly type: "left"; readonly guest: number }
   /** A direct line to them is no longer needed. */

@@ -185,6 +185,7 @@ export const decideInWorker = (game: Game): void => {
     clearTimeout(retry);
     match.stop(goodbye);
     room?.close();
+    page.postMessage({ type: "stopped" });
   };
   const meet = (url: string, turn: string, follows: readonly string[]) => {
     const opening = new WebSocket(url);

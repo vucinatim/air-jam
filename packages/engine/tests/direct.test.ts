@@ -34,10 +34,15 @@ class RoomSocket {
   }
 }
 
+let page: EventTarget;
+
 beforeEach(() => {
   vi.useFakeTimers();
   RoomSocket.all = [];
   vi.stubGlobal("WebSocket", RoomSocket);
+  page = new EventTarget();
+  for (const name of ["addEventListener", "removeEventListener"] as const)
+    vi.stubGlobal(name, page[name].bind(page));
 });
 
 afterEach(() => {
@@ -86,25 +91,55 @@ it("waits for whoever decides as long as it takes, and lets the room go when the
   expect(RoomSocket.all).toHaveLength(1);
 });
 
-it("keeps every turn it took until the room knows one, so a page loaded again can follow it", () => {
-  vi.stubGlobal("addEventListener", () => {});
-  vi.stubGlobal("window", { addEventListener: () => {} });
-  const kept: DecidedHere = { match: "saved", turns: ["known"] };
-  const load = () => {
-    const said: ToWorker[] = [];
-    const worker = {
-      onmessage: (_event: { data: FromWorker }) => {},
-      postMessage: (message: ToWorker) => said.push(message),
-    };
-    decideHere(worker as unknown as Worker, { url: "", fair: true, kept });
-    const [decide] = said;
-    if (decide.type !== "decide") throw new Error("It has to decide first.");
-    return { worker, decide };
+/** A page that decides, with a worker the test speaks for. */
+const decideWith = (kept: DecidedHere) => {
+  const said: ToWorker[] = [];
+  const worker = {
+    onmessage: (_event: { data: FromWorker }) => {},
+    postMessage: (message: ToWorker) => said.push(message),
   };
-  const unheard = load().decide;
+  decideHere(worker as unknown as Worker, { url: "", fair: true, kept });
+  const [decide] = said;
+  if (decide.type !== "decide") throw new Error("It has to decide first.");
+  const says = (data: FromWorker) => worker.onmessage({ data });
+  return { says, decide };
+};
+
+it("keeps every turn it took until the room knows one, so a page loaded again can follow it", () => {
+  const kept: DecidedHere = { match: "saved", turns: ["known"] };
+  const unheard = decideWith(kept).decide;
   expect(unheard).toMatchObject({ follows: ["known"], saved: "saved" });
-  const { worker, decide } = load();
+  const { says, decide } = decideWith(kept);
   expect(decide.follows).toEqual(["known", unheard.turn]);
-  worker.onmessage({ data: { type: "decides" } });
+  says({ type: "decides" });
   expect(kept.turns).toEqual([decide.turn]);
+});
+
+it("holds the sound open from the first click until it decides no more", () => {
+  const closes = vi.fn();
+  const opens = vi.fn(() => ({ close: closes }));
+  const node = { connect: (next: unknown) => next, start: () => {} };
+  vi.stubGlobal("AudioContext", opens);
+  vi.stubGlobal(
+    "GainNode",
+    vi.fn(() => node),
+  );
+  vi.stubGlobal(
+    "ConstantSourceNode",
+    vi.fn(() => node),
+  );
+  const click = () => page.dispatchEvent(new Event("pointerdown"));
+  const kept: DecidedHere = { match: null, turns: [] };
+
+  decideWith(kept).says({ type: "stopped" });
+  click();
+  expect(opens).not.toHaveBeenCalled();
+
+  const { says } = decideWith(kept);
+  click();
+  click();
+  expect(opens).toHaveBeenCalledOnce();
+  expect(closes).not.toHaveBeenCalled();
+  says({ type: "stopped" });
+  expect(closes).toHaveBeenCalledOnce();
 });

@@ -328,7 +328,13 @@ describe("an online match", () => {
     match.play(1.5);
     expect(ana.status.phase).toBe("reconnecting");
     expect(bor.world.player(1)?.connected).toBe(false);
+    // A new line proves nothing until the match is heard on it.
     match.reconnect(1);
+    match.play(0.05);
+    expect(ana.status.phase).toBe("reconnecting");
+    match.disconnect(1);
+    match.reconnect(1);
+    expect(ana.status.phase).toBe("reconnecting");
     match.play(1);
     expect(ana.status.phase).toBe("playing");
     expect(mine(ana).id).toBe(id);
