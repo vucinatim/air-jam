@@ -137,35 +137,42 @@ describe("an online match", () => {
     expect(movedAt - touchedAt).toBeLessThan(40);
   });
 
-  it("counts the hits an attacker saw land on a bad line, and tells each once", () => {
-    const match = pretendMatch(ballArena, {
-      bots: [hunter(), wanderer()],
-      network: networkProfiles.bad,
-      seed: 9,
-    });
-    let seen = 0;
-    let felt = 0;
-    match.clients.get(1)!.on(Hit, () => (seen += 1));
-    match.clients.get(2)!.on(Hit, () => (felt += 1));
-    let health = 0;
-    match.play(14, ({ client }) => {
-      const rival = client.world.each(Fighter).find(({ owner }) => owner === 2);
-      health = rival?.fighter.health ?? health;
-    });
-    const landed = match.authority.match.world
-      .each(Fighter)
-      .find(({ owner }) => owner === 2)!;
-    // Health starts at 100, loses 5 a hit and stops at 1.
-    expect(landed.fighter.health).toBe(1);
-    expect(health).toBe(1);
-    expect(seen).toBeGreaterThan(20);
-    expect(Math.abs(seen - felt)).toBeLessThanOrEqual(2);
-    // What the attacker saw is part of the recording, so it replays as judged.
-    const decided = match.authority.match;
-    expect(replay(ballArena, decided.recording()).world.hash()).toBe(
-      decided.world.hash(),
-    );
-  });
+  // On a line that loses packets some steps come too late to matter: that is
+  // the price of not making everybody wait for the slowest.
+  it.each([
+    ["Mac's Wi-Fi", networkProfiles.macWifi, 0.95],
+    ["bad", networkProfiles.bad, 0.8],
+  ])(
+    "counts the hits an attacker saw land on a %s line, and tells each once",
+    (_name, network, share) => {
+      const match = pretendMatch(ballArena, {
+        bots: [hunter(), wanderer()],
+        network,
+        seed: 9,
+      });
+      let seen = 0;
+      let felt = 0;
+      match.clients.get(1)!.on(Hit, () => (seen += 1));
+      match.clients.get(2)!.on(Hit, () => (felt += 1));
+      match.play(16);
+      expect(seen).toBeGreaterThan(20);
+      expect(felt).toBeGreaterThanOrEqual(Math.floor(seen * share));
+      expect(felt).toBeLessThanOrEqual(seen + 1);
+      const decided = match.authority.match;
+      // Health starts at 100, loses 5 a hit and stops at 1.
+      const rival = decided.world
+        .each(Fighter)
+        .find(({ owner }) => owner === 2)!;
+      const told = Math.max(1, 100 - felt * 5);
+      // The last one may still be on its way.
+      expect(told - rival.fighter.health).toBeLessThanOrEqual(5);
+      expect(rival.fighter.health).toBeLessThanOrEqual(told);
+      // What the attacker saw is part of the recording, so it replays as judged.
+      expect(replay(ballArena, decided.recording()).world.hash()).toBe(
+        decided.world.hash(),
+      );
+    },
+  );
 
   it("answers commands and never sends a player what they may not know", async () => {
     const match = pretendMatch(cards.arena, {

@@ -54,6 +54,8 @@ const IN_REACH_MS = 300;
 const STALE_STEPS = 30;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
+/** Steps after catching up before a report speaks only of steps taken in time. */
+const CAUGHT_UP_STEPS = 8;
 /** The authority answers with its next snapshot. */
 const ANSWER_MS = 50;
 /** Behind an answer this late nothing more is sent, but for one message as often. */
@@ -110,8 +112,8 @@ export class Client implements NetworkSession {
    * by themselves when something comes later than that.
    */
   readonly covers = {
-    others: 0.8,
-    own: 0.95,
+    others: 0.7,
+    own: 0.8,
     /** Steps the others go on by themselves when nothing new comes, slowing to a rest. */
     coast: 8,
     /** Milliseconds a small mistake in the picture takes to bend right, four times over. */
@@ -427,7 +429,10 @@ export class Client implements NetworkSession {
       ((Math.floor(now) - header.echo) >>> 0) - header.heldMs,
     );
     if (roundTripMs < 60_000) this.report.roundTripMs = roundTripMs;
-    if (header.slack !== null && header.stepsReceived > this.stoodStill.step)
+    if (
+      header.slack !== null &&
+      header.stepsReceived > this.stoodStill.step + CAUGHT_UP_STEPS
+    )
       this.leadNeeded.add(this.lead - header.slack + SPARE_STEPS, now);
   }
 
