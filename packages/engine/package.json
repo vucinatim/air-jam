@@ -26,7 +26,9 @@
     "./testing": "./src/testing.ts",
     "./join": "./src/hosts/join.ts",
     "./node": "./src/hosts/node.ts",
-    "./durable-object": "./src/hosts/durable-object.ts"
+    "./durable-object": "./src/hosts/durable-object.ts",
+    "./three": "./src/drawing/three.ts",
+    "./three/lamp": "./src/drawing/lamp.ts"
   },
   "scripts": {
     "feel": "tsx tools/feel.ts",
@@ -40,9 +42,20 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261007.1",
     "@types/node": "^24.10.1",
+    "@types/three": "^0.188.0",
     "@types/ws": "^8.18.1",
+    "@webgpu/types": "^0.1.66",
+    "three": "^0.188.0",
     "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "vitest": "^3.2.4"
+  },
+  "peerDependencies": {
+    "three": ">=0.180.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
   }
 }

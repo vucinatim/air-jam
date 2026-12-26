@@ -22,6 +22,7 @@ COPY games/minimal/package.json ./games/minimal/
 COPY games/pong/package.json ./games/pong/
 COPY games/the-office/package.json ./games/the-office/
 COPY games/last-band-standing/package.json ./games/last-band-standing/
+COPY games/suzu/package.json ./games/suzu/
 RUN pnpm install --frozen-lockfile
 
 FROM dependencies AS build

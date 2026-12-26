@@ -144,6 +144,10 @@ seat, so a lost connection or a reloaded page comes back to the same place. A pa
 connects again by itself and shows the last picture meanwhile. A seat waits a
 minute for its player, then it is free and the lead passes on.
 
+`serveMatches` does the same for as many matches as there are addresses: whoever
+joins `ws://localhost:4100/one` plays with the others there, and a match is over when
+nobody's seat waits any more.
+
 `save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
 goes on from there: the world, the clock, the seats, the chance and the past that
 aiming looks back on. A save made by a version of the game that declares other data
@@ -167,6 +171,64 @@ in any of several cities around whoever asked first and never moves it, which ca
 double the way. So a new room has several made, and its match goes to one in the
 city its first player came in through. The room keeps leading there for as long as
 that match lives.
+
+## Drawing
+
+`@air-jam/engine/three` keeps a three.js scene showing a session's world. A game
+says what a thing looks like with a look, one for each prefab:
+
+```ts
+const seedLook = look(SeedBody, (self, session) => {
+  const object = new Mesh(shape, colorOf(self.owner));
+  return {
+    object,
+    frame({ body }, { dt, time }) {
+      object.position.set(body.position.x, 0.4, body.position.y);
+    },
+    leaving: ({ dt }) => shrink(object, dt),
+    dispose: () => {},
+  };
+});
+
+const drawing = drawWorld(session, scene, [seedLook]);
+```
+
+The function runs once for each thing that appears and keeps what it needs for that
+one. `frame` runs every drawn frame, `leaving` goes on after the thing left the
+world for as long as it returns true, and `session.on` lets a look answer events.
+Make materials and lights once, outside that function: a new one in the middle of a
+game has the graphics card prepare again, and the picture stutters. A
+look only reads: the world it is given cannot be changed. Read how long something
+has been going on from a `stopwatch`, which runs at the moment that thing is drawn
+at, and never smooth a position again, because that hides what the network does.
+
+A server that lost its match starts another, where the same id is another thing.
+`drawWorld` then draws everything anew. Whatever else a page keeps by id belongs to
+one `session.run`.
+
+A 3D game draws the same picture for less work, and a cooler machine, with a few
+habits. Hand over only what is there: set an `InstancedMesh`'s `count` to the specks
+in the air instead of drawing the rest at size zero. Let round shapes share their
+corners (`mergeVertices`), above all when a material moves them, since three.js
+gives an icosahedron six copies of each. Draw the ground last with `renderOrder`,
+so no part of it is worked out only to be covered. In Suzu the first two took the
+corners worked out for a picture from 871 thousand to 302 thousand.
+
+Most of the work is the points painted, not the shapes. On an M1 Pro at 3024 by
+1576 a picture of Suzu takes about 5.4 ms, and nearly two of them are its sand. A
+light is worked out for every point of everything, so a point light should be a
+`Lamp` from `@air-jam/engine/three/lamp`, with a `distance`: it looks the same and
+costs only the points it reaches, and nothing while it is dark. Three of them saved
+Suzu 0.7 ms.
+
+A game does not say what stands still. All of Suzu's shadows together take 0.1 ms,
+and keeping the still ones in a map of their own would cost a second set of shadow
+reads for every lit point.
+
+The game owns the scene, the camera and the renderer, and calls `session.frame`,
+then `drawing.frame`, then renders. React draws menus and numbers from the same
+world, never the frame. `webgpuShows` says whether WebGPU really reaches the canvas
+in this browser: some offer it, report no error and show nothing.
 
 ## Measuring feel
 
