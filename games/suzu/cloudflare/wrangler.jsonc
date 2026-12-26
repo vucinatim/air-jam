@@ -1,0 +1,17 @@
+{
+  // Deploy under a name nobody can guess: `wrangler deploy --name suzu-<random>`.
+  "name": "suzu",
+  "main": "worker.ts",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../dist",
+    "run_worker_first": ["/match/*"],
+    "not_found_handling": "404-page",
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "MATCHES", "class_name": "SuzuMatch" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SuzuMatch"] }],
+}
