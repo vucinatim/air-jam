@@ -1,4 +1,5 @@
 import { look } from "@air-jam/engine/three";
+import { Lamp } from "@air-jam/engine/three/lamp";
 import {
   abs,
   float,
@@ -21,7 +22,6 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
-  PointLight,
   Quaternion,
   SphereGeometry,
   TorusGeometry,
@@ -67,7 +67,7 @@ export const bellLook = ({ sand, dust, stage }: Scenery) => {
 
   const sphere = new SphereGeometry(BELL.radius, 56, 40);
   const ring = new TorusGeometry(BELL.radius * 0.995, 0.045, 12, 72);
-  const lamp = new PointLight("#ffffff", 0, 6, 1.6);
+  const lamp = new Lamp("#ffffff", 0, 6, 1.6);
   stage.scene.add(lamp);
   const trailMaterial = new MeshBasicNodeMaterial({
     transparent: true,

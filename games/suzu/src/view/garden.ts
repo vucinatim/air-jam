@@ -1,3 +1,4 @@
+import { Lamp } from "@air-jam/engine/three/lamp";
 import {
   float,
   hash,
@@ -26,7 +27,6 @@ import {
   Object3D,
   Path,
   PlaneGeometry,
-  PointLight,
   Shape,
   SphereGeometry,
   TubeGeometry,
@@ -308,7 +308,7 @@ export const createGarden = () => {
     add(new CylinderGeometry(0.1, 0.62, 0.32, 6), 1.54);
     add(new SphereGeometry(0.11, 12, 10), 1.76);
     lantern.position.set(x, 0, z);
-    const light = new PointLight("#ffae5e", 9, 7, 1.7);
+    const light = new Lamp("#ffae5e", 9, 7, 1.7);
     light.position.y = 1.2;
     lantern.add(light);
     garden.add(lantern);

@@ -200,9 +200,16 @@ gives an icosahedron six copies of each. Draw the ground last with `renderOrder`
 so no part of it is worked out only to be covered. In Suzu the first two took the
 corners worked out for a picture from 871 thousand to 302 thousand.
 
-A game does not say what stands still. Keeping still shadows in a map of their own
-would spare Suzu some 95 thousand small triangles a picture, and cost a second set
-of shadow reads for every lit point, some 24 million on a Retina screen.
+Most of the work is the points painted, not the shapes. On an M1 Pro at 3024 by
+1576 a picture of Suzu takes about 5.4 ms, and nearly two of them are its sand. A
+light is worked out for every point of everything, so a point light should be a
+`Lamp` from `@air-jam/engine/three/lamp`, with a `distance`: it looks the same and
+costs only the points it reaches, and nothing while it is dark. Three of them saved
+Suzu 0.7 ms.
+
+A game does not say what stands still. All of Suzu's shadows together take 0.1 ms,
+and keeping the still ones in a map of their own would cost a second set of shadow
+reads for every lit point.
 
 The game owns the scene, the camera and the renderer, and calls `session.frame`,
 then `drawing.frame`, then renders. React draws menus and numbers from the same
