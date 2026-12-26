@@ -146,6 +146,26 @@ describe("Suzu", () => {
     expect(bell().body.velocity.x).toBeGreaterThan(BELL.smash * 0.9);
   });
 
+  it("never flings a ringer aside, not even where the bell lands on one", () => {
+    const { session, step, hold, ringer } = play(1);
+    const bell = () => session.world.each(Body, Bell)[0];
+    step(2);
+    let under = false;
+    for (let count = 0; count < 120; count += 1) {
+      const { x, y } = ringer(1).body.position;
+      const far = Math.hypot(x, y);
+      const move = far > 0.1 ? { x: -x / far, y: -y / far } : { x: 0, y: 0 };
+      hold(1, { move }, count === 0 ? "dash" : undefined);
+      under ||= far < 0.5 && bell().bell.height > 0;
+      step();
+      const now = ringer(1).body.position;
+      expect(Math.hypot(now.x - x, now.y - y)).toBeLessThan(
+        DASH.speed / 60 + 1e-3,
+      );
+    }
+    expect(under).toBe(true);
+  });
+
   it("ends a round with the last one standing, and opens the next", () => {
     const { session, step, hold, ringer } = faceOff();
     const round = () => session.world.facts(Round);

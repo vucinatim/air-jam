@@ -271,10 +271,13 @@ export const lean = system(
       const depth = RINGER.radius + BELL.radius - distance;
       if (depth <= 0) continue;
       const way = { x: x / distance, y: y / distance };
-      body.position.x -= way.x * depth;
-      body.position.y -= way.y * depth;
       const own = body.velocity.x * way.x + body.velocity.y * way.y;
       const its = bell.body.velocity.x * way.x + bell.body.velocity.y * way.y;
+      // Whoever walks into it is stopped at once. Where it lands on somebody,
+      // or goes dark around its owner, it makes them room without a jump.
+      const moved = Math.min(depth, Math.max(BELL.makesRoom, own) * dt);
+      body.position.x -= way.x * moved;
+      body.position.y -= way.y * moved;
       if (own <= its) continue;
       if (ringer.act === "dash") {
         const given = Math.max(0, DASH.shove - its);

@@ -76,6 +76,8 @@ export const BELL = {
   /** How hard a body can lean on it. */
   shove: 15,
   leanSpeed: 0.62,
+  /** How fast it moves somebody aside whom it came to lie on. */
+  makesRoom: 8,
   gravity: 60,
   dropHeight: 15,
 };
