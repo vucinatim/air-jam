@@ -106,6 +106,11 @@ export class MatchTable {
     return this.guests.size === 0;
   }
 
+  /** Whether nobody is there and no seat waits for anyone, so the match is over. */
+  get deserted(): boolean {
+    return this.empty && this.seats.size === 0;
+  }
+
   /** Whether anyone is seated and connected. The match waits while nobody is. */
   get attended(): boolean {
     return this.lostAt.size < this.seats.size;
