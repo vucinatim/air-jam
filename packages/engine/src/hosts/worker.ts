@@ -180,6 +180,7 @@ export const decideInWorker = (game: Game): void => {
   };
 
   const stop = (goodbye: Goodbye) => {
+    if (over) return;
     over = true;
     clearInterval(saving);
     clearTimeout(retry);

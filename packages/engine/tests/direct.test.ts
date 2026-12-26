@@ -141,5 +141,6 @@ it("holds the sound open from the first click until it decides no more", () => {
   expect(opens).toHaveBeenCalledOnce();
   expect(closes).not.toHaveBeenCalled();
   says({ type: "stopped" });
+  says({ type: "stopped" });
   expect(closes).toHaveBeenCalledOnce();
 });

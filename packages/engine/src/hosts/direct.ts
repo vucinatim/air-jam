@@ -225,8 +225,8 @@ export const decideHere = (
       congested: () => false,
       close: () => {
         port1.close();
+        // It says when it has stopped, and all of this page's part ends then.
         say({ type: "leave" });
-        letGo();
       },
     });
   };
@@ -257,5 +257,6 @@ const keepAwake = (): (() => void) => {
   return () => {
     stopListening();
     void output?.close();
+    output = null;
   };
 };
