@@ -428,8 +428,11 @@ export class Client implements NetworkSession {
       this.own = own;
       this.report.aheadSteps = this.tick - newest.tick;
       if (this.link) {
-        const unansweredMs = this.report.aheadSteps * this.stepMs;
-        this.lineWatch.look(now, unansweredMs, this.report.poor);
+        this.lineWatch.look(now, {
+          unansweredMs: this.report.aheadSteps * this.stepMs,
+          isFull: this.report.poor,
+          struggles: this.struggles,
+        });
         this.report.slow = this.lineWatch.slow;
       }
       this.draw(elapsedMs);
@@ -500,6 +503,11 @@ export class Client implements NetworkSession {
     this.leadNeeded = new RecentSamples(REMEMBER_LEAD_MS);
     this.lateness = new RecentSamples(REMEMBER_MS);
     this.lateness.add(this.lateMs / this.stepMs, now);
+  }
+
+  /** Whether this page draws fewer than ten pictures a second lately, however they are spread. */
+  private get struggles(): boolean {
+    return this.gaps.mean > STOOD_STILL_MS;
   }
 
   private get pace(): number {
@@ -872,8 +880,8 @@ export class Client implements NetworkSession {
       run: this.header?.run ?? 0,
       sentAt: Math.floor(now),
       lateMs: Math.max(0, this.lateMs),
-      slow: this.report.slow,
-      struggles: this.away || (this.gaps.within(0.5) ?? 0) > STOOD_STILL_MS,
+      slow: this.report.slow && !this.away,
+      struggles: this.away || this.struggles,
       confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
       steps,
       commands,

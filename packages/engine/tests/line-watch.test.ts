@@ -11,7 +11,11 @@ const live = (
   let changes = 0;
   for (let now = from; now < from + seconds * 1000; now += 1000 / 60) {
     const before = watch.slow;
-    watch.look(now, unanswered(now), false);
+    watch.look(now, {
+      unansweredMs: unanswered(now),
+      isFull: false,
+      struggles: false,
+    });
     if (watch.slow !== before) changes += 1;
   }
   return changes;
@@ -33,7 +37,7 @@ it("does not blame the line where the page itself hardly draws", () => {
   const watch = new LineWatch();
   const drawHardly = (from: number) => {
     for (let now = from; now < from + 10_000; now += 250)
-      watch.look(now, 830, false);
+      watch.look(now, { unansweredMs: 830, isFull: false, struggles: true });
   };
   drawHardly(0);
   expect(watch.slow).toBe(false);

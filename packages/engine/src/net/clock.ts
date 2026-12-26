@@ -13,6 +13,11 @@ export class RecentSamples {
     this.sorted = null;
   }
 
+  get mean(): number {
+    const sum = this.samples.reduce((total, { value }) => total + value, 0);
+    return this.samples.length === 0 ? 0 : sum / this.samples.length;
+  }
+
   /** The value a share of the samples stay within; 1 is the worst. */
   within(share: number): number | null {
     this.sorted ??= this.samples

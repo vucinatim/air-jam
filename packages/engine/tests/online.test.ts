@@ -356,7 +356,14 @@ describe("an online match", () => {
       [1, 2],
       [1, 2],
     ]);
+    // Whoever hides cannot judge their line any more, so nobody goes on saying it.
+    match.clients.get(1)!.turnAway(true, match.now);
+    match.freeze(1, 5);
     match.upload = null;
+    match.play(4.9);
+    expect(told()[1]).toEqual([]);
+    match.play(0.2);
+    match.clients.get(1)!.turnAway(false, match.now);
     match.play(8);
     expect(told()).toEqual([[], []]);
     // Cut off without a word, as when a cable is pulled.
