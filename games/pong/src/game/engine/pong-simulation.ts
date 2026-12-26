@@ -43,7 +43,7 @@ export interface PongSimulationState {
   awaitingServe: boolean;
   /** Seated players whose phone dropped; the match holds until they are back. */
   waitingFor: string[];
-  /** The screen came back to a match whose rally went with the page. */
+  /** The screen came back to a rally, which went with the page. */
   resumed: boolean;
   goals: PongGoal[];
   previousPhase: PongState["matchPhase"];
@@ -53,7 +53,7 @@ export type PongSimulationEvent =
   | { type: "paddle-hit"; team: TeamId; playerId: string | null }
   | { type: "score"; team: TeamId };
 
-/** Whole seconds until the ball of the serve last called leaves; null once it has. */
+/** Whole seconds until the ball of a called serve leaves; null when it is time, or none is called. */
 const serveCountdown = (
   nowMs: number,
   { countdownSeconds }: PongSettings,
@@ -72,7 +72,7 @@ export const pongSimulation = defineAirJamSimulation<
 >({
   stepMs: PONG_STEP_MS,
   create: ({ settings, now }) => {
-    const { matchPhase } = pongStore.getState();
+    const { matchPhase, serveCalledAtMs } = pongStore.getState();
     return {
       buffers: createRuntimeStateBuffers(settings.ballSpeed),
       countdown: serveCountdown(now, settings),
@@ -80,7 +80,7 @@ export const pongSimulation = defineAirJamSimulation<
       serve: 0,
       awaitingServe: false,
       waitingFor: [],
-      resumed: matchPhase === "playing",
+      resumed: matchPhase === "playing" && serveCalledAtMs === null,
       goals: [],
       previousPhase: matchPhase,
     };
@@ -114,11 +114,8 @@ export const pongSimulation = defineAirJamSimulation<
     if (matchPhase === "lobby" || sim.waitingFor.length > 0) return;
     const { now, settings } = context;
     // An interrupted rally scores nobody: play restarts from a fresh serve
-    // after the usual countdown. One still counting when the screen left goes on.
-    if (
-      isPlaying &&
-      (wasWaiting || (sim.resumed && serveCountdown(now, settings) === null))
-    ) {
+    // after the usual countdown.
+    if (isPlaying && (wasWaiting || sim.resumed)) {
       resetRuntimeStateBufferBall(
         sim.buffers,
         context.random,
@@ -128,14 +125,18 @@ export const pongSimulation = defineAirJamSimulation<
     }
     sim.resumed = false;
 
-    const counting = sim.countdown !== null;
     sim.countdown = serveCountdown(now, settings);
-    if (counting && sim.countdown === null && isPlaying)
+    if (
+      sim.countdown === null &&
+      pongStore.getState().serveCalledAtMs !== null
+    ) {
       resetRuntimeStateBufferBall(
         sim.buffers,
         context.random,
         settings.ballSpeed,
       );
+      void pongStore.actions.beginRally();
+    }
 
     sim.tick += 1;
     if (sim.awaitingServe && !sim.buffers.current.awaitingServe) sim.serve += 1;

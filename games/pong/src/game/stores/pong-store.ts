@@ -73,5 +73,8 @@ export const pongStore = createAirJamStore<PongState>((set) => ({
           ? { serveCalledAtMs: now }
           : state,
       ),
+
+    beginRally: ({ role }) =>
+      set((state) => (role === "host" ? { serveCalledAtMs: null } : state)),
   },
 }));

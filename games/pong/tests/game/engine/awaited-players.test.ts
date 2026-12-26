@@ -5,7 +5,13 @@ import { pongSimulation } from "../../../src/game/engine/pong-simulation";
 import { pongStore } from "../../../src/game/stores/pong-store";
 
 const human: PlayerProfile = { id: "alpha", label: "Alpha" };
-const settings = { paddleSpeed: 720, ballSpeed: 360, countdownSeconds: 3 };
+const settings = {
+  paddleSpeed: 720,
+  ballSpeed: 360,
+  get countdownSeconds() {
+    return 3;
+  },
+};
 const controller = {
   actorId: human.id,
   role: "controller" as const,
@@ -47,13 +53,15 @@ const openScreen = (reconnecting: string[], startTick = 0) => {
     7,
     startTick,
   );
+  const asHost = (action: "callServe" | "beginRally") => () => {
+    const host = { ...controller, role: "host" as const, now: clock.timeMs };
+    pongStore.getState().actions[action](host, undefined);
+    return Promise.resolve({ status: "accepted" });
+  };
   vi.spyOn(pongStore, "actions", "get").mockReturnValue({
     ...pongStore.actions,
-    callServe: () => {
-      const host = { ...controller, role: "host" as const, now: clock.timeMs };
-      pongStore.getState().actions.callServe(host, undefined);
-      return Promise.resolve({ status: "accepted" });
-    },
+    callServe: asHost("callServe"),
+    beginRally: asHost("beginRally"),
   } as typeof pongStore.actions);
   return clock;
 };
@@ -123,6 +131,26 @@ describe("Pong waits for a seated player whose phone dropped", () => {
     again.advance(clock.stepMs);
     expect(again.sim.countdown).toBe(settings.countdownSeconds);
     expect(pongStore.getState().scores).toEqual({ team1: 0, team2: 0 });
+  });
+
+  it("serves once when the screen reloads just before the ball leaves", () => {
+    const { clock, reconnecting } = startMatchAgainstBot();
+    clock.advance(2_990);
+    const reloaded = openScreen(reconnecting, clock.ticks);
+    expect(reloaded.sim.countdown).toBe(1);
+    reloaded.advance(clock.stepMs);
+    const servedFrom = reloaded.sim.buffers.current.ballX;
+    secondsOfPlay(reloaded, 0.1);
+    expect(reloaded.sim.countdown).toBeNull();
+    expect(reloaded.sim.buffers.current.ballX).not.toBe(servedFrom);
+  });
+
+  it("keeps a rally in play when the countdown setting changes", () => {
+    const { clock } = startMatchAgainstBot();
+    secondsOfPlay(clock, 3.25);
+    vi.spyOn(settings, "countdownSeconds", "get").mockReturnValue(6);
+    clock.advance(clock.stepMs);
+    expect(clock.sim.countdown).toBeNull();
   });
 
   it("ignores reconnecting players who have no seat", () => {

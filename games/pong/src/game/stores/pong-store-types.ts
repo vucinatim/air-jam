@@ -32,7 +32,7 @@ export interface PongState {
   pointsToWin: number;
   matchSummary: MatchSummary | null;
   matchStartedAtMs: number | null;
-  /** Game time the current serve was called; the ball leaves after the countdown. */
+  /** Game time a serve was called, until its countdown ends and the ball leaves. */
   serveCalledAtMs: number | null;
   teamAssignments: Record<string, TeamAssignment>;
 
@@ -51,5 +51,6 @@ export interface PongState {
     returnToLobby: (_ctx: AirJamActionContext, _payload: undefined) => void;
     scorePoint: (_ctx: AirJamActionContext, payload: { team: TeamId }) => void;
     callServe: (_ctx: AirJamActionContext, _payload: undefined) => void;
+    beginRally: (_ctx: AirJamActionContext, _payload: undefined) => void;
   };
 }
