@@ -581,7 +581,7 @@ export const buildToolDefinitions = ({
     },
     "airjam.status": {
       description:
-        "List this project's dev processes and everything else that holds its ports, with process, command, folder and whether it is ours.",
+        "List this project's dev processes and everything else that holds its ports, with process number, program, folder and whether it is ours.",
       inputSchema: z.object({
         cwd: z.string().optional(),
       }),

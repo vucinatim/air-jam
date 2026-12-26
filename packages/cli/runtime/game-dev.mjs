@@ -1,9 +1,9 @@
 import {
   assertPortsFree,
   ownsRoomServer,
+  readListenerCommands,
   readLiveDevTopology,
   readOwnProcesses,
-  readPortHolders,
   recordRoomServer,
 } from "@air-jam/devtools/live-dev";
 import { resolvePnpmExecutable } from "@air-jam/devtools/package-manager";
@@ -183,9 +183,9 @@ const runForegroundGame = ({ cwd, env }) =>
   });
 
 /** The port a browser preview's proxy on the public port forwards to, if one is there. */
-const readPreviewProxyTargetPort = async (publicPort) => {
-  for (const { command } of await readPortHolders([publicPort])) {
-    const proxy = command?.match(/preview-proxy\.mjs\s+(\d+)\s+(\d+)\b/);
+const readPreviewProxyTargetPort = (publicPort) => {
+  for (const command of readListenerCommands(publicPort)) {
+    const proxy = command.match(/preview-proxy\.mjs\s+(\d+)\s+(\d+)\b/);
     if (Number(proxy?.[1]) === publicPort) return Number(proxy[2]);
   }
   return null;
@@ -242,7 +242,7 @@ export const runGameDevCli = async ({
 
   const publicGamePort = args.port || DEFAULT_GAME_PORT;
   const previewProxyTarget = args.previewManaged
-    ? await readPreviewProxyTargetPort(publicGamePort)
+    ? readPreviewProxyTargetPort(publicGamePort)
     : null;
   const viteGamePort = previewProxyTarget ?? publicGamePort;
   const borrowsServer =

@@ -281,7 +281,7 @@ const createStrangerOnOwnPort = async () => {
 http.createServer((_request, response) => response.end("ok")).listen(${port}, "127.0.0.1");
 `,
   );
-  const stranger = spawn(process.execPath, [scriptPath], {
+  const stranger = spawn(process.execPath, [scriptPath, "--token=secret"], {
     detached: true,
     stdio: "ignore",
   });
@@ -1043,7 +1043,7 @@ if (command === "topology") {
       );
       expect(refusal).toMatch(
         new RegExp(
-          `Port ${first.port} is taken by process \\d+ \\(.*dev\\.mjs`,
+          `Port ${first.port} is taken by process \\d+ \\(node\\), running in `,
         ),
       );
       expect(refusal).toContain(await realpath(first.root));
@@ -1108,7 +1108,8 @@ if (command === "topology") {
     expect(reset.remainingUnmanaged).toMatchObject([
       { pid: stranger.pid, ports: [port], ours: false },
     ]);
-    expect(reset.advice).toContain("vite-website.mjs");
+    expect(reset.advice).toContain(`process ${stranger.pid} (node)`);
+    expect(JSON.stringify(reset)).not.toContain("secret");
     await waitForHttpOk(port);
   });
 

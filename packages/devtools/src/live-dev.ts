@@ -16,7 +16,7 @@ import {
   runningProcesses,
 } from "./recorded-processes.js";
 
-export { assertPortsFree, readPortHolders } from "./project-ports.js";
+export { assertPortsFree, readListenerCommands } from "./project-ports.js";
 
 const portSchema = z.number().int().positive();
 const gameSchema = z.object({

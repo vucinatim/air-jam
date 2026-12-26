@@ -517,7 +517,8 @@ export type AirJamPortHolder = {
   /** Null when the system does not name the process. */
   pid: number | null;
   ports: number[];
-  command: string | null;
+  /** The program's name, never its command line, which may hold secrets. */
+  program: string | null;
   folder: string | null;
   /** True only when this project's own records name the process. */
   ours: boolean;

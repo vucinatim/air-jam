@@ -51,7 +51,8 @@ export const processFamily = (leaderId: number): number[] => {
   return [...new Set([...group, ...processTree(leaderId)])];
 };
 
-const numberInUse = (processId: number) => {
+/** Whether any process holds this number, no matter whose. */
+export const numberInUse = (processId: number) => {
   try {
     process.kill(processId, 0);
     return true;

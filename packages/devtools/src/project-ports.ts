@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { parseEnv } from "node:util";
@@ -19,7 +19,6 @@ const ORIGIN_VARIABLES = [
   "VITE_AIR_JAM_PUBLIC_HOST",
   "VITE_AIR_JAM_SERVER_URL",
 ] as const;
-const MAX_SHOWN_COMMAND = 240;
 
 /** The environment `airjam dev` would run with in this folder. */
 const readProjectEnvironment = (
@@ -121,19 +120,47 @@ const readFolders = (pids: number[]): Map<number, string> => {
   return folders;
 };
 
-/** Says as much about these processes as the system tells. */
+/** The program's name alone: a command line may carry a password or a token. */
+const readProgram = (pid: number): string | null => {
+  if (process.platform === "win32") return null;
+  if (process.platform === "linux")
+    try {
+      return path.basename(
+        readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ""),
+      );
+    } catch {
+      // Another user's process hides its file; ps still gives its short name.
+    }
+  const { stdout } = runCommandResult({
+    command: "ps",
+    args: ["-p", String(pid), "-o", "comm="],
+    cwd: process.cwd(),
+  });
+  return path.basename(stdout.trim()) || null;
+};
+
+/** Whole command lines of what listens on a port. Never for showing: they may hold secrets. */
+export const readListenerCommands = (port: number): string[] => {
+  const pids = listListeners([port]);
+  return pids.size === 0
+    ? []
+    : processTable()
+        .filter((row) => pids.has(row.processId))
+        .map((row) => row.command);
+};
+
+/** Names these processes: number, program and folder, as far as the system tells. */
 export const describeProcesses = (
   processes: Map<number, Iterable<number>>,
   ownPids: number[],
 ): AirJamPortHolder[] => {
   const pids = [...processes.keys()];
   if (pids.length === 0) return [];
-  const table = process.platform === "win32" ? [] : processTable();
   const folders = readFolders(pids);
   return pids.map((pid) => ({
     pid,
     ports: [...processes.get(pid)!].sort((left, right) => left - right),
-    command: table.find((row) => row.processId === pid)?.command ?? null,
+    program: readProgram(pid),
     folder: folders.get(pid) ?? null,
     ours: ownPids.includes(pid),
   }));
@@ -152,7 +179,7 @@ const readHolders = async (
       holders.push({
         pid: null,
         ports: [port],
-        command: null,
+        program: null,
         folder: null,
         ours: own.ports.includes(port),
       });
@@ -177,15 +204,11 @@ const findFreePort = async (from: number, except = 0): Promise<number> => {
   return findFreePort(1_024, except);
 };
 
-const describeHolder = ({ pid, ports, command, folder }: AirJamPortHolder) => {
+const describeHolder = ({ pid, ports, program, folder }: AirJamPortHolder) => {
   const port = `Port ${ports.join(" and ")} is taken`;
   if (pid === null)
     return `${port} by a process this system does not name to us`;
-  const shown =
-    command && command.length > MAX_SHOWN_COMMAND
-      ? `${command.slice(0, MAX_SHOWN_COMMAND)}…`
-      : command;
-  return `${port} by process ${pid}${shown ? ` (${shown})` : ""}${folder ? `, running in ${folder}` : ""}`;
+  return `${port} by process ${pid}${program ? ` (${program})` : ""}${folder ? `, running in ${folder}` : ""}`;
 };
 
 const namesPort = (origin: string | undefined, ports: number[]) => {
