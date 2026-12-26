@@ -91,9 +91,11 @@ sending controls earlier. When it stays worse than that for a second,
 `report.poor` says so: no controls are taken, since they would be lived through
 seconds late, and nothing piles up. It ends when answers come in time again.
 
-**Snapshots** go out every second step as the difference from the one before on a
-WebSocket, or from the last one the player confirmed where messages can be lost.
-They hold only what that player may know.
+**Snapshots** go out as the difference from the one before on a WebSocket, or from
+the last one the player confirmed where messages can be lost. They hold only what
+that player may know. In a match of up to eight players they go out every step, and
+so do controls; in a larger one every second step, since an authority can take only
+so many messages. Both ease off on a line whose answers come later than they could.
 
 **Guessing.** The client steps its player's own entities at once. When a snapshot
 disagrees, it starts over from the snapshot and takes every step since again. The
@@ -101,11 +103,11 @@ world is corrected at once; the picture keeps its place and motion and bends ove
 a fifth of a second towards what is right.
 
 **Everyone else** is drawn a little in the past, between two snapshots that both
-arrived. How far is set by nine in ten of the recent deliveries. Waiting for the
-slowest would make a rival on a WebSocket losing one packet in fifty a quarter of
-a second staler and the picture barely smoother; instead they move on by
-themselves until the late one comes, slowing to a rest, and bend to where they
-are.
+arrived. How far is set by eight in ten of the recent deliveries. A Mac's radio
+goes away for almost a tenth of a second twice a second; waiting for the slowest
+would show a rival a tenth of a second later all the time to cover that. Instead
+they move on by themselves until the late one comes, slowing to a rest, and bend to
+where they are. Controls are sent early enough for 19 in 20 of them to be in time.
 
 `seen` on the authority is the world at that same moment, for up to three quarters
 of a second back. It is where the others really were. While they went on by
@@ -158,9 +160,10 @@ connected.
 Cloudflare Durable Object class. The platform stops an object without warning, so
 it saves every two seconds and whenever a seat changes hands: a crash sets the
 match back to the last save that reached the disk. When everyone has been gone for as long as their seats
-wait, it forgets the match. It has run in Cloudflare's runtime on one machine,
-through a restart, and not yet in their network, where pauses still have to be
-measured.
+wait, it forgets the match. `joinRoom(request, objects, room)` sends a player there. Cloudflare puts an object
+in any of several cities around whoever asked first and never moves it, which can
+double the way. So a new room has several made, and its match goes to one in the
+city its first player came in through.
 
 ## Drawing
 

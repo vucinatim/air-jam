@@ -507,8 +507,8 @@ export class World implements RuleWorld {
   /**
    * Shows the world somewhere between two others: `amount` from 0 to 1 on the
    * way from `before` to `after`, or a little further when nothing newer is
-   * known. What appeared, jumped or changes at once stands as it is in
-   * `after`.
+   * known. What changes at once is as in `before` until `after` is reached;
+   * what appeared or jumped is as in `after`.
    */
   blend(before: World, after: World, amount: number): void {
     this.copy(after);
@@ -556,23 +556,17 @@ export class World implements RuleWorld {
     const oldFields = before.stores[storeIndex].fields;
     for (let index = 0; index < fields.length; index += 1) {
       const { columns } = fields[index];
-      for (let part = 0; part < columns.length; part += 1)
-        if (columns[part].blend === "since") {
-          // Something that begins between the two has not begun yet.
-          const moment = this.moments.at(
-            this.stores[storeIndex].has ? slot : null,
-          );
-          if (columns[part].array[slot] > moment)
-            columns[part].array[slot] =
-              oldFields[index].columns[part].array[oldSlot];
-        } else if (columns[part].blend !== "step")
-          mix(
-            columns[part],
-            oldFields[index].columns[part],
-            slot,
-            oldSlot,
-            amount,
-          );
+      const old = oldFields[index];
+      // What changes at once has not changed yet, all of it together: an act
+      // must never be seen with the stopwatch of the one before.
+      if (amount < 1 && fields[index].spec.kind === "plain")
+        fields[index].plain[slot] = old.plain[oldSlot];
+      for (let part = 0; part < columns.length; part += 1) {
+        const { blend, array } = columns[part];
+        if (blend === "glide" || blend === "turn")
+          mix(columns[part], old.columns[part], slot, oldSlot, amount);
+        else if (amount < 1) array[slot] = old.columns[part].array[oldSlot];
+      }
     }
   }
 

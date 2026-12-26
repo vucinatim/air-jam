@@ -88,6 +88,7 @@ describe("an online match", () => {
   // anything rougher was not the game but the network showing through.
   it.each([
     ["far", networkProfiles.far],
+    ["Mac's Wi-Fi", networkProfiles.macWifi],
     ["bad", networkProfiles.bad],
     ["awful", networkProfiles.awful],
     ["bad, dropping packets", networkProfiles.badPackets],

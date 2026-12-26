@@ -1,10 +1,18 @@
 import type { Game } from "./game";
-import { World } from "./world";
+import { World, type ReadWorld } from "./world";
 
-/** Steps from one snapshot to the next: 30 a second at 60 steps. */
-export const SNAPSHOT_STEPS = 2;
-/** Snapshots kept, a little over two seconds of them. */
-export const KEPT_SNAPSHOTS = 64;
+/**
+ * Players up to whom a match is told of every step. Each player costs the
+ * authority a message each way every time, and it can take only so many.
+ */
+const SMALL_MATCH = 8;
+
+/** Steps from one snapshot to the next, and from one message with controls to the next. */
+export const paceOf = ({ players }: ReadWorld): number =>
+  players.length <= SMALL_MATCH ? 1 : 2;
+
+/** Snapshots kept: two seconds of them in a small match. */
+export const KEPT_SNAPSHOTS = 128;
 
 /** The world at past snapshots, newest last, and any moment between them. */
 export class PastWorlds {
@@ -15,6 +23,10 @@ export class PastWorlds {
 
   get newest(): World | null {
     return this.worlds.at(-1) ?? null;
+  }
+
+  get oldest(): World | null {
+    return this.worlds[0] ?? null;
   }
 
   at(tick: number): World | null {

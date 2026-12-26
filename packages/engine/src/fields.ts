@@ -11,9 +11,9 @@ export type Vec3 = { x: number; y: number; z: number };
 
 /**
  * How a field is shown between two steps: gliding, turning the short way
- * round, changing at once, or a step something began, once that step is shown.
+ * round, or changing at once, for a stopwatch the step it was set at.
  */
-export type Blend = "glide" | "turn" | "step" | "since";
+export type Blend = "glide" | "turn" | "step";
 
 export type FieldSpec =
   | { kind: "number"; whole: boolean; blend: Blend; initial: number }

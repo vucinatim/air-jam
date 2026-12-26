@@ -68,7 +68,7 @@ const columnsOf = (spec: FieldSpec, single: boolean): Column[] => {
         createColumn(spec.whole ? "i32" : "f32", { blend: spec.blend, single }),
       ];
     case "stopwatch":
-      return [createColumn("i32", { blend: "since", single })];
+      return [createColumn("i32", { single })];
     case "flag":
     case "choice":
       return [createColumn("u8", { single })];
