@@ -10,7 +10,7 @@ import {
 } from "../match";
 import { fingerprintOf } from "../saved";
 import type { GameFault, Happening } from "../step";
-import { paceOf } from "../view";
+import { paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
 import { ByteReader, ByteWriter } from "./bytes";
 import { easeOff, Flight } from "./clock";
@@ -366,7 +366,12 @@ export class Authority {
     const base = arrived ?? {
       tick,
       controls: holds ? heldControls(input, seat.last!.controls) : this.atRest,
-      seen: seat.last ? seat.last.seen + (tick - seat.last.tick) : tick,
+      seen: {
+        others: seat.last
+          ? seat.last.seen.others + (tick - seat.last.tick)
+          : tick,
+        things: [],
+      },
     };
     seat.last = base;
     // A late press is played now with all that belonged to it: where it aimed
@@ -380,7 +385,7 @@ export class Authority {
   private step(): void {
     const tick = this.match.world.tick + 1;
     const controls = new Map<PlayerId, StepControls>();
-    const seen = new Map<PlayerId, number>();
+    const seen = new Map<PlayerId, Sight>();
     const commands: { seat: Seat; number: number; sent: SentCommand }[] = [];
     for (const [id, seat] of this.seats) {
       if (!seat.player.connected) seat.last = null;

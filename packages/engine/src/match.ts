@@ -14,7 +14,7 @@ import {
   runSystems,
   type Happening,
 } from "./step";
-import { paceOf, PastWorlds } from "./view";
+import { paceOf, PastWorlds, type Sight } from "./view";
 import { World, type Player, type ReadWorld } from "./world";
 
 /** A command as it arrived; `from` is stamped by the room, never by the sender. */
@@ -34,10 +34,10 @@ export interface StepArrivals {
   /** Each player's controls for this step; at rest when left out. */
   readonly controls?: ReadonlyMap<PlayerId, StepControls>;
   /**
-   * The step each player's screen was showing of everyone else when they
-   * acted, with its fraction; the present when left out.
+   * What each player's screen was showing when they acted; the present when
+   * left out.
    */
-  readonly seen?: ReadonlyMap<PlayerId, number>;
+  readonly seen?: ReadonlyMap<PlayerId, Sight>;
   readonly commands?: readonly SentCommand[];
 }
 
@@ -208,17 +208,18 @@ export class Match {
   }
 
   /**
-   * The rivals as the player's screen showed them, and the rest as it is:
-   * their own, and what nobody owns, which is shown now where it is near them.
+   * The world as the player's screen showed it: rivals and what is contested
+   * at the moments it says, and the rest, their own above all, as it is.
    */
   private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
-    const tick = player === null ? undefined : seen?.get(player);
-    if (player === null || tick === undefined || this.past.newest === null)
+    const sight = player === null ? undefined : seen?.get(player);
+    if (player === null || !sight || this.past.newest === null)
       return this.world;
+    const oldest = this.world.tick - MAX_REWIND_STEPS;
     const view = this.views.get(player) ?? new World(this.game);
     this.views.set(player, view);
     if (view.tick !== this.world.tick) {
-      this.past.show(view, Math.max(tick, this.world.tick - MAX_REWIND_STEPS));
+      this.past.show(view, Math.max(sight.others, oldest));
       view.tick = this.world.tick;
       view.takeFacts(this.world);
     }
@@ -228,6 +229,8 @@ export class Match {
     for (const slot of this.world.living())
       if (!isRival(this.world.owners.array[slot], player))
         view.take(this.world, slot);
+    for (const [id, step] of sight.things)
+      this.past.takeAt(view, id, Math.max(step, oldest));
     return view;
   }
 
