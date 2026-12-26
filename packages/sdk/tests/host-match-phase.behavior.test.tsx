@@ -30,9 +30,10 @@ it("lets the room of a shell between matches sleep, in its first room and the ne
     browserHostEnvironment,
     "createBrowserHostEnvironment",
   ).mockReturnValue(environment);
-  let host: ReturnType<typeof useAirJamHost> | undefined;
+  const drawn = vi.fn<(host: ReturnType<typeof useAirJamHost>) => void>();
+  const host = () => drawn.mock.lastCall![0];
   const Shell = () => {
-    host = useAirJamHost();
+    drawn(useAirJamHost());
     useHostMatchPhase("lobby");
     return null;
   };
@@ -53,15 +54,15 @@ it("lets the room of a shell between matches sleep, in its first room and the ne
   );
   try {
     for (const { room, seat } of rooms) {
-      expect(host?.roomId).toBe(room.code);
+      expect(host().roomId).toBe(room.code);
       act(() => seat({ id: "p1", label: "One" }));
       const publish = vi.spyOn(room, "publish");
       act(() => {
         for (const end = time + 3_000; time < end; time += 50) frame?.(time);
       });
       expect(publish).not.toHaveBeenCalled();
-      expect(host?.matchPhase).toBe("lobby");
-      if (room === rooms[0].room) act(() => void host?.resetRoom());
+      expect(host().matchPhase).toBe("lobby");
+      if (room === rooms[0].room) act(() => void host().resetRoom());
     }
   } finally {
     view.unmount();
