@@ -102,6 +102,7 @@ export interface NetworkSession extends Session {
 export class Client implements NetworkSession {
   me: PlayerId = 0;
   run = 0;
+  decidedBy: PlayerId | null = null;
   readonly report: ClientReport = {
     roundTripMs: 0,
     aheadSteps: 0,
@@ -377,6 +378,7 @@ export class Client implements NetworkSession {
     this.header = header;
     this.isHeard = true;
     this.me = header.you;
+    this.decidedBy = header.decidedBy;
 
     this.noteTiming(header, now);
     this.stepsToSend = this.stepsToSend.filter(

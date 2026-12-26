@@ -127,6 +127,8 @@ export class Authority {
   private readonly happenings: Happening[] = [];
   /** The longest the host has let the match wait between two calls of `advance`. */
   longestPauseMs = 0;
+  /** The player whose own machine this runs on, when it is one's. */
+  decidedBy: PlayerId | null = null;
   private seatsChanged = false;
   private lastPlayer = 0;
   private startedAt: number | null = null;
@@ -512,6 +514,7 @@ export class Authority {
         tick: world.tick,
         baseline,
         you: id,
+        decidedBy: this.decidedBy,
         run: this.run,
         seed: options.seed,
         fingerprint: this.fingerprint,

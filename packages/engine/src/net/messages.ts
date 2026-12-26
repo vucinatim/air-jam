@@ -196,6 +196,8 @@ export interface SnapshotHeader {
   /** The snapshot this one is the difference from; 0 for none. */
   readonly baseline: number;
   readonly you: PlayerId;
+  /** See `Session.decidedBy`. */
+  readonly decidedBy: PlayerId | null;
   /** Drawn at random by each run of the authority: one restarted from a save begins anew. */
   readonly run: number;
   /** Told, like the fingerprint, only with a snapshot that has no baseline. */
@@ -248,6 +250,7 @@ export const writeSnapshotHeader = (
           Math.min(NO_SLACK - 1, Math.round(header.slack * SLACK_PARTS)),
         ),
   );
+  writer.u8(header.decidedBy ?? 0);
   writer.count(header.made);
   writer.count(header.answers.length);
   for (const { number, answer } of header.answers) {
@@ -305,6 +308,7 @@ export const readAuthorityMessage = (
     stepsReceived: reader.u32(),
   };
   const slack = reader.i16();
+  const decidedBy = reader.u8() || null;
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
     const number = reader.count();
@@ -333,6 +337,7 @@ export const readAuthorityMessage = (
     header: {
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
+      decidedBy,
       made,
       answers,
       happenings,

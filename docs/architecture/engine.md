@@ -173,7 +173,9 @@ slow just now to play well, on everybody's screen alike; the words are the game'
 It is what their own page says of how long moves go unanswered, and that page says
 nothing while it is hidden or hardly draws. Nobody else can tell: a player who falls
 silent may have a cut line or a page that stands still. After ten seconds they are
-no longer `connected`.
+no longer `connected`. When `session.decidedBy` names a player, the match runs on that
+player's own machine and every line leads there. A slow one is then between the two,
+and nobody can say whose fault it is.
 
 **Another way in.** `joinMatch` needs a place: a seat, and `reach`, which makes one
 attempt to reach whoever decides and gives back a `Line` (`@air-jam/engine/line`).

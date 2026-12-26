@@ -101,6 +101,9 @@ export const joinMatch = (
     get run() {
       return client.run;
     },
+    get decidedBy() {
+      return client.decidedBy;
+    },
     get status() {
       return client.status;
     },
