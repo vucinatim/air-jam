@@ -110,7 +110,6 @@ export const decideMatch = (
       );
       ownSeat = seat;
       port.onmessage = ({ data }: MessageEvent<FromOwn>) => {
-        if (data === null) return seat.closed(now());
         own.hold(() => seat.receive(data, now()), now());
         run();
       };
@@ -143,11 +142,14 @@ export const decideInWorker = (game: Game): void => {
   const page = self as unknown as {
     onmessage: (event: MessageEvent<ToWorker>) => void;
     postMessage(message: FromWorker): void;
+    close(): void;
   };
   let match: DecidedMatch;
   let room: WebSocket | null = null;
   let retryMs = FIRST_RETRY_MS;
   let saving: ReturnType<typeof setInterval>;
+  let retry: ReturnType<typeof setTimeout>;
+  let over = false;
   const carried = new Map<number, SeatedSocket>();
 
   const toRoom = (message: ToRoom) => {
@@ -169,6 +171,7 @@ export const decideInWorker = (game: Game): void => {
       },
     });
     carried.set(guest, seat);
+    page.postMessage({ type: "done", guest });
     return seat;
   };
   const letGo = (guest: number) => {
@@ -177,16 +180,19 @@ export const decideInWorker = (game: Game): void => {
   };
 
   const stop = (goodbye: Goodbye) => {
+    over = true;
     clearInterval(saving);
+    clearTimeout(retry);
     match.stop(goodbye);
+    room?.close();
   };
-  const meet = (url: string, key: string) => {
+  const meet = (url: string, turn: string, follows: readonly string[]) => {
     const opening = new WebSocket(url);
     room = opening;
     opening.binaryType = "arraybuffer";
     opening.onopen = () => {
       retryMs = FIRST_RETRY_MS;
-      toRoom({ type: "decide", key });
+      toRoom({ type: "decide", turn, follows: [...follows] });
     };
     opening.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       if (typeof data !== "string") {
@@ -203,7 +209,8 @@ export const decideInWorker = (game: Game): void => {
       if (message.type === "came" || message.type === "left") {
         if (message.type === "left") letGo(message.guest);
         page.postMessage(message);
-      } else if (message.type === "told" && message.guest !== undefined)
+      } else if (message.type === "decides") page.postMessage(message);
+      else if (message.type === "told" && message.guest !== undefined)
         page.postMessage({
           type: "told",
           guest: message.guest,
@@ -212,10 +219,11 @@ export const decideInWorker = (game: Game): void => {
     };
     opening.onclose = ({ code, reason }) => {
       for (const guest of [...carried.keys()]) letGo(guest);
+      if (over) return;
       if (code === closeCodes.taken || code === closeCodes.moved)
         return stop({ code, reason });
       // Those on a direct line play on meanwhile.
-      setTimeout(() => meet(url, key), retryMs);
+      retry = setTimeout(() => meet(url, turn, follows), retryMs);
       retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
     };
   };
@@ -230,15 +238,26 @@ export const decideInWorker = (game: Game): void => {
         () => page.postMessage({ type: "saved", match: match.save() }),
         SAVE_EVERY_MS,
       );
-      meet(data.url, data.key);
+      meet(data.url, data.turn, data.follows);
     } else if (data.type === "own") match.acceptOwn(data.port);
     else if (data.type === "tell")
       toRoom({ type: "tell", guest: data.guest, words: data.words });
-    else seatDirect(match, data.channel);
+    else if (data.type === "leave") {
+      stop({ code: LOOK_AGAIN, reason: "They left." });
+      page.close();
+    } else
+      seatDirect(match, data.channel, () =>
+        page.postMessage({ type: "done", guest: data.guest }),
+      );
   };
 };
 
-const seatDirect = (match: DecidedMatch, channel: RTCDataChannel): void => {
+const seatDirect = (
+  match: DecidedMatch,
+  channel: RTCDataChannel,
+  done: () => void,
+): void => {
+  channel.onclose = done;
   const { send, congested, close } = channelEnd(channel);
   // Finding a line can take longer than the match waits for a greeting.
   const welcome = () => {
@@ -252,7 +271,10 @@ const seatDirect = (match: DecidedMatch, channel: RTCDataChannel): void => {
         typeof data === "string" ? data : new Uint8Array(data),
         performance.now(),
       );
-    channel.onclose = () => seat.closed(performance.now());
+    channel.onclose = () => {
+      seat.closed(performance.now());
+      done();
+    };
   };
   if (channel.readyState === "open") welcome();
   else channel.onopen = welcome;

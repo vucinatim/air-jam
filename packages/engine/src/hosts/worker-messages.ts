@@ -4,9 +4,11 @@ import type { Goodbye } from "./line";
 export type ToWorker =
   | {
       readonly type: "decide";
-      /** Where the room is that introduces guests, and the key that says who decides there. */
+      /** Where the room is that introduces guests. */
       readonly url: string;
-      readonly key: string;
+      /** This page's turn to decide there, and those it follows. */
+      readonly turn: string;
+      readonly follows: readonly string[];
       readonly fair: boolean;
       /** What it last said was saved, to go on with that match. */
       readonly saved: string | null;
@@ -19,15 +21,21 @@ export type ToWorker =
       readonly guest: number;
       readonly channel: RTCDataChannel;
     }
-  | { readonly type: "tell"; readonly guest: number; readonly words: string };
+  | { readonly type: "tell"; readonly guest: number; readonly words: string }
+  /** The page's own player leaves for good, and the match with them. */
+  | { readonly type: "leave" };
 
 /** What it answers. Only a page can make a direct line, so it hears of the guests. */
 export type FromWorker =
   | { readonly type: "saved"; readonly match: string }
+  /** The room knows this page's turn. */
+  | { readonly type: "decides" }
   | { readonly type: "came"; readonly guest: number }
   | { readonly type: "left"; readonly guest: number }
+  /** A direct line to them is no longer needed. */
+  | { readonly type: "done"; readonly guest: number }
   | { readonly type: "told"; readonly guest: number; readonly words: string };
 
-/** What the page's own player says over the port: a greeting, controls, or null when they leave. */
-export type FromOwn = string | Uint8Array | null;
+/** What the page's own player says over the port: a greeting, then controls. */
+export type FromOwn = string | Uint8Array;
 export type ToOwn = Uint8Array | Goodbye;

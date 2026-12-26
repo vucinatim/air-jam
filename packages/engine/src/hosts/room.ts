@@ -1,4 +1,5 @@
-import { decideHere, throughMeeting } from "./direct";
+import { z } from "zod";
+import { decideHere, throughMeeting, type DecidedHere } from "./direct";
 import { newSeatKey, type Place } from "./join";
 import { overWebSocket } from "./line";
 import {
@@ -23,14 +24,25 @@ const keptByTab = (place: string): string => {
   return made;
 };
 
-const matchKeptByTab = (code: string) => {
-  const place = `air-jam-match-${code}`;
+const turnsSchema = z.array(z.string());
+
+const decidedByTab = (code: string): DecidedHere => {
+  const matchPlace = `air-jam-match-${code}`;
+  const turnsPlace = `air-jam-turns-${code}`;
   return {
     get match() {
-      return sessionStorage.getItem(place);
+      return sessionStorage.getItem(matchPlace);
     },
     set match(match) {
-      if (match !== null) sessionStorage.setItem(place, match);
+      if (match !== null) sessionStorage.setItem(matchPlace, match);
+    },
+    get turns() {
+      return turnsSchema.parse(
+        JSON.parse(sessionStorage.getItem(turnsPlace) ?? "[]"),
+      );
+    },
+    set turns(turns) {
+      sessionStorage.setItem(turnsPlace, JSON.stringify(turns));
     },
   };
 };
@@ -83,18 +95,13 @@ export const directRoomInAddress = (
 ): Room => {
   const { code, isNew, invitation } = codeInAddress(parameter);
   const url = urlOf("meet", code);
-  const place = `air-jam-decides-${code}`;
-  const decides = isNew || sessionStorage.getItem(place) !== null;
+  const kept = decidedByTab(code);
   return {
     invitation,
     seat: keptByTab(`air-jam-seat-${code}`),
-    reach: decides
-      ? decideHere(startWorker(), {
-          url,
-          key: keptByTab(place),
-          fair,
-          kept: matchKeptByTab(code),
-        })
-      : throughMeeting(url),
+    reach:
+      isNew || kept.turns.length > 0
+        ? decideHere(startWorker(), { url, fair, kept })
+        : throughMeeting(url),
   };
 };

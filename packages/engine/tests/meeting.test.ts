@@ -11,14 +11,18 @@ import {
   type ToRoom,
 } from "../src/hosts/meeting";
 
-const KEY = "k".repeat(32);
+/** A page that decides says its own turn and those it follows, here by their numbers. */
+const decide = (turn: number, ...follows: number[]): ToRoom => {
+  const named = (nth: number) => `turn ${nth}`.padEnd(32, "-");
+  return { type: "decide", turn: named(turn), follows: follows.map(named) };
+};
 
 const newRoom = () => {
   const pages = new Set<MeetingPage>();
   let numbers = 0;
   const meeting = new Meeting(
     () => pages,
-    { key: null },
+    { turn: null },
     () => (numbers += 1),
   );
   return () => {
@@ -58,12 +62,13 @@ it("introduces guests to the page that decides, whoever comes first, and passes 
   early.say({ type: "seek" });
   expect(early.heard()).toEqual([{ type: "waiting" }]);
   const decider = come();
-  decider.say({ type: "decide", key: KEY });
+  decider.say(decide(1));
   expect(early.heard()).toEqual([{ type: "met" }]);
   const late = come();
   late.say({ type: "seek" });
   expect(late.heard()).toEqual([{ type: "met" }]);
   expect(decider.heard()).toEqual([
+    { type: "decides" },
     { type: "came", guest: 1 },
     { type: "came", guest: 2 },
   ]);
@@ -82,37 +87,49 @@ it("introduces guests to the page that decides, whoever comes first, and passes 
   expect(early.heard()).toEqual([{ type: "waiting" }]);
 });
 
-it("lets only the page with the first key decide, which may come back to it", () => {
+it("lets a page decide that follows the last one, and none that handed the match on", () => {
   const come = newRoom();
-  const decider = come();
-  decider.say({ type: "decide", key: KEY });
+  const first = come();
+  first.say(decide(1));
   const guest = come();
   guest.say({ type: "seek" });
+  first.heard();
   guest.heard();
 
-  const other = come();
-  other.say({ type: "decide", key: "o".repeat(32) });
-  expect(other.heard()).toEqual([closeCodes.taken]);
-  const again = come();
-  again.say({ type: "decide", key: KEY });
-  expect(decider.heard()).toEqual([
+  const stranger = come();
+  stranger.say(decide(9));
+  expect(stranger.heard()).toEqual([closeCodes.taken]);
+
+  const second = come();
+  second.say(decide(2, 1));
+  expect(first.heard()).toEqual([closeCodes.moved]);
+  expect(second.heard()).toEqual([
+    { type: "decides" },
     { type: "came", guest: 1 },
-    closeCodes.moved,
   ]);
   // It changed hands, so nobody was told to wait.
   expect(guest.heard()).toEqual([{ type: "met" }]);
-  guest.say({ type: "tell", words: "still here" });
-  expect(again.heard()).toEqual([
-    { type: "came", guest: 1 },
-    { type: "told", guest: 1, words: "still here" },
-  ]);
+
+  // The first tab is loaded again, and knows nothing of the second's turn.
+  const reloaded = come();
+  reloaded.say(decide(3, 1));
+  expect(reloaded.heard()).toEqual([closeCodes.taken]);
+  expect(second.heard()).toEqual([]);
+  // A page may be gone before it hears that the room knows its turn.
+  second.leave();
+  const fourth = come();
+  fourth.say(decide(4, 2));
+  fourth.leave();
+  const fifth = come();
+  fifth.say(decide(5, 2, 4));
+  expect(fifth.heard()).toContainEqual({ type: "decides" });
 });
 
 it("carries a match between a guest and the page that decides, and to nobody else", () => {
   const come = newRoom();
   const [decider, guest, other] = [come(), come(), come()];
   expect(() => guest.say(new Uint8Array(8))).toThrow(/first who it is/);
-  decider.say({ type: "decide", key: KEY });
+  decider.say(decide(1));
   guest.say({ type: "seek" });
   other.say({ type: "seek" });
   for (const page of [decider, guest, other]) page.heard();

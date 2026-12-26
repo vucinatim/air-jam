@@ -49,7 +49,7 @@ export const introduceTo = (tell: (words: string) => void): Introduction => {
   return {
     line,
     offer: sayDescription,
-    hear(words) {
+    async hear(words) {
       const signal = signalSchema.parse(JSON.parse(words));
       const take = async () => {
         if (line.signalingState === "closed") return;

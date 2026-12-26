@@ -4,7 +4,12 @@ import type { Game } from "../game";
 import type { Authority } from "../net/authority";
 import { MAX_CLIENT_MESSAGE_BYTES } from "../net/messages";
 import { closeCodes } from "./hello";
-import { MAX_CARRIED_BYTES, Meeting, type MeetingPage } from "./meeting";
+import {
+  MAX_CARRIED_BYTES,
+  Meeting,
+  REMEMBER_ROOM_MS,
+  type MeetingPage,
+} from "./meeting";
 import { MatchTable, type TableOptions } from "./table";
 
 /** How often to see whether someone came, while nobody is there. */
@@ -144,6 +149,13 @@ export const serveMatches = async (
   };
 };
 
+interface MeetingRoom {
+  readonly pages: Set<MeetingPage>;
+  readonly meeting: Meeting;
+  /** Runs while nobody is there. */
+  forgetting?: NodeJS.Timeout;
+}
+
 /**
  * Introduces pages to the one among them that decides their match, a room for
  * each address they connect to.
@@ -152,27 +164,28 @@ export const serveMeetings = async ({
   port,
   host,
 }: Pick<ServerOptions, "port" | "host"> = {}): Promise<MatchesServer> => {
-  const rooms = new Map<
-    string,
-    { pages: Set<MeetingPage>; meeting: Meeting }
-  >();
+  const rooms = new Map<string, MeetingRoom>();
   const roomAt = (address: string) => {
     const there = rooms.get(address);
-    if (there) return there;
+    if (there) {
+      clearTimeout(there.forgetting);
+      return there;
+    }
     const pages = new Set<MeetingPage>();
     const meeting = new Meeting(
       () => pages,
-      { key: null },
+      { turn: null },
       () => crypto.getRandomValues(new Uint32Array(1))[0],
     );
-    const room = { pages, meeting };
+    const room: MeetingRoom = { pages, meeting };
     rooms.set(address, room);
     return room;
   };
   return listen(
     { port, host },
     (address, socket) => {
-      const { pages, meeting } = roomAt(address);
+      const room = roomAt(address);
+      const { pages, meeting } = room;
       const page: MeetingPage = {
         role: null,
         send: (message) => socket.send(message),
@@ -196,6 +209,11 @@ export const serveMeetings = async ({
       socket.on("close", () => {
         pages.delete(page);
         meeting.closed(page);
+        if (pages.size > 0) return;
+        room.forgetting = setTimeout(
+          () => rooms.delete(address),
+          REMEMBER_ROOM_MS,
+        ).unref();
       });
       // A broken connection also closes, which is where it is dealt with.
       socket.on("error", () => {});

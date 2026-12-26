@@ -12,13 +12,27 @@ const MESSAGE_COST = 200;
 const GUEST_MAY = [64 * 1024, 512 * 1024] as const;
 const DECIDER_MAY = [1024 * 1024, 4 * 1024 * 1024] as const;
 
+/** How many turns a page may name: its last known one, and those the room may not have heard of. */
+export const MAX_TURNS = 32;
+/** How long a room is remembered after the last page left. */
+export const REMEMBER_ROOM_MS = 24 * 60 * 60 * 1000;
+
+const turn = z.string().min(22).max(100);
 const words = z.string().max(MAX_WORDS_LENGTH);
 const guest = z.number().int().nonnegative();
 
 /** What a page says to the room that introduces it. */
 const toRoomSchema = z.discriminatedUnion("type", [
-  /** It decides the match here; the first key heard is the one that may. */
-  z.object({ type: z.literal("decide"), key: z.string().min(22).max(100) }),
+  /**
+   * It decides the match here. Each page that does takes a turn of its own and
+   * names those it follows, so one that has handed the match on cannot take
+   * it back.
+   */
+  z.object({
+    type: z.literal("decide"),
+    turn,
+    follows: z.array(turn).max(MAX_TURNS),
+  }),
   /** It wants to play with whoever decides. */
   z.object({ type: z.literal("seek") }),
   /** Words for the other side: from the deciding page for one guest, from a guest for that page. */
@@ -32,6 +46,8 @@ const fromRoomSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("waiting") }),
   /** To a guest: whoever decides is here and knows of them. */
   z.object({ type: z.literal("met") }),
+  /** To the page that decides: the room knows its turn. */
+  z.object({ type: z.literal("decides") }),
   z.object({ type: z.literal("came"), guest }),
   z.object({ type: z.literal("left"), guest }),
   z.object({ type: z.literal("told"), guest: guest.optional(), words }),
@@ -78,8 +94,8 @@ export class Meeting {
   constructor(
     /** Everyone connected now. */
     private readonly pages: () => Iterable<MeetingPage>,
-    /** The key of the page that decides here, for as long as the room is remembered. */
-    private readonly kept: { key: string | null },
+    /** The turn of the page that decides here, or did last. */
+    private readonly kept: { turn: string | null },
     /** A number nobody here has. */
     private readonly newNumber: () => number,
   ) {}
@@ -96,7 +112,7 @@ export class Meeting {
     const said = toRoomSchema.parse(JSON.parse(message));
     if (said.type === "tell") return this.pass(page, said.guest, said.words);
     if (page.role) throw new Error("A page says once who it is.");
-    if (said.type === "decide") this.welcomeDecider(page, said.key);
+    if (said.type === "decide") this.welcomeDecider(page, said);
     else this.welcomeGuest(page);
   }
 
@@ -111,10 +127,14 @@ export class Meeting {
       for (const [, other] of this.guests()) tell(other, { type: "waiting" });
   }
 
-  private welcomeDecider(page: MeetingPage, key: string): void {
-    this.kept.key ??= key;
-    if (this.kept.key !== key)
+  private welcomeDecider(
+    page: MeetingPage,
+    { turn, follows }: { turn: string; follows: readonly string[] },
+  ): void {
+    const last = this.kept.turn;
+    if (last !== null && last !== turn && !follows.includes(last))
       return page.close(closeCodes.taken, "Another page decides here.");
+    this.kept.turn = turn;
     const before = this.decider();
     if (before) {
       before.role = null;
@@ -122,6 +142,7 @@ export class Meeting {
     }
     page.role = { decides: true };
     this.allowances.delete(page);
+    tell(page, { type: "decides" });
     for (const [number, other] of this.guests()) {
       tell(page, { type: "came", guest: number });
       tell(other, { type: "met" });

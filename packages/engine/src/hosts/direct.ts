@@ -1,7 +1,8 @@
 import { readCarried, writeCarried } from "./carried";
 import { channelEnd } from "./channel";
+import { newKey } from "./key";
 import { goodbyeSchema, type Line, type Reach } from "./line";
-import { readFromRoom, type ToRoom } from "./meeting";
+import { MAX_TURNS, readFromRoom, type ToRoom } from "./meeting";
 import { introduceTo, type Introduction } from "./signals";
 import type { FromOwn, FromWorker, ToOwn, ToWorker } from "./worker-messages";
 
@@ -9,8 +10,9 @@ import type { FromOwn, FromWorker, ToOwn, ToWorker } from "./worker-messages";
 const DIRECT_WITHIN_MS = 6_000;
 const LOST = 1006;
 /**
- * The match speaks at least once a second. A direct line itself takes half a
- * minute to notice that the other page is gone.
+ * The match speaks at least once a second, whichever way it comes. A direct
+ * line itself takes half a minute to notice that the other page is gone, and
+ * a room does not say that a page in it stopped.
  */
 const GONE_AFTER_MS = 5_000;
 
@@ -20,7 +22,7 @@ const GONE_AFTER_MS = 5_000;
  */
 export const throughMeeting =
   (url: string): Reach =>
-  (hearer) =>
+  (hearer, givenUp) =>
     new Promise((resolve, reject) => {
       const room = new WebSocket(url);
       room.binaryType = "arraybuffer";
@@ -38,15 +40,22 @@ export const throughMeeting =
         over = true;
         clearTimeout(patience);
         clearInterval(listening);
+        givenUp.removeEventListener("abort", giveUp);
         introduction?.line.close();
         room.close();
         if (settled) hearer.closed(code, reason);
         else reject(new Error(reason || "Nobody was reached."));
       };
-      const settle = (line: Line) => {
+      const giveUp = () => end(LOST, "");
+      givenUp.addEventListener("abort", giveUp);
+      const settle = (way: Pick<Line, "send" | "congested">) => {
         settled = true;
         clearTimeout(patience);
-        resolve(line);
+        heardAt = performance.now();
+        listening = setInterval(() => {
+          if (performance.now() - heardAt > GONE_AFTER_MS) end(LOST, "");
+        }, 1_000);
+        resolve({ ordered: true, ...way, close: () => end(LOST, "") });
       };
       const letRoomCarry = () => {
         if (settled || over) return;
@@ -54,13 +63,11 @@ export const throughMeeting =
         introduction = null;
         carries = true;
         settle({
-          ordered: true,
           send: (message) => {
             if (room.readyState === WebSocket.OPEN)
               room.send(writeCarried(message) as Uint8Array<ArrayBuffer>);
           },
           congested: () => room.bufferedAmount > 0,
-          close: () => end(LOST, ""),
         });
       };
       const goDirect = (channel: RTCDataChannel) => {
@@ -68,16 +75,7 @@ export const throughMeeting =
         const { send, congested } = channelEnd(channel);
         channel.onopen = () => {
           if (settled || over) return;
-          settle({
-            ordered: true,
-            send,
-            congested,
-            close: () => end(LOST, ""),
-          });
-          heardAt = performance.now();
-          listening = setInterval(() => {
-            if (performance.now() - heardAt > GONE_AFTER_MS) end(LOST, "");
-          }, 1_000);
+          settle({ send, congested });
           // The two need it no more, and a room nobody is in costs nothing.
           room.close();
         };
@@ -100,6 +98,7 @@ export const throughMeeting =
       room.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
         if (typeof data !== "string") {
           if (!carries) return;
+          heardAt = performance.now();
           const carried = readCarried(new Uint8Array(data));
           if (carried instanceof Uint8Array) hearer.received(carried);
           else if (typeof carried !== "string")
@@ -135,6 +134,17 @@ export const throughMeeting =
       };
     });
 
+/** What a tab keeps of the match it decides, to go on after it is loaded again. */
+export interface DecidedHere {
+  /** The match as it was last saved. */
+  match: string | null;
+  /** The last turn the room is known to know, and any taken since. */
+  turns: readonly string[];
+}
+
+/** An offer still without a line this long after its guest left the room was given up. */
+const ABANDONED_AFTER_MS = 10_000;
+
 /**
  * Lets a worker of this page decide the match for everyone a room introduces,
  * and reaches it from here. Direct lines can only be made by a page, so this
@@ -142,62 +152,61 @@ export const throughMeeting =
  */
 export const decideHere = (
   worker: Worker,
-  {
-    url,
-    key,
-    fair,
-    kept,
-  }: {
-    url: string;
-    key: string;
-    fair: boolean;
-    /** The match as it was last saved, for as long as this tab lives. */
-    kept: { match: string | null };
-  },
+  { url, fair, kept }: { url: string; fair: boolean; kept: DecidedHere },
 ): Reach => {
   const say = (message: ToWorker, given: Transferable[] = []) =>
     worker.postMessage(message, given);
   const introductions = new Map<number, Introduction>();
-  const lines = new Set<RTCPeerConnection>();
-  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-    if (data.type === "saved") return void (kept.match = data.match);
-    const { type, guest } = data;
-    if (type === "told") {
-      // A guest whose words make no sense stays without a direct line.
-      introductions.get(guest)?.hear(data.words).catch(console.warn);
-      return;
-    }
-    // Whoever has found their way leaves the room, and the line stays.
-    if (type === "left") return void introductions.delete(guest);
+  const forget = (guest: number) => {
+    introductions.get(guest)?.line.close();
+    introductions.delete(guest);
+  };
+  const forgetAll = () => [...introductions.keys()].forEach(forget);
+  const introduce = (guest: number) => {
+    forget(guest);
     if (typeof RTCPeerConnection === "undefined") return;
     const introduction = introduceTo((words) =>
       say({ type: "tell", guest, words }),
     );
     introductions.set(guest, introduction);
     const { line } = introduction;
-    lines.add(line);
     line.onconnectionstatechange = () => {
-      if (line.connectionState !== "failed") return;
-      line.close();
-      lines.delete(line);
+      if (line.connectionState === "failed") forget(guest);
     };
     const channel = line.createDataChannel("match");
     // A channel can only be handed over before it is used.
     say({ type: "channel", guest, channel }, [
       channel as unknown as Transferable,
     ]);
-    void introduction.offer();
+    // Without an offer they find no direct line, and the room carries the match.
+    introduction.offer().catch(console.warn);
   };
-  say({ type: "decide", url, key, fair, saved: kept.match });
+
+  const follows = kept.turns;
+  const turn = newKey();
+  // Kept before it is said, as the room may hear it and this page not live to know.
+  kept.turns = [...follows, turn].slice(-MAX_TURNS);
+  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+    if (data.type === "saved") kept.match = data.match;
+    else if (data.type === "decides") kept.turns = [turn];
+    else if (data.type === "came") introduce(data.guest);
+    else if (data.type === "done") forget(data.guest);
+    else if (data.type === "told")
+      introductions.get(data.guest)?.hear(data.words).catch(console.warn);
+    else
+      // Whoever has found their way leaves the room too, and may be told of first.
+      setTimeout(() => {
+        const line = introductions.get(data.guest)?.line;
+        if (line?.connectionState !== "connected") forget(data.guest);
+      }, ABANDONED_AFTER_MS);
+  };
+  say({ type: "decide", url, turn, follows, fair, saved: kept.match });
   keepAwake();
   // Otherwise the others would wait to see whether this page comes back.
-  addEventListener("pagehide", () => {
-    for (const line of lines) line.close();
-  });
+  addEventListener("pagehide", forgetAll);
 
   return (hearer) => {
     const { port1, port2 } = new MessageChannel();
-    const over = (message: FromOwn) => port1.postMessage(message);
     port1.onmessage = ({ data }: MessageEvent<ToOwn>) => {
       if (data instanceof Uint8Array) return hearer.received(data);
       port1.close();
@@ -206,11 +215,12 @@ export const decideHere = (
     say({ type: "own", port: port2 }, [port2]);
     return Promise.resolve({
       ordered: true,
-      send: over,
+      send: (message: FromOwn) => port1.postMessage(message),
       congested: () => false,
       close: () => {
-        over(null);
         port1.close();
+        say({ type: "leave" });
+        forgetAll();
       },
     });
   };

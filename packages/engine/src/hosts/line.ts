@@ -24,21 +24,27 @@ export interface LineHearer {
   closed(code: number, reason: string): void;
 }
 
-/** One attempt to reach whoever decides the match, whatever the way. Rejects when nobody was reached. */
-export type Reach = (hearer: LineHearer) => Promise<Line>;
+/**
+ * One attempt to reach whoever decides the match, whatever the way. Rejects
+ * when nobody was reached, or when it is given up before.
+ */
+export type Reach = (hearer: LineHearer, givenUp: AbortSignal) => Promise<Line>;
 
 /** Reaches a server that decides the match at a WebSocket address. */
 export const overWebSocket =
   (url: string): Reach =>
-  (hearer) =>
+  (hearer, givenUp) =>
     new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
+      const giveUp = () => socket.close();
+      givenUp.addEventListener("abort", giveUp);
       socket.binaryType = "arraybuffer";
       let open = false;
       let over = false;
       const lost = (code: number, reason: string) => {
         if (over) return;
         over = true;
+        givenUp.removeEventListener("abort", giveUp);
         if (open) hearer.closed(code, reason);
         else reject(new Error(reason || "Nobody answered."));
       };

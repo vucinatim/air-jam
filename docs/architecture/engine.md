@@ -205,7 +205,8 @@ six seconds, and the players notice only that the way is longer. A friend who co
 while nobody decides finds the session `waiting`, and joins when the other page is
 there. When that page is loaded again, its match goes on from at most two seconds
 before; when it is closed, the match is over, because its secrets are on that machine
-alone.
+alone. A second tab opened from it takes the match over, and the first cannot take it
+back, or it would set everyone back to what it last knew.
 
 It is a worker because a hidden page's own timers run once a second. And the page
 holds a silent sound output open from the first click or key on: without sound Chrome

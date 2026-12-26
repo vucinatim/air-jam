@@ -1,7 +1,12 @@
 import type { Game } from "../game";
 import type { Authority } from "../net/authority";
 import { closeCodes } from "./hello";
-import { Meeting, type MeetingPage, type MeetingRole } from "./meeting";
+import {
+  Meeting,
+  REMEMBER_ROOM_MS,
+  type MeetingPage,
+  type MeetingRole,
+} from "./meeting";
 import { roomAtPath, type RoomKind } from "./room-code";
 import { MatchTable, type TableOptions } from "./table";
 
@@ -130,7 +135,10 @@ export const matchObject = <Env>(
           Date.now(),
         ),
       );
-      ours.addEventListener("close", () => guest.closed(Date.now()));
+      ours.addEventListener("close", ({ code }) => {
+        guest.closed(Date.now());
+        answerClose(ours, code);
+      });
       this.run();
       return new Response(null, { status: 101, webSocket: theirs });
     }
@@ -244,9 +252,16 @@ export const matchObject = <Env>(
     }
   };
 
-/** How long a room remembers who decides in it after the last page left. */
-const REMEMBER_MEETING_MS = 24 * 60 * 60 * 1000;
-const DECIDER_KEY = "decides";
+const TURN = "turn";
+
+/**
+ * Answers a page that closes its socket. The platform does so by itself only
+ * from the compatibility date 2026-04-07 on, and then this changes nothing.
+ */
+const answerClose = (socket: WebSocket, code: number): void => {
+  // These two only say that the page gave no code, and may not be sent.
+  socket.close(code === 1005 || code === 1006 ? 1000 : code);
+};
 
 /** Answers a page that looks for others in a room where one of them decides the match. */
 export const meetInRoom = async (
@@ -272,11 +287,11 @@ export class MeetingObject {
     this.meeting = new Meeting(
       () => state.getWebSockets().map((socket) => this.pageOf(socket)),
       {
-        get key() {
-          return kv.get<string>(DECIDER_KEY) ?? null;
+        get turn() {
+          return kv.get<string>(TURN) ?? null;
         },
-        set key(key) {
-          kv.put(DECIDER_KEY, key);
+        set turn(turn) {
+          kv.put(TURN, turn);
         },
       },
       () => crypto.getRandomValues(new Uint32Array(1))[0],
@@ -286,7 +301,7 @@ export class MeetingObject {
   async fetch(): Promise<Response> {
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours);
-    await this.state.storage.setAlarm(Date.now() + REMEMBER_MEETING_MS);
+    await this.state.storage.setAlarm(Date.now() + REMEMBER_ROOM_MS);
     return new Response(null, { status: 101, webSocket: theirs });
   }
 
@@ -305,18 +320,19 @@ export class MeetingObject {
     }
   }
 
-  webSocketClose(socket: WebSocket): void {
+  webSocketClose(socket: WebSocket, code: number): void {
     this.meeting.closed(this.pageOf(socket));
+    answerClose(socket, code);
   }
 
   webSocketError(socket: WebSocket): void {
-    this.webSocketClose(socket);
+    this.meeting.closed(this.pageOf(socket));
   }
 
   async alarm(): Promise<void> {
     const { state } = this;
     if (state.getWebSockets().length > 0)
-      return state.storage.setAlarm(Date.now() + REMEMBER_MEETING_MS);
+      return state.storage.setAlarm(Date.now() + REMEMBER_ROOM_MS);
     await state.storage.deleteAll();
   }
 
