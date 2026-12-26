@@ -7,7 +7,7 @@ import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
 import type { World } from "./world";
 
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
 

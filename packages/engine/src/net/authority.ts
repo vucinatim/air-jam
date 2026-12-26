@@ -105,17 +105,19 @@ export interface Connection {
   closed(): boolean;
 }
 
-/**
- * Decides one match for players elsewhere: takes their controls, steps the
- * match on the clock it is given and tells each player what they may know.
- */
+/** Who has a seat now, which the world only learns with its next step. */
 interface SavedSeat {
-  readonly id: PlayerId;
+  readonly player: Player;
+  readonly played: boolean;
   readonly page: number | null;
   readonly commandsDone: number;
   readonly answers: Seat["answers"];
 }
 
+/**
+ * Decides one match for players elsewhere: takes their controls, steps the
+ * match on the clock it is given and tells each player what they may know.
+ */
 export class Authority {
   readonly game: Game;
   private readonly fingerprint: number;
@@ -140,21 +142,12 @@ export class Authority {
     this.game = match.game;
     this.atRest = controlsAtRest(match.game);
     this.fingerprint = fingerprintOf(match.game);
-    // Everyone seated before a restart keeps their seat and may come back to it.
-    for (const player of match.world.players)
-      this.seats.set(
-        player.id,
-        new Seat(
-          { ...player, connected: false, ready: false, slow: false },
-          true,
-        ),
-      );
-    this.seatsChanged = this.seats.size > 0;
   }
 
   /**
-   * Goes on from a save: the match, and which commands are already in it, so
-   * a page that asks again is answered rather than obeyed twice.
+   * Goes on from a save: the match, who has a seat to come back to, and which
+   * commands are already in it, so a page that asks again is answered rather
+   * than obeyed twice.
    */
   static resume(
     game: Game,
@@ -171,12 +164,14 @@ export class Authority {
     const match = Match.resume(game, reader.rest(), options);
     const authority = new Authority(match, run, onFault);
     authority.lastPlayer = lastPlayer;
-    for (const { id, page, commandsDone, answers } of seats) {
-      const seat = authority.seats.get(id);
-      if (!seat) continue;
+    for (const { player, played, page, commandsDone, answers } of seats) {
+      const away = { connected: false, ready: false, slow: false };
+      const seat = new Seat({ ...player, ...away }, played);
       Object.assign(seat, { page, commandsDone, answers });
       seat.commandsSeen = commandsDone;
+      authority.seats.set(player.id, seat);
     }
+    authority.seatsChanged = true;
     return authority;
   }
 
@@ -185,9 +180,10 @@ export class Authority {
     const writer = new ByteWriter();
     writer.json({
       lastPlayer: this.lastPlayer,
-      seats: [...this.seats].map(
-        ([id, { page, commandsDone, answers }]): SavedSeat => ({
-          id,
+      seats: [...this.seats.values()].map(
+        ({ player, played, page, commandsDone, answers }): SavedSeat => ({
+          player,
+          played,
           page,
           commandsDone,
           answers,
@@ -479,6 +475,9 @@ export class Authority {
       const pace = paceOf(world) * easeOff(Math.max(seat.lateMs, waited));
       if (seat.told > 0 && world.tick - seat.told < pace) continue;
       const { ordered } = seat.link;
+      // One picture is enough to answer. A page of another version could not
+      // read what follows, and a new one misses nothing by it.
+      if (ordered && !seat.follows && seat.told > 0) continue;
       // Someone who has confirmed nothing for a while is told less often: each
       // snapshot is then a whole one.
       if (
@@ -517,16 +516,14 @@ export class Authority {
         slack: seat.slack,
         made: world.counterOf(id),
         answers: seat.answers,
-        // Nothing of the game's own goes to a page that may be of another
-        // version, or it could not read as far as being told so. To a new one
-        // these would be things that happened before it came.
-        happenings:
-          baseline === 0 && !seat.follows
-            ? []
-            : this.happenings.filter(
-                ({ tick, to }) =>
-                  tick > baseline && (to === null || to.includes(id)),
-              ),
+        // Nothing of the game's own before the page follows: of another version,
+        // it could not read as far as being told so.
+        happenings: seat.follows
+          ? this.happenings.filter(
+              ({ tick, to }) =>
+                tick > baseline && (to === null || to.includes(id)),
+            )
+          : [],
       });
       writeSnapshot(writer, { world, knowledge }, before);
       seat.link.send(writer.finish());

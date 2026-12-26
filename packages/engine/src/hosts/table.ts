@@ -105,7 +105,7 @@ export class MatchTable {
     this.keepSeatMs = keepSeatMs;
     for (const [key, player] of before?.seats ?? []) {
       this.seats.set(key, player);
-      this.lostAt.set(player, now);
+      this.wait(player, now);
     }
   }
 
@@ -129,10 +129,7 @@ export class MatchTable {
       gone: (at) => {
         this.guests.delete(guest);
         if (!guest.connection?.closed()) return;
-        const player = guest.player!;
-        // A page of another version never played, and reloads as somebody new.
-        if (this.authority.hasPlayed(player)) this.lostAt.set(player, at);
-        else this.free(player);
+        this.wait(guest.player!, at);
       },
       socket,
       connection: null,
@@ -215,6 +212,12 @@ export class MatchTable {
     return this.seats.size < this.game.players
       ? this.authority.newPlayer()
       : null;
+  }
+
+  /** Keeps a lost player's seat for them, if they ever played: a page of another version comes back as somebody new. */
+  private wait(player: PlayerId, now: number): void {
+    if (this.authority.hasPlayed(player)) this.lostAt.set(player, now);
+    else this.free(player);
   }
 
   private free(player: PlayerId): void {

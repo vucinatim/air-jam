@@ -345,12 +345,22 @@ it("begins another match when the game has changed, and tells a page left open t
   );
   expect(first).toMatchObject({ header: { baseline: 0, happenings: [] } });
 
-  // Whoever opens the link anew, with another key, need not wait for its seat.
+  // Of what comes after it the page could not read a thing.
+  expect(replies).toHaveLength(1);
+
+  // A server that stops in between knows no more seats than were left.
+  const whileOpen = after.save();
   old.leave();
-  const reloaded = new Client(changed, 2);
-  sit(after, reloaded, newSeatKey()).play();
-  expect(reloaded.status.phase).toBe("playing");
-  expect(reloaded.world.players).toMatchObject([{ connected: true }]);
+  expect(after.deserted).toBe(true);
+  const onceLeft = after.save();
+  for (const [run, saved] of [whileOpen, onceLeft].entries()) {
+    const again = lay(changed, 3 + run, saved);
+    const reloaded = new Client(changed, 2 + run);
+    // The link opened anew, with another key, in a game for one.
+    sit(again, reloaded, newSeatKey()).play();
+    expect(reloaded.status.phase).toBe("playing");
+    expect(reloaded.world.players).toMatchObject([{ connected: true }]);
+  }
 });
 
 it("hears that a player is ready in whatever match their page finds itself", () => {
