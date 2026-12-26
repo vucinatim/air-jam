@@ -9,6 +9,7 @@ export const SOURCE_EXCLUDES = [
   ".airjam/artifacts/",
   ".airjam/releases/",
   ".airjam/auth/",
+  ".airjam/preview-managed-server.json",
   ".airjam/release-manifest.json",
   "/dist",
   "/build",
