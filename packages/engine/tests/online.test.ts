@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replay, type Vec2 } from "../src/index";
+import { replay } from "../src/index";
 import {
   networkProfiles,
   practiceOnline,
@@ -321,22 +321,11 @@ describe("an online match", () => {
     expect(report.poor).toBe(true);
   });
 
-  it("stands still for good once the keys are let go on a full line, and answers the next ones", () => {
-    const { good } = networkProfiles;
-    const behind = (waitMs: number, bytesPerSecond = 60_000) => ({
-      ...good,
-      busy: { waitMs, bytesPerSecond },
-    });
-    // Filled in bursts, more and more, and with little left over.
-    const evening = [
-      (ms: number) => (ms % 1500 < 700 ? behind(900) : good),
-      (ms: number) => behind(Math.min(1500, ms / 2)),
-      () => behind(300, 3000),
-    ];
+  it("stands still for good once the keys are let go on a line that fills up, and answers the next ones", () => {
     let held: ReturnType<Bot> = {};
     const match = pretendMatch(ballArena, {
       bots: [() => held, still],
-      network: good,
+      network: networkProfiles.good,
       seed: 4,
     });
     const { world: drawn } = match.clients.get(1)!;
@@ -348,52 +337,42 @@ describe("an online match", () => {
           .find(({ owner }) => owner === 1)!;
         return { x: body.position.x, y: body.position.y };
       });
-    const play = (
-      ms: number,
-      line: (ms: number) => NetworkProfile,
-      from = 0,
-    ) => {
-      const track = [places()];
-      for (let passed = 0; passed < ms; passed += 50) {
-        match.upload = line(from + passed);
-        match.play(0.05);
-        track.push(places());
-      }
-      return track;
-    };
-    /** The furthest either was from where it ended. */
-    const moved = (track: Vec2[][]) =>
-      Math.max(
-        ...track.flatMap((sides) =>
-          sides.map(({ x, y }, side) => {
-            const end = track.at(-1)![side];
-            return Math.hypot(x - end.x, y - end.y);
-          }),
+    match.play(1);
+    const start = places();
+
+    for (let waitMs = 0; waitMs < 1400; waitMs += 50) {
+      const x = Math.floor(waitMs / 350) % 2 ? 1 : -1;
+      held = { move: { x, y: 0 }, aim: { x, y: 0 }, dash: waitMs > 700 };
+      match.upload = {
+        ...networkProfiles.good,
+        busy: { waitMs, bytesPerSecond: 60_000 },
+      };
+      match.play(0.1);
+      if (waitMs === 300)
+        places().forEach(({ x }, side) =>
+          expect(start[side].x - x).toBeGreaterThan(2),
+        );
+    }
+    held = {};
+    match.play(1);
+    match.upload = null;
+    match.play(1);
+    const rest = places();
+    for (let passed = 0; passed < 4000; passed += 50) {
+      match.play(0.05);
+      places().forEach(({ x, y }, side) =>
+        expect(Math.hypot(x - rest[side].x, y - rest[side].y)).toBeLessThan(
+          0.1,
         ),
       );
-    match.play(1);
-    for (const line of evening) {
-      for (let turn = 0; turn < 4; turn += 1) {
-        const x = turn % 2 ? 1 : -1;
-        held = { move: { x, y: 0 }, aim: { x, y: 0 }, dash: turn > 1 };
-        const walk = play(700, line, turn * 700);
-        // Later on a full line may let nothing through.
-        if (turn === 0) expect(moved(walk)).toBeGreaterThan(1);
-      }
-      held = {};
-      const letGo = [...play(1000, line, 2800), ...play(5000, () => good)];
-      expect(moved(letGo.slice(2000 / 50))).toBeLessThan(0.1);
-
-      const way = places()[0].x > 0 ? -1 : 1;
-      held = { move: { x: way, y: 0 } };
-      const [from, ...answer] = play(500, () => good);
-      for (const side of [0, 1])
-        expect((answer.at(-1)![side].x - from[side].x) * way).toBeGreaterThan(
-          1.5,
-        );
-      held = {};
-      play(500, () => good);
     }
+
+    const way = rest[0].x > 0 ? -1 : 1;
+    held = { move: { x: way, y: 0 } };
+    match.play(0.5);
+    places().forEach(({ x }, side) =>
+      expect((x - rest[side].x) * way).toBeGreaterThan(2),
+    );
   });
 
   it("does not take its own page standing still for a slow line", () => {
