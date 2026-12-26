@@ -1,7 +1,7 @@
 import { sharedChance } from "./chance";
 import type { Command, GameEvent, ReadonlyRow } from "./declarations";
 import type { Fields, PlayerId } from "./fields";
-import type { Game } from "./game";
+import { requireSeats, type Game } from "./game";
 import {
   completeInputState,
   ControlSampler,
@@ -81,6 +81,7 @@ export const playLocally = (
     seed: number;
   },
 ): LocalSession => {
+  requireSeats(game, 1 + bots.length);
   const match = new Match(game, { seed, secret: NOBODY_TO_HIDE_FROM });
   const before = new World(game);
   const stepMs = 1000 / game.stepsPerSecond;
@@ -109,6 +110,7 @@ export const playLocally = (
             id,
             name: bot ? `Bot ${id - 1}` : name,
             connected: true,
+            slow: false,
             leader: !bot,
           }),
         ),

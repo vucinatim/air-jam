@@ -143,6 +143,7 @@ const hit = system(
 
 export const ballArena = defineGame({
   name: "ball-arena",
+  players: 2,
   input: controls,
   world: [Body, Fighter, Ball],
   prefabs: [FighterPrefab, BallPrefab],

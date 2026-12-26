@@ -19,7 +19,6 @@ const RECORD_SECONDS = 60;
 export interface TableOptions {
   /** What `save` returned earlier, to go on with that match. */
   saved?: string;
-  maxPlayers?: number;
   /** How long a lost player's seat waits for them. */
   keepSeatMs?: number;
   /** Hears of every mistake in the game's own code. */
@@ -41,6 +40,7 @@ export interface SeatedSocket {
 interface Guest {
   readonly socket: TableSocket;
   connection: Connection | null;
+  player: PlayerId | null;
   heardAt: number;
   allowance: number;
   readonly gone: (now: number) => void;
@@ -59,7 +59,6 @@ interface SavedTable {
 export class MatchTable {
   readonly authority: Authority;
   readonly keepSeatMs: number;
-  private readonly maxPlayers: number;
   private readonly seats = new Map<string, PlayerId>();
   /** When each player without a connection was lost. */
   private readonly lostAt = new Map<PlayerId, number>();
@@ -69,8 +68,8 @@ export class MatchTable {
   private lookedRoundAt = 0;
 
   constructor(
-    game: Game,
-    { saved, maxPlayers = 30, keepSeatMs = 60_000, onFault }: TableOptions,
+    private readonly game: Game,
+    { saved, keepSeatMs = 60_000, onFault }: TableOptions,
     /** Fills an array with random numbers nobody can foresee. */
     random: (numbers: Uint32Array) => Uint32Array,
     now: number,
@@ -93,7 +92,6 @@ export class MatchTable {
           run,
           onFault,
         );
-    this.maxPlayers = maxPlayers;
     this.keepSeatMs = keepSeatMs;
     for (const [key, player] of before?.seats ?? []) {
       this.seats.set(key, player);
@@ -117,15 +115,14 @@ export class MatchTable {
   }
 
   accept(socket: TableSocket, now: number): SeatedSocket {
-    let player: PlayerId | null = null;
     const guest: Guest = {
       gone: (at) => {
         this.guests.delete(guest);
-        if (player !== null && guest.connection?.closed())
-          this.lostAt.set(player, at);
+        if (guest.connection?.closed()) this.lostAt.set(guest.player!, at);
       },
       socket,
       connection: null,
+      player: null,
       heardAt: now,
       allowance: MESSAGES_AT_ONCE,
     };
@@ -140,7 +137,7 @@ export class MatchTable {
         guest.heardAt = at;
         try {
           if (guest.allowance < 0) throw new Error("Too many messages.");
-          if (typeof message === "string") player = this.greet(guest, message);
+          if (typeof message === "string") this.greet(guest, message);
           else if (guest.connection) guest.connection.receive(message, at);
           else throw new Error("A greeting comes first.");
         } catch {
@@ -170,17 +167,18 @@ export class MatchTable {
     } satisfies SavedTable);
   }
 
-  private greet(guest: Guest, text: string): PlayerId | null {
+  private greet(guest: Guest, text: string): void {
     if (guest.connection) throw new Error("One greeting is enough.");
     const { seat, name } = helloSchema.parse(JSON.parse(text));
     const player = this.seats.get(seat) ?? this.newSeat();
     if (player === null) {
       guest.socket.close(closeCodes.full, "Every seat is taken.");
-      return null;
+      return;
     }
     this.seatsChanged ||= !this.seats.has(seat);
     this.seats.set(seat, player);
     this.lostAt.delete(player);
+    guest.player = player;
     guest.connection = this.authority.connect(
       { id: player, name },
       {
@@ -189,11 +187,18 @@ export class MatchTable {
         congested: () => guest.socket.congested(),
       },
     );
-    return player;
+    for (const other of this.guests) {
+      if (other === guest || other.player !== player) continue;
+      other.socket.close(
+        closeCodes.moved,
+        "Another page plays from this seat.",
+      );
+      other.gone(guest.heardAt);
+    }
   }
 
   private newSeat(): PlayerId | null {
-    return this.seats.size < this.maxPlayers
+    return this.seats.size < this.game.players
       ? this.authority.newPlayer()
       : null;
   }

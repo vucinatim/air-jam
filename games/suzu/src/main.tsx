@@ -1,8 +1,7 @@
 import type { SessionStatus } from "@air-jam/engine/play";
 import { createRoot } from "react-dom/client";
 import { createBot } from "./game/bot";
-import { line, ready, Ringer } from "./game/world";
-import { LineWatch } from "./line-watch";
+import { ready, Ringer } from "./game/world";
 import { Hud } from "./menu/hud";
 import { Beat } from "./menu/watch";
 import { takeSeat } from "./seat";
@@ -20,8 +19,7 @@ const LONGEST_WARMING_MS = 6000;
 const cover = createCover();
 const canvas = document.querySelector<HTMLCanvasElement>("#garden")!;
 const watching = new URLSearchParams(location.search).has("watch");
-const { way, session, practice, report } = takeSeat();
-const watch = new LineWatch();
+const { way, session, practice, invitation, report } = takeSeat();
 const stand = createBot();
 
 const stage = await createStage(canvas, () =>
@@ -40,7 +38,8 @@ createRoot(document.querySelector("#root")!).render(
     beat={beat}
     way={way}
     practice={practice}
-    watch={watch}
+    invitation={invitation}
+    report={report}
     onQuiet={sound.mute}
   />,
 );
@@ -86,19 +85,13 @@ const warmUp = (tookMs: number) => {
 
 const SAY_AGAIN_MS = 1000;
 let saidAt = Number.NEGATIVE_INFINITY;
-/**
- * Keeps the match knowing that this player can see the garden and how their
- * line is. A lost match starts anew and has heard neither.
- */
+/** Keeps the match knowing that this player can see the garden: a lost one starts anew and has not heard. */
 const keepTold = (now: number) => {
   const mine = session.world
     .each(Ringer)
     .find(({ owner }) => owner === session.me);
-  if (!mine || now - saidAt < SAY_AGAIN_MS) return;
-  if (!mine.ringer.ready) void session.send(ready, {});
-  else if (mine.ringer.slowLine !== watch.slow)
-    void session.send(line, { slow: watch.slow });
-  else return;
+  if (!mine || mine.ringer.ready || now - saidAt < SAY_AGAIN_MS) return;
+  void session.send(ready, {});
   saidAt = now;
 };
 
@@ -111,7 +104,6 @@ const frame = (now: number) => {
   else hands.drive();
   show(now);
   if (!warm.done) warmUp(took);
-  if (report && session.status.phase === "playing") watch.look(now, report);
   if (warm.shown) keepTold(now);
 };
 requestAnimationFrame(frame);

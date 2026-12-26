@@ -321,6 +321,50 @@ describe("an online match", () => {
     expect(report.poor).toBe(true);
   });
 
+  it("tells everybody whose line is slow, and blames none for a page that is hidden or hardly draws", () => {
+    const match = pretendMatch(ballArena, {
+      bots: [ballChaser(), ballChaser()],
+      network: networkProfiles.good,
+      seed: 6,
+    });
+    /** Who is slow, as each of the two screens has it. */
+    const told = () =>
+      [1, 2].map((screen) =>
+        match.clients
+          .get(screen)!
+          .world.players.filter(({ slow }) => slow)
+          .map(({ id }) => id),
+      );
+    match.play(3);
+    expect(told()).toEqual([[], []]);
+    match.clients.get(1)!.turnAway(true, match.now);
+    match.freeze(1, 5);
+    match.play(4.9);
+    expect(told()).toEqual([[], []]);
+    match.play(0.2);
+    match.clients.get(1)!.turnAway(false, match.now);
+    for (const pause of [0.125, 0.8])
+      for (let picture = 0; picture < 6 / pause; picture += 1) {
+        match.freeze(1, pause);
+        match.play(pause);
+        expect(told()[1]).toEqual([]);
+      }
+    match.play(2);
+    match.upload = networkProfiles.crowded;
+    match.play(5);
+    expect(told()).toEqual([
+      [1, 2],
+      [1, 2],
+    ]);
+    match.upload = null;
+    match.play(8);
+    expect(told()).toEqual([[], []]);
+    // Cut off without a word, as when a cable is pulled.
+    match.freeze(1, 3);
+    match.play(2.9);
+    expect(told()[1]).toEqual([1]);
+  });
+
   it("does not take its own page standing still for a slow line", () => {
     const match = pretendMatch(ballArena, {
       bots: [ballChaser(), ballChaser()],

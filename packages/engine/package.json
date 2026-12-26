@@ -25,6 +25,8 @@
     "./net/client": "./src/net/client.ts",
     "./testing": "./src/testing.ts",
     "./join": "./src/hosts/join.ts",
+    "./room": "./src/hosts/room.ts",
+    "./line": "./src/hosts/line.ts",
     "./node": "./src/hosts/node.ts",
     "./durable-object": "./src/hosts/durable-object.ts",
     "./three": "./src/drawing/three.ts",

@@ -1,5 +1,5 @@
 import type { PlayerId } from "../fields";
-import type { Game } from "../game";
+import { MAX_PLAYERS, type Game } from "../game";
 import type { StepControls } from "../input";
 import {
   controlsAtRest,
@@ -30,7 +30,6 @@ import { knowledgeOf, writeSnapshot } from "./snapshot";
 const MAX_STEPS_AHEAD = 180;
 /** How late a press may come and still count, played at the next step. */
 const MAX_PRESS_LATE_STEPS = 30;
-const MAX_PLAYER = 255;
 /** Without word from a player for this long they are told only so often. */
 const UNHEARD_STEPS = 90;
 const UNHEARD_EVERY_STEPS = 16;
@@ -40,6 +39,8 @@ const LATE_MS = 250;
 const SILENT_MS = 4_000;
 /** One snapshot goes out as often as this, whatever the line looks like. */
 const LONELY_MS = 1_000;
+/** A player whose controls have not come in time for this long has a slow line, unless their page says it struggles itself. */
+const UNHEARD_MS = 2_000;
 /** Steps a player's controls are held on when none arrive. */
 const HOLD_STEPS = 12;
 /** Steps taken at once after a pause of the machine; the rest of the pause is dropped. */
@@ -78,6 +79,10 @@ class Seat {
   /** Snapshots under way, by step. */
   flight = new Flight();
   lateMs = 0;
+  /** What the page says of its line. */
+  saidSlow = false;
+  /** When controls last came in time; null while none are to be expected. */
+  inTimeAt: number | null = null;
 
   constructor(public player: Player) {}
 }
@@ -136,7 +141,10 @@ export class Authority {
     this.fingerprint = fingerprintOf(match.game);
     // Everyone seated before a restart keeps their seat and may come back to it.
     for (const player of match.world.players)
-      this.seats.set(player.id, new Seat({ ...player, connected: false }));
+      this.seats.set(
+        player.id,
+        new Seat({ ...player, connected: false, slow: false }),
+      );
     this.seatsChanged = this.seats.size > 0;
   }
 
@@ -195,8 +203,8 @@ export class Authority {
     const { world } = this.match;
     const owners = new Set<PlayerId>();
     for (const slot of world.living()) owners.add(world.owners.array[slot]);
-    for (let tried = 0; tried < MAX_PLAYER; tried += 1) {
-      this.lastPlayer = (this.lastPlayer % MAX_PLAYER) + 1;
+    for (let tried = 0; tried < MAX_PLAYERS; tried += 1) {
+      this.lastPlayer = (this.lastPlayer % MAX_PLAYERS) + 1;
       const id = this.lastPlayer;
       if (!this.seats.has(id) && !world.player(id) && !owners.has(id))
         return id;
@@ -213,7 +221,7 @@ export class Authority {
     const leads = !this.players.some(({ leader }) => leader);
     const seat =
       this.seats.get(id) ??
-      new Seat({ id, name, leader: leads, connected: true });
+      new Seat({ id, name, leader: leads, connected: true, slow: false });
     this.seats.set(id, seat);
     seat.player = { ...seat.player, name, connected: true };
     seat.link = link;
@@ -221,6 +229,8 @@ export class Authority {
     seat.told = 0;
     seat.flight = new Flight();
     seat.lateMs = 0;
+    seat.saidSlow = false;
+    seat.inTimeAt = null;
     this.seatsChanged = true;
     return {
       receive: (message, now) => {
@@ -231,7 +241,7 @@ export class Authority {
       closed: () => {
         if (seat.link !== link) return false;
         seat.link = null;
-        seat.player = { ...seat.player, connected: false };
+        seat.player = { ...seat.player, connected: false, slow: false };
         this.seatsChanged = true;
         return true;
       },
@@ -276,9 +286,14 @@ export class Authority {
     this.startedAt ??= now - this.match.world.tick * stepMs;
     if (this.match.broken) return;
     const due = this.exactTick(now);
-    if (due - this.match.world.tick > MAX_STEPS_AT_ONCE + 1)
-      this.startedAt +=
+    if (due - this.match.world.tick > MAX_STEPS_AT_ONCE + 1) {
+      const dropped =
         (due - this.match.world.tick - MAX_STEPS_AT_ONCE) * stepMs;
+      this.startedAt += dropped;
+      // Nobody could be heard meanwhile, which is not their line's fault.
+      for (const seat of this.seats.values())
+        if (seat.inTimeAt !== null) seat.inTimeAt += dropped;
+    }
     while (this.match.world.tick + 1 <= this.exactTick(now)) {
       this.step();
       if (this.match.broken) {
@@ -313,6 +328,8 @@ export class Authority {
     }
     seat.echo = message.sentAt;
     seat.heardAt = now;
+    seat.saidSlow = message.slow;
+    if (message.struggles) seat.inTimeAt = null;
     this.takeCommands(seat, message);
     // Steps counted in an earlier run would stand in the way of this one's.
     if (message.run !== this.run) return;
@@ -329,8 +346,10 @@ export class Authority {
         continue;
       const slack = step.tick - exact;
       if (seat.slack === null || slack < seat.slack) seat.slack = slack;
-      if (step.tick > done) seat.waiting.set(step.tick, step);
-      else if (
+      if (step.tick > done) {
+        seat.waiting.set(step.tick, step);
+        if (!message.struggles) seat.inTimeAt = now;
+      } else if (
         step.tick > done - MAX_PRESS_LATE_STEPS &&
         pressesAny(this.game.input, step.controls)
       )
@@ -356,6 +375,19 @@ export class Authority {
         sent: { from: seat.player.id, ...command },
       });
     }
+  }
+
+  /**
+   * Believes the page about its line. But a line that is full brings that word
+   * late as well, and one that is cut never, so silence counts too.
+   */
+  private judgeLine(seat: Seat): void {
+    const unheard =
+      seat.inTimeAt !== null && this.now - seat.inTimeAt > UNHEARD_MS;
+    const slow = seat.player.connected && (seat.saidSlow || unheard);
+    if (slow === seat.player.slow) return;
+    seat.player = { ...seat.player, slow };
+    this.seatsChanged = true;
   }
 
   private takeControls(seat: Seat, tick: number): StampedControls {
@@ -391,6 +423,7 @@ export class Authority {
     const seen = new Map<PlayerId, Sight>();
     const commands: { seat: Seat; number: number; sent: SentCommand }[] = [];
     for (const [id, seat] of this.seats) {
+      this.judgeLine(seat);
       if (!seat.player.connected) seat.last = null;
       const taken = this.takeControls(seat, tick);
       controls.set(id, taken.controls);

@@ -59,8 +59,6 @@ export const Ringer = component("ringer", {
   wins: int(),
   /** Whether their garden is drawn and they can see what happens. */
   ready: flag(),
-  /** Whether their connection is too slow just now to play well. */
-  slowLine: flag(),
 });
 
 export const Bell = component("bell", {
@@ -91,17 +89,6 @@ export const ready = command("ready", {
     const mine = world.each(Ringer).find(({ owner }) => owner === from);
     if (!mine) return refuse("The garden is still being laid out.");
     mine.ringer.ready = true;
-  },
-});
-
-/** Each player says how their own line is, so both can see whose it is. */
-export const line = command("line", {
-  accepts: z.object({ slow: z.boolean() }),
-  from: "anyone",
-  run: ({ world, from, payload }) => {
-    const mine = world.each(Ringer).find(({ owner }) => owner === from);
-    if (!mine) return refuse("The garden is still being laid out.");
-    mine.ringer.slowLine = payload.slow;
   },
 });
 

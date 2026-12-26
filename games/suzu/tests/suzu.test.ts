@@ -204,6 +204,7 @@ describe("Suzu", () => {
           id,
           name: `${id}`,
           connected: true,
+          slow: false,
           leader: false,
         })),
       });

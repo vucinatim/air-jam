@@ -214,6 +214,7 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   const TowerPrefab = prefab("tower", [Tower]);
   const towers = defineGame({
     name: "towers",
+    players: 1,
     input: {},
     world: [Tower],
     prefabs: [TowerPrefab],
@@ -228,7 +229,7 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   let now = 0;
   const table = new MatchTable(
     towers,
-    { maxPlayers: 1, keepSeatMs: 1000 },
+    { keepSeatMs: 1000 },
     (numbers) => numbers.map((_, index) => index + 1),
     now,
   );
@@ -259,6 +260,79 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
   expect(first).toBeGreaterThan(0);
   expect(second).toBeGreaterThan(0);
   expect(second).not.toBe(first);
+});
+
+it("keeps the seat of a player whose page is hidden, and does not tell them everything they missed at once", () => {
+  const Beat = event("beat", { count: int() });
+  const beating = defineGame({
+    name: "beating",
+    input: {},
+    world: [Score],
+    events: [Beat],
+    systems: [
+      rule("beat", ({ world, emit }) => {
+        world.facts(Score).points += 1;
+        emit(Beat, { count: world.facts(Score).points });
+      }),
+    ],
+  });
+  let now = 0;
+  const table = new MatchTable(
+    beating,
+    {},
+    (numbers) => numbers.map((_, index) => index + 1),
+    now,
+  );
+  const closed: string[] = [];
+  const join = (name: string) => {
+    const client = new Client(beating, name.length);
+    const link: Link = {
+      ordered: true,
+      send: () => {},
+      congested: () => false,
+    };
+    const guest = table.accept(
+      {
+        ...link,
+        close: (_code, reason) => closed.push(reason),
+        send: (bytes) => client.receive(bytes, now),
+      },
+      now,
+    );
+    guest.receive(JSON.stringify({ seat: newSeatKey(), name }), now);
+    client.connect({ ...link, send: (bytes) => guest.receive(bytes, now) });
+    return client;
+  };
+  const ana = join("Ana");
+  const eva = join("Evelyn");
+  const play = (seconds: number, screens: Client[], watch = () => {}) => {
+    for (const end = now + seconds * 1000; now < end; now += 1000 / 60) {
+      for (const screen of screens) screen.frame(now);
+      table.advance(now);
+      watch();
+    }
+  };
+  let heard = 0;
+  ana.on(Beat, () => (heard += 1));
+  play(2, [ana, eva]);
+  expect(heard).toBeGreaterThan(60);
+
+  ana.turnAway(true, now);
+  // Longer than the table waits for anybody silent.
+  let blamed = 0;
+  play(12, [eva], () => {
+    if (eva.world.players.some(({ connected, slow }) => !connected || slow))
+      blamed += 1;
+  });
+  expect(blamed).toBe(0);
+  expect(closed).toEqual([]);
+  ana.turnAway(false, now);
+  heard = 0;
+  play(0.1, [ana, eva]);
+  expect(heard).toBeLessThan(20);
+  play(1, [ana, eva]);
+  expect(heard).toBeGreaterThan(40);
+  expect(ana.world.tick).toBeGreaterThan(14 * 60);
 });
 
 it("judges each strike by where the rival stood on the striker's screen just then", () => {
@@ -508,6 +582,7 @@ it("does not let a page choose the moment one rival is judged at", () => {
       id,
       name: "",
       connected: true,
+      slow: false,
       leader: id === 1,
     }));
     for (let step = 0; step < 40; step += 1) match.step({ players });
@@ -534,7 +609,9 @@ it("does not let a page choose the moment one rival is judged at", () => {
 it("a recording of commands that carry nothing, or what no command can, replays", () => {
   const match = new Match(counting, options);
   match.step({
-    players: [{ id: 1, name: "Ana", connected: true, leader: true }],
+    players: [
+      { id: 1, name: "Ana", connected: true, slow: false, leader: true },
+    ],
   });
   const { answers } = match.step({
     commands: [

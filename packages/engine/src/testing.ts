@@ -1,6 +1,6 @@
 import { sharedChance } from "./chance";
 import type { PlayerId } from "./fields";
-import type { Game } from "./game";
+import { requireSeats, type Game } from "./game";
 import { Match } from "./match";
 import { Authority, type Connection } from "./net/authority";
 import { Client } from "./net/client";
@@ -62,6 +62,7 @@ export const pretendMatch = (
     framesPerSecond?: number;
   },
 ): PretendMatch => {
+  requireSeats(game, bots.length);
   const network = new PretendNetwork(seed);
   const secret = seed.toString(16).padStart(64, "0");
   const decide = (match: Match, run: number) =>

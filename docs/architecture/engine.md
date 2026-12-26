@@ -137,24 +137,60 @@ could reach soonest.
 **Mistakes** in the picture bend right rather than jump. A large one takes longer,
 so that nothing races across the screen much faster than it can move.
 
+## Playing with a friend
+
+A game says with `players` how many it is for. This is all a page needs to play it
+online:
+
+```ts
+const room = roomInAddress(); // from "@air-jam/engine/room"
+const session = joinMatch(arena, room, { name: "Ana" }); // from "@air-jam/engine/join"
+```
+
+**The invitation.** `roomInAddress` takes the room named in the page's address, or
+makes a new one and puts it there, so `room.invitation`, or simply the address, is
+what a friend needs. The site the page came from decides the match, at `/match/` and
+the room's code, which is too long to be guessed.
+
+**The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the
+seat, so a lost connection or a reloaded page comes back to the same place, and a
+new tab gets another. It is good for this one room only, because another player's
+computer may be what decides the match and reads it. A page connects again by
+itself and shows the last picture meanwhile. A page whose player turned to another
+tab draws nothing, but it goes on answering what it hears and keeps its seat. A
+seat waits a minute for its player, then it is free and the lead passes on. When
+two pages have the same seat, as in a duplicated tab, the newer one plays and the
+older is `refused`.
+
+**A slow line.** `world.player(id)?.slow` says whether somebody's connection is too
+slow just now to play well, on everybody's screen alike; the words are the game's.
+Only the player's own page can tell a slow line from a slow page, so it says so, and
+says nothing while it hardly draws itself. The match adds a player whose controls have
+not come in time for two seconds, because a full line brings the page's word late and
+a cut one never. A page tells when it is hidden or hardly draws, and is not called slow
+for falling silent then.
+
+**Another way in.** `joinMatch` needs a place: a seat, and `reach`, which makes one
+attempt to reach whoever decides and gives back a `Line` (`@air-jam/engine/line`).
+`overWebSocket(url)` is one way. Whatever hands out rooms its own way, or connects two
+pages directly, brings its own place, and the game does not notice.
+
 ## The server
 
-`serveMatch` from `@air-jam/engine/node` decides one match on this machine, and
-`joinMatch` from `@air-jam/engine/join` is a page's session to it:
+`serveMatch` from `@air-jam/engine/node` decides one match on this machine:
 
 ```ts
 const server = await serveMatch(arena, { port: 4100 });
-const session = joinMatch(arena, "ws://localhost:4100", { name: "Ana", seat });
+const reach = overWebSocket("ws://localhost:4100");
+const session = joinMatch(
+  arena,
+  { reach, seat: newSeatKey() },
+  { name: "Ana" },
+);
 ```
 
-`seat` is a secret the page keeps, made by `newSeatKey`. Whoever has it has the
-seat, so a lost connection or a reloaded page comes back to the same place. A page
-connects again by itself and shows the last picture meanwhile. A seat waits a
-minute for its player, then it is free and the lead passes on.
-
-`serveMatches` does the same for as many matches as there are addresses: whoever
-joins `ws://localhost:4100/one` plays with the others there, and a match is over when
-nobody's seat waits any more.
+`serveMatches` does the same for as many matches as there are addresses, so it serves
+every room of a page beside it. A match is over when nobody's seat waits any more.
 
 `save()` returns the match and its seats as text, and `serveMatch(game, { saved })`
 goes on from there: the world, the clock, the seats, the chance and the past that
@@ -174,11 +210,21 @@ connected.
 Cloudflare Durable Object class. The platform stops an object without warning, so
 it saves every two seconds and whenever a seat changes hands: a crash sets the
 match back to the last save that reached the disk. When everyone has been gone for as long as their seats
-wait, it forgets the match. `joinRoom(request, objects, room)` sends a player there. Cloudflare puts an object
-in any of several cities around whoever asked first and never moves it, which can
-double the way. So a new room has several made, and its match goes to one in the
-city its first player came in through. The room keeps leading there for as long as
-that match lives.
+wait, it forgets the match. `joinRoom(request, objects)` answers the pages: it sends them
+to the object that decides their room's match, and turns away any that are not of the
+same site. A whole game online is then:
+
+```ts
+export const ArenaMatch = matchObject(arena, (env: Env) => env.MATCHES);
+export default {
+  fetch: (request, env) => joinRoom(request, env.MATCHES),
+} satisfies ExportedHandler<Env>;
+```
+
+Cloudflare puts an object in any of several cities around whoever asked first and
+never moves it, which can double the way. So a new room has several made, and its
+match goes to one in the city its first player came in through. The room keeps
+leading there for as long as that match lives.
 
 ## Drawing
 

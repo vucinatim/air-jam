@@ -22,6 +22,7 @@ const seated = (...names: string[]): Player[] =>
     id: index + 1,
     name,
     connected: true,
+    slow: false,
     leader: index === 0,
   }));
 
