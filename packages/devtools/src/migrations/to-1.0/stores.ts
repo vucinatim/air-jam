@@ -203,3 +203,75 @@ function gameLiteral(project: SourceProject, config: TS.SourceFile) {
     ? argument
     : undefined;
 }
+
+const OLD_LIST = "connectedPlayerIds";
+const PLAYER_IDS = "players.map((player) => player.id)";
+
+/** The old list left out sleeping phones, so games that pruned by it forgot people who were coming back. */
+export const actionsReceivePlayers: GameMigration = {
+  id: "actions-receive-players",
+  introducedIn: "1.0.0",
+  title: "Store actions receive everyone with a place, not only connected ids",
+  guide: migrationGuide("actions-receive-players"),
+  apply(project) {
+    const { ts } = project;
+    for (const file of project.files)
+      for (const { uses } of project.importedReferences(
+        file,
+        ["@air-jam/sdk", "@air-jam/sdk/core"],
+        "createAirJamStore",
+      ))
+        for (const use of uses) {
+          const create = use.parent;
+          if (!ts.isCallExpression(create) || create.expression !== use)
+            continue;
+          const visit = (node: TS.Node): void => {
+            if (ts.isFunctionLike(node)) rewriteContext(project, node);
+            ts.forEachChild(node, visit);
+          };
+          create.arguments.forEach(visit);
+        }
+  },
+};
+
+function rewriteContext(
+  project: SourceProject,
+  action: TS.SignatureDeclaration,
+) {
+  const { ts } = project;
+  const context = action.parameters[0]?.name;
+  if (!context) return;
+  if (ts.isIdentifier(context)) {
+    for (const use of project.references(context))
+      if (
+        ts.isPropertyAccessExpression(use.parent) &&
+        use.parent.expression === use &&
+        use.parent.name.text === OLD_LIST
+      )
+        project.replace(use.parent, `${context.text}.${PLAYER_IDS}`);
+    return;
+  }
+  if (!ts.isObjectBindingPattern(context)) return;
+  const old = context.elements.find(
+    ({ name, propertyName }) => (propertyName ?? name).getText() === OLD_LIST,
+  );
+  if (!old || !ts.isIdentifier(old.name)) return;
+  if (
+    old.initializer ||
+    context.elements.some(({ name }) => name.getText() === "players")
+  ) {
+    project.decide(
+      old,
+      "Actions receive ctx.players, everyone with a place, each with connected. Decide what this list should be.",
+    );
+    return;
+  }
+  for (const use of project.references(old.name))
+    project.replace(
+      use,
+      ts.isShorthandPropertyAssignment(use.parent)
+        ? `${use.text}: ${PLAYER_IDS}`
+        : PLAYER_IDS,
+    );
+  project.replace(old, "players");
+}

@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 import { createStore, type StateCreator, type StoreApi } from "zustand/vanilla";
 import { emitAirJamDiagnostic } from "../diagnostics";
+import type { AirJamPlayer } from "../protocol";
 import {
   airJamActionInvocationResultSchema,
   type AirJamActionActor,
@@ -79,11 +80,17 @@ export interface AirJamActionContext<TSettings = Record<string, never>> {
   settings: TSettings;
   actorId: string;
   role: AirJamActionActorRole;
-  connectedPlayerIds: string[];
   /**
-   * Game time in milliseconds when the action runs: the simulation's time when
-   * the game declares one, else the host's clock. Read it instead of the wall
-   * clock so headless runs and replays see the same time.
+   * Everyone who has a place in the room, awake or not: a locked phone's
+   * player is still here, with `connected` false, and gets the place back.
+   * Forget somebody only once they are gone from this list.
+   */
+  players: readonly AirJamPlayer[];
+  /**
+   * Game time in milliseconds since the run began: the simulation's time when
+   * the game declares one, else the time that passed. Read it instead of the
+   * wall clock: a reloaded screen goes on from it, and headless runs and
+   * replays see the same time.
    */
   now: number;
 }
@@ -185,7 +192,7 @@ interface StoreRuntimeSnapshot {
   roomId: string | null;
   resolvedStoreDomain: string;
   controllerId: string | null;
-  connectedPlayerIds: string[];
+  players: readonly AirJamPlayer[];
   now: () => number;
   settings?: () => SettingsValues;
 }
@@ -259,12 +266,12 @@ export type AirJamStoreRoom =
         options: PublishOptions,
       ): void;
       /**
-       * Calls `restore` once, with the room's copy of the channel, when this
-       * host first returns to a room that holds one.
+       * Calls `restore` with the room's copy of the channel when this host
+       * returns to a room that holds one; it answers whether it took it back.
        */
       onRestore(
         channel: string,
-        restore: (copy: ChannelCopy) => void,
+        restore: (copy: ChannelCopy) => boolean,
       ): () => void;
       /** Answers phones' requests on the channel with what `answer` returns. */
       answer(
@@ -305,6 +312,8 @@ export interface AirJamStoreSession {
 export interface AttachableStore {
   attach: (session: AirJamStoreSession) => () => void;
   readonly attached: boolean;
+  /** Puts the state back as the game first declares it, for a new run. */
+  reset(): void;
   /** Runs an action a recorded match applied between steps, as its recorded actor, when it belongs to this store. */
   replayAction(call: StoreActionCall): void;
   subscribeHostActions(
@@ -509,7 +518,7 @@ const toActionContext = (
 ): AirJamActionContext<SettingsValues> => ({
   actorId: call.actor.id,
   role: call.actor.role,
-  connectedPlayerIds: runtime.connectedPlayerIds,
+  players: runtime.players,
   now: runtime.now(),
   settings: runtime.settings?.() ?? {},
 });
@@ -586,7 +595,7 @@ export function createAirJamStore<
       roomId: null,
       resolvedStoreDomain: "",
       controllerId: null,
-      connectedPlayerIds: [],
+      players: [],
       now: detachedClock,
     },
   };
@@ -699,7 +708,10 @@ export function createAirJamStore<
             );
           }
 
-          if (!runtime.connectedPlayerIds.includes(normalizedControllerId)) {
+          const connected = runtime.players
+            .filter((player) => player.connected)
+            .map((player) => player.id);
+          if (!connected.includes(normalizedControllerId)) {
             emitAirJamDiagnostic({
               code: "AJ_STORE_PLAYER_ACTIONS_PLAYER_NOT_CONNECTED",
               severity: "warn",
@@ -707,7 +719,7 @@ export function createAirJamStore<
               details: {
                 actionName,
                 controllerId: normalizedControllerId,
-                connectedPlayerIds: runtime.connectedPlayerIds,
+                connectedPlayerIds: connected,
               },
             });
             return createClientRejectedActionResult(
@@ -728,14 +740,14 @@ export function createAirJamStore<
                 ? ({
                     actorId: mode.controllerId.trim(),
                     role: "controller",
-                    connectedPlayerIds: runtime.connectedPlayerIds,
+                    players: runtime.players,
                     now: runtime.now(),
                     settings: runtime.settings?.() ?? {},
                   } satisfies AirJamActionContext<SettingsValues>)
                 : ({
                     actorId: "host",
                     role: "host",
-                    connectedPlayerIds: runtime.connectedPlayerIds,
+                    players: runtime.players,
                     now: runtime.now(),
                     settings: runtime.settings?.() ?? {},
                   } satisfies AirJamActionContext<SettingsValues>);
@@ -775,7 +787,7 @@ export function createAirJamStore<
                 actorId:
                   mode.kind === "player" ? mode.controllerId.trim() : "host",
                 role: mode.kind === "player" ? "controller" : "host",
-                connectedPlayerIds: runtime.connectedPlayerIds,
+                players: runtime.players,
                 now: runtime.now(),
                 settings: runtime.settings?.() ?? {},
               },
@@ -962,7 +974,7 @@ export function createAirJamStore<
             "Host kept fresh state because the restored store shape changed",
           data: { storeDomain: channel, reason: "shape_changed" },
         });
-        return;
+        return false;
       }
       store.setState(
         stripActionsFromState<T>({
@@ -970,6 +982,7 @@ export function createAirJamStore<
           ...(copy.document as Partial<T>),
         }),
       );
+      return true;
     });
     const stopAnswering = room.answer(channel, (request) => {
       const controlTarget = session.controlTarget;
@@ -1104,10 +1117,7 @@ export function createAirJamStore<
         roomId: connection.roomId,
         resolvedStoreDomain: channel,
         controllerId: connection.controllerId,
-        connectedPlayerIds: connection.players
-          .filter((player) => player.connected)
-          .map((player) => player.id)
-          .sort(),
+        players: connection.players,
         now: session.now,
         settings: session.settings,
       };
@@ -1179,6 +1189,7 @@ export function createAirJamStore<
       createDispatchedActions(store, { kind: "player", controllerId }),
     subscribeHostActions,
     attach,
+    reset: () => store.setState(store.getInitialState(), true),
     replayAction: (call) => {
       const runtime = runtimeSnapshotRef.current;
       if (

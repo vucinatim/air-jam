@@ -151,6 +151,7 @@ export const createMemoryEnvironment = (
     setDevLogContext: () => {},
     seed: () => 1,
     now: () => performance.now(),
+    date: () => performance.now(),
   };
   return { environment, memory, readStoredResume: () => resume };
 };

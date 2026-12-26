@@ -8,13 +8,13 @@ export const createDefaultPlayerStats = (): PlayerStats => ({
 
 export const pruneRecord = <T>(
   record: Record<string, T>,
-  connectedPlayerIds: Set<string>,
+  playerIds: Set<string>,
 ): Record<string, T> => {
   let removedAny = false;
   const nextRecord: Record<string, T> = {};
 
   for (const [playerId, value] of Object.entries(record)) {
-    if (!connectedPlayerIds.has(playerId)) {
+    if (!playerIds.has(playerId)) {
       removedAny = true;
       continue;
     }

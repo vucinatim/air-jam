@@ -69,8 +69,12 @@ recovered by saying hello again.
 
 A `hello` carrying `instance` is a resume: the client names the room instance
 its key belongs to. A resume never creates a seat. If the room is a different
-instance (its code was reused) or the seat is gone, the room closes the
+instance (its code was reused) or no longer knows the key, the room closes the
 connection as `not-found` and the client asks its player to join again.
+
+The room remembers a dropped seat's key after it has freed the seat, so the
+same phone, and only that phone, gets its seat back for as long as the room
+lives and has a free chair.
 
 When a key arrives on a new connection while its old one is still open (two
 tabs, Wi-Fi to cellular with the old socket silently dead), the new
@@ -200,6 +204,16 @@ moves two hundredths, except to the centre and the rim.
 A channel is a named JSON document the host alone writes: a game's store, a
 launcher's shell, the SDK's presentation state. The room keeps a copy of each.
 
+The SDK's presentation document (`airjam.room` for a game) says whether play
+runs and how phones hold themselves. `waiting` beside a paused state means the
+host paused by itself because nobody was there: any phone may offer to resume.
+Its `run` is what a host's next page needs
+beside the stores to go on with the match: the game time and steps, when it was
+saved, the match phase, the settings and who has a place, by seat id. It is
+written with every change and once a second while somebody plays. Fields may be
+added; a reader ignores what it does not know, and a `run` it cannot read is no
+match to go on with.
+
 - A document frame replaces the copy. A patch applies to the copy only when
   its `base` is the copy's revision; otherwise the room drops it and sends
   `need`. A copy is also behind when one of its state frames was dropped over
@@ -231,16 +245,17 @@ other text frame keeps to `frameBytes`.
 
 ## Rules
 
-| Rule         | What the room does                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Seats        | Ids `p1`, `p2`… in join order, never reused in a room and never shown. A seat's `number` is the one players see: the lowest no seat in the room holds, kept while the room holds the seat, so a player returning within the hold keeps theirs and one returning after it is a new seat taking the lowest free number. A free colour, the profile, or "Player N" ("Agent N" for an agent) by that number. |
-| Admission    | A new player is refused as `locked` while the room is locked, otherwise as `full` before the host has said how many seats it wants or beyond them (held seats count); a returning key is not.                                                                                                                                                                                                            |
-| Seat hold    | A dropped phone's seat is shown disconnected and held for `seatHoldMs` (two minutes; zero for agents), then freed.                                                                                                                                                                                                                                                                                       |
-| Host grace   | A dropped host keeps its room for `hostGraceMs` (60 seconds, never zero), as does a room whose opening host has yet to arrive; phones are told the screen is away. Then the room closes. Phones are told the screen is present on every new host connection, even one replacing a connection the room still held, and when a room is restored, so they send their controls again.                        |
-| Routing      | Input and requests go to the host stamped with the seat; responses go to the connection that asked, and signals to the seats they name.                                                                                                                                                                                                                                                                  |
-| Confirmation | Nothing is acknowledged on its own: `left` confirms a `remove` or a `leave`, the room's next `seat` frame for that seat confirms a `profile`, with the name and avatar it stored, and the new room's `welcome` confirms a host opening it. The SDK settles each call from these and reports it unconfirmed when the link closes first.                                                                   |
-| Limits       | See [Rates and floods](#rates-and-floods). Frames that do not parse are struck, and more than `strikesPerSecond` in one second closes the connection. A frame or document over its size closes it at once.                                                                                                                                                                                               |
-| Lifecycle    | The host's `end`, the host grace, `maximumAgeMs` and the operator's stop close the room and every connection.                                                                                                                                                                                                                                                                                            |
+| Rule         | What the room does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Seats        | Ids `p1`, `p2`… in join order, never given to anybody else in the room and never shown. A seat's `number` is the one players see: the lowest no seat in the room holds, kept while the room holds the seat. A free colour, the profile, or "Player N" ("Agent N" for an agent) by that number.                                                                                                                                                                                                                                                   |
+| Admission    | A new player is refused as `locked` while the room is locked, otherwise as `full` before the host has said how many seats it wants or beyond them (held seats count). The key of a held seat is always let in; the key of a freed one also when the room is locked, but not when it is full.                                                                                                                                                                                                                                                     |
+| Seat hold    | A dropped phone's seat is shown disconnected and held for `seatHoldMs` (two minutes; zero for agents), then freed. The hold runs only while the host is here: while it is away no seat is freed, and every hold starts again when it returns.                                                                                                                                                                                                                                                                                                    |
+| Freed seats  | The room remembers the key, id, profile and private entries' owner of the last 64 people's seats it freed this way, never of an agent's nor of one given up or removed. The number is there so that a device joining under ever new keys cannot make the room grow without end. Its phone gets the same id back, with its number and colour unless somebody took them. Until the owner does something, a change of the controls after the first this connection sent or a request, a returned seat has no hold and is freed as soon as it drops. |
+| Host grace   | A dropped host keeps its room for `hostGraceMs` (ten minutes, never zero); phones are told the screen is away. A room whose opening host never arrives waits one minute. Then the room closes. Phones are told the screen is present on every new host connection, even one replacing a connection the room still held, and when a room is restored, so they send their controls again.                                                                                                                                                          |
+| Routing      | Input and requests go to the host stamped with the seat; responses go to the connection that asked, and signals to the seats they name.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Confirmation | Nothing is acknowledged on its own: `left` confirms a `remove` or a `leave`, the room's next `seat` frame for that seat confirms a `profile`, with the name and avatar it stored, and the new room's `welcome` confirms a host opening it. The SDK settles each call from these and reports it unconfirmed when the link closes first.                                                                                                                                                                                                           |
+| Limits       | See [Rates and floods](#rates-and-floods). Frames that do not parse are struck, and more than `strikesPerSecond` in one second closes the connection. A frame or document over its size closes it at once.                                                                                                                                                                                                                                                                                                                                       |
+| Lifecycle    | The host's `end`, the host grace, `maximumAgeMs` and the operator's stop close the room and every connection.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 Deadlines are applied whenever the room is called, so a late timer never lets
 a device do something the rules say has expired. A late wake closes the room
@@ -289,7 +304,7 @@ visible.
 | `removed`             | 4001 | yes      | The host removed the seat                           |
 | `left`                | 4002 | yes      | The phone gave up its seat                          |
 | `closed`              | 4003 | yes      | The room closed                                     |
-| `not-found`           | 4004 | yes      | No such room instance, or the seat is gone          |
+| `not-found`           | 4004 | yes      | No such room instance, or the key is not known      |
 | `full`                | 4005 | yes      | No seat for a new player                            |
 | `unauthorised`        | 4006 | yes      | The host key or credential is wrong                 |
 | `unsupported-version` | 4007 | yes      | The `hello` could not be read                       |
@@ -316,7 +331,7 @@ them per account or app.
 | `framesPerSecond`  | 60         |
 | `strikesPerSecond` | 64         |
 | `seatHoldMs`       | 120,000    |
-| `hostGraceMs`      | 60,000     |
+| `hostGraceMs`      | 600,000    |
 | `maximumAgeMs`     | 86,400,000 |
 
 ## Clients

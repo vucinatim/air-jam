@@ -8,6 +8,7 @@ export const createInitialPongState = (): Omit<PongState, "actions"> => ({
   pointsToWin: 5,
   matchSummary: null,
   matchStartedAtMs: null,
+  serveCalledAtMs: null,
   teamAssignments: {},
 });
 export {

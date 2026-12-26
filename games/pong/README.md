@@ -289,7 +289,7 @@ Use higher-level host/controller tests only after the pure boundary is already c
 
 - Remote controller sound playback: use `AudioRuntime` instead of subscribing to sound signals by hand or owning audio in leaf components.
 - Controller toast signaling: use `useControllerToasts()` to consume host `sendSignal("TOAST", ...)`.
-- Presence-aware action context: every store action receives `ctx.connectedPlayerIds` (no custom presence sync action needed).
+- Presence-aware action context: every store action receives `ctx.players`, everyone who has a place, each with `connected` (no custom presence sync action needed).
 - Host pause/play: keep match lifecycle in the game store and use explicit runtime pause/resume commands only for pause UI.
 
 ## Environment Variables

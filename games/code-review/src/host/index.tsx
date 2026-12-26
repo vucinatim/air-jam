@@ -69,7 +69,10 @@ export function HostView() {
 
           {matchPhase === "ended" ? <EndedScreen /> : null}
 
-          {matchPhase === "playing" && host.runtimeState !== "playing" ? (
+          {/* The SDK says it when a match waits for its people to come back. */}
+          {matchPhase === "playing" &&
+          host.runtimeState !== "playing" &&
+          !host.awaitsPeople ? (
             <PausedOverlay />
           ) : null}
         </div>

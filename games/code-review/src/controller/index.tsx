@@ -13,6 +13,7 @@ export function ControllerView() {
     (state) => state.connectionStatus,
   );
   const runtimeState = useAirJamController((state) => state.runtimeState);
+  const awaitsPeople = useAirJamController((state) => state.awaitsPeople);
   const matchPhase = useAirJamStore(gameStore, (state) => state.matchPhase);
 
   const canUseGameplayControls =
@@ -49,7 +50,7 @@ export function ControllerView() {
               onEnableTilt={enableTilt}
               onUseTouch={useTouch}
             />
-          ) : (
+          ) : awaitsPeople ? null : (
             <PausedPanel />
           )}
         </div>

@@ -143,11 +143,14 @@ export const syncRoster = (
     }
   }
 
-  const roster = players.map((player) => player.id).join("\u0000");
+  const { matchPhase } = prototypeMatchStore.getState();
+  const roster = [matchPhase, ...players.map((player) => player.id)].join(
+    "\u0000",
+  );
   if (roster !== sim.roster) {
     sim.roster = roster;
-    void prototypeMatchStore.actions.syncConnectedPlayers({
-      connectedPlayerIds: players.map((player) => player.id),
+    void prototypeMatchStore.actions.syncPlayers({
+      playerIds: players.map((player) => player.id),
     });
   }
 };
@@ -155,6 +158,7 @@ export const syncRoster = (
 /** A new round: new base spots, every ship home, no projectiles in flight. */
 const startRound = (sim: AirCaptureSim, random: () => number) => {
   sim.ctf = reduceResetMatch(sim.ctf, generateRandomBasePositions(random));
+  void prototypeMatchStore.actions.setScores({ scores: sim.ctf.scores });
   sim.roundId += 1;
   sim.lasers.clear();
   sim.rockets.clear();
@@ -194,25 +198,29 @@ export const followMatchPhase = (
     startRound(sim, random);
     emit({ type: "match-started" });
   }
-  sim.countdownStartedAt = matchPhase === "countdown" ? sim.time : null;
   sim.matchPhase = matchPhase;
 };
 
 /** Ends the countdown on game time and the match when a team reaches the target. */
-export const decideMatch = (sim: AirCaptureSim, emit: Emit): void => {
-  if (sim.countdownStartedAt !== null) {
-    const countdownEndsAt =
-      sim.countdownStartedAt + sim.settings.matchCountdownDurationMs / 1000;
-    if (sim.time >= countdownEndsAt) {
-      sim.countdownStartedAt = null;
-      void prototypeMatchStore.actions.finishCountdown();
-    } else
+export const decideMatch = (
+  sim: AirCaptureSim,
+  nowMs: number,
+  emit: Emit,
+): void => {
+  const { matchPhase, pointsToWin, countdownStartedAtMs } =
+    prototypeMatchStore.getState();
+  if (matchPhase === "countdown") {
+    const remainingMs =
+      (countdownStartedAtMs ?? nowMs) +
+      sim.settings.matchCountdownDurationMs -
+      nowMs;
+    if (remainingMs <= 0) void prototypeMatchStore.actions.finishCountdown();
+    else
       void prototypeMatchStore.actions.setCountdownSeconds({
-        seconds: Math.ceil(countdownEndsAt - sim.time),
+        seconds: Math.ceil(remainingMs / 1000),
       });
     return;
   }
-  const { matchPhase, pointsToWin } = prototypeMatchStore.getState();
   if (matchPhase !== "playing") return;
   const winner = TEAM_IDS.find(
     (teamId) => sim.ctf.scores[teamId] >= pointsToWin,

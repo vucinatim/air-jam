@@ -13,6 +13,8 @@ interface PlayingScreenProps {
 
 export const PlayingScreen = ({ canvasRef }: PlayingScreenProps) => {
   const runtimeState = useAirJamHost((state) => state.runtimeState);
+  // The SDK says it when a match waits for its people to come back.
+  const awaitsPeople = useAirJamHost((state) => state.awaitsPeople);
   const matchPhase = useAirJamStore(pongStore, (state) => state.matchPhase);
   const showPausedOverlay =
     matchPhase === "playing" && runtimeState !== "playing";
@@ -45,7 +47,7 @@ export const PlayingScreen = ({ canvasRef }: PlayingScreenProps) => {
           </div>
         </div>
 
-        {showPausedOverlay ? (
+        {awaitsPeople ? null : showPausedOverlay ? (
           <MatchOverlay />
         ) : awaitedPlayers.length > 0 ? (
           <WaitingOverlay players={awaitedPlayers} />

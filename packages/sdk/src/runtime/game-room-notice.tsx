@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { RoomNoticeLayer } from "../components/room-notice-layer";
 import { RoomQrCode } from "../components/room-qr-code";
 import type { RoomNotice } from "../core/room-situation";
+import { useAirJamController } from "../hooks/use-air-jam-controller";
 import { useAirJamHost } from "../hooks/use-air-jam-host";
 import { useRoomNotice } from "../hooks/use-room-notice";
 import {
@@ -30,10 +31,26 @@ const OverPage = ({ children }: { children: JSX.Element }) =>
     document.body,
   );
 
-/** The room's own words over a game's screen on its own page; an embedding shell says them itself. */
-export const StandaloneScreenNotice = (): JSX.Element | null => {
-  const [embedded] = useState(() => readEmbeddedHostChildSession() !== null);
-  return embedded ? null : <ScreenNotice />;
+/** An embedding shell speaks for the room itself; only a match that waits is the game's to tell. */
+const spokenHere = (notice: RoomNotice | null, embedded: boolean) =>
+  embedded && notice?.situation.kind !== "waiting" ? null : notice;
+
+/** A match behind the words is worth looking at: its names and scores stay in view. */
+const layoutOf = (notice: RoomNotice | null) =>
+  notice?.situation.kind === "waiting"
+    ? "card"
+    : notice?.situation.kind === "reconnecting"
+      ? "float"
+      : "cover";
+
+/** Whatever somebody does at this screen itself, a key or a touch. */
+const onAnyPress = (act: () => void) => {
+  window.addEventListener("keydown", act);
+  window.addEventListener("pointerdown", act);
+  return () => {
+    window.removeEventListener("keydown", act);
+    window.removeEventListener("pointerdown", act);
+  };
 };
 
 /** On its own page a game's room can be refused for a reason only its developer can mend, so the notice says it. */
@@ -44,29 +61,51 @@ const withReason = (notice: RoomNotice, reason: string): RoomNotice =>
     ? { ...notice, detail: reason }
     : notice;
 
-const ScreenNotice = () => {
-  const situation = useRoomNotice();
-  const { joinUrl, roomId, lastError } = useAirJamHost();
-  const notice =
+/** Says what works at this very screen: a frame gets no keys until somebody clicks into it, and there may be no code to scan. */
+const wayOnHere = (notice: RoomNotice, hasCode: boolean): RoomNotice => {
+  const framed = window.parent !== window;
+  switch (notice.situation.kind) {
+    case "waiting":
+      return framed
+        ? { ...notice, detail: "Tap Continue on a phone, or click here." }
+        : notice;
+    case "renewed":
+      return hasCode
+        ? notice
+        : {
+            ...notice,
+            detail: framed ? "Click to go on." : "Press any key to go on.",
+          };
+    default:
+      return notice;
+  }
+};
+
+/** The room's own words over a game's screen. */
+export const ScreenNotice = (): JSX.Element => {
+  const [embedded] = useState(() => readEmbeddedHostChildSession() !== null);
+  const situation = spokenHere(useRoomNotice(), embedded);
+  const { joinUrl, joinUrlStatus, roomId, lastError, resumeRuntime } =
+    useAirJamHost();
+  const said =
     situation && lastError ? withReason(situation, lastError) : situation;
+  const notice = said && wayOnHere(said, joinUrlStatus !== "unavailable");
   const renewed = notice?.situation.kind === "renewed";
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     if (!renewed) return setDismissed(false);
-    const dismiss = () => setDismissed(true);
-    window.addEventListener("keydown", dismiss);
-    window.addEventListener("pointerdown", dismiss);
-    return () => {
-      window.removeEventListener("keydown", dismiss);
-      window.removeEventListener("pointerdown", dismiss);
-    };
+    return onAnyPress(() => setDismissed(true));
   }, [renewed]);
+  const waiting = notice?.situation.kind === "waiting";
+  useEffect(
+    () => (waiting ? onAnyPress(resumeRuntime) : undefined),
+    [waiting, resumeRuntime],
+  );
   return (
     <OverPage>
       <RoomNoticeLayer
         notice={renewed && dismissed ? null : notice}
-        // A game that lost its room mid-match is still worth looking at.
-        layout={notice?.situation.kind === "reconnecting" ? "float" : "cover"}
+        layout={layoutOf(notice)}
         onAction={reload}
       >
         {renewed && joinUrl ? (
@@ -106,22 +145,23 @@ const ScreenNotice = () => {
   );
 };
 
-/** The room's own words over a game's controller on its own page. */
-export const StandalonePhoneNotice = (): JSX.Element | null => {
+/** The room's own words over a game's controller. */
+export const PhoneNotice = (): JSX.Element => {
   const [embedded] = useState(
     () => readEmbeddedControllerChildSession() !== null,
   );
-  return embedded ? null : <PhoneNotice />;
-};
-
-const PhoneNotice = () => {
-  const notice = useRoomNotice();
+  const notice = spokenHere(useRoomNotice(), embedded);
+  const { sendSystemCommand } = useAirJamController();
   return (
     <OverPage>
       <RoomNoticeLayer
         notice={notice && standalonePhoneWords(notice)}
-        // The page's address names the room, so loading it again joins afresh.
-        onAction={reload}
+        onAction={
+          notice?.situation.kind === "waiting"
+            ? () => sendSystemCommand("resume")
+            : // The page's address names the room, so loading it again joins afresh.
+              reload
+        }
       />
     </OverPage>
   );

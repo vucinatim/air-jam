@@ -53,6 +53,7 @@ export function ControllerView() {
     (state) => state.connectionStatus,
   );
   const runtimeState = useAirJamController((state) => state.runtimeState);
+  const awaitsPeople = useAirJamController((state) => state.awaitsPeople);
   const players = useAirJamController((state) => state.players);
 
   const matchPhase = useOfficeMatchPhase();
@@ -62,12 +63,13 @@ export function ControllerView() {
     [myPlayerId],
   );
   const lifecycleVersion = useOfficeLifecycleVersion();
-  const connectedPlayerIds = useMemo(
-    () => players.map((player) => player.id),
+  const awakePlayerIds = useMemo(
+    () =>
+      players.filter((player) => player.connected).map((player) => player.id),
     [players],
   );
-  const selectedPlayerCount = useOfficeSelectedPlayerCount(connectedPlayerIds);
-  const connectedPlayerCount = players.length;
+  const selectedPlayerCount = useOfficeSelectedPlayerCount(awakePlayerIds);
+  const connectedPlayerCount = awakePlayerIds.length;
   const hasCharacterSelection = Boolean(myPlayerId);
   const canStartMatch =
     connectionStatus === "connected" &&
@@ -102,7 +104,8 @@ export function ControllerView() {
     matchPhase === "playing" &&
     runtimeState === "playing" &&
     connectionStatus === "connected";
-  const showPausedView = matchPhase === "playing" && !showGameplayView;
+  const showPausedView =
+    matchPhase === "playing" && !showGameplayView && !awaitsPeople;
   const lobbyPrimaryHelper = canStartMatch
     ? "Everyone has picked a coworker."
     : !hasCharacterSelection
@@ -341,7 +344,7 @@ function OfficeControllerPausedView() {
           Match Paused
         </p>
         <p className="mt-2 text-sm text-[var(--airjam-color-paper-warm)]">
-          Waiting for runtime sync...
+          Press play above to go on.
         </p>
       </div>
     </div>

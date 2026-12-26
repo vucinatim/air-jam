@@ -4,10 +4,19 @@ import { agentContract } from "../../../src/game/contracts/agent";
 import { gameStore } from "../../../src/game/stores/code-review-store";
 import { testing } from "../../../src/testing/profiles";
 
+const seat = (id: string, connected = true) => ({
+  id,
+  number: 1,
+  label: id,
+  color: "#ffffff",
+  kind: "phone" as const,
+  connected,
+});
+
 const player = {
   actorId: "alpha",
   role: "controller" as const,
-  connectedPlayerIds: ["alpha"],
+  players: [seat("alpha")],
 };
 const host = { ...player, actorId: "host", role: "host" as const };
 
@@ -36,12 +45,26 @@ describe("Code Review launch", () => {
     expect(gameStore.getState().matchPhase).toBe("playing");
   });
 
-  it("does not start from a stale disconnected team assignment", () => {
+  it("does not start for somebody who has left", () => {
     const actions = gameStore.getState().actions;
     actions.joinTeam(player, { team: "team1" });
     actions.setBotCount(player, { team: "team2", count: 1 });
-    actions.startMatch({ ...host, connectedPlayerIds: [] }, undefined);
+    actions.startMatch({ ...host, players: [] }, undefined);
     expect(gameStore.getState().matchPhase).toBe("lobby");
+  });
+
+  it("keeps a team for a sleeping phone, and through the match for one that left", () => {
+    const actions = gameStore.getState().actions;
+    const asleep = { ...player, players: [seat("alpha", false)] };
+    actions.joinTeam(player, { team: "team1" });
+    actions.setBotCount(player, { team: "team2", count: 1 });
+    actions.startMatch(asleep, undefined);
+    expect(gameStore.getState().matchPhase).toBe("playing");
+    actions.syncPlayers(host, { playerIds: [] });
+    expect(gameStore.getState().teamAssignments).toHaveProperty("alpha");
+    actions.resetToLobby(host, undefined);
+    actions.syncPlayers(host, { playerIds: [] });
+    expect(gameStore.getState().teamAssignments).toEqual({});
   });
 
   it("advertises score staging on the host lane, preserving player authority", async () => {
@@ -61,7 +84,7 @@ describe("Code Review launch", () => {
 it("seats all four brawlers after a solo round leaves its bot in the room", () => {
   const runSetup = (profileId: "round" | "brawl") => {
     const profile = testing.profiles[profileId];
-    const connectedPlayerIds = profile.seats.map((seat) => seat.id);
+    const players = profile.seats.map(({ id }) => seat(id));
     for (const step of profile.setup) {
       if (step.lane !== "participant")
         throw new Error("Expected participant setup");
@@ -76,10 +99,7 @@ it("seats all four brawlers after a solo round leaves its bot in the room", () =
         gameStore.getState().actions,
         target.actionName,
       );
-      handler(
-        { actorId: step.seatId, role: "controller", connectedPlayerIds },
-        payload,
-      );
+      handler({ actorId: step.seatId, role: "controller", players }, payload);
     }
   };
   runSetup("round");

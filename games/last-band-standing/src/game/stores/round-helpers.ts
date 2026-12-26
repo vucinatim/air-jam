@@ -249,6 +249,21 @@ export const createRound = ({
   };
 };
 
+/** Who a round waits for: the match's players who still have a place, or all of them while nobody has. */
+export const expectedPlayers = ({
+  activePlayerIds,
+  playerOrder,
+  answersByPlayerId,
+}: Pick<
+  QuizState,
+  "activePlayerIds" | "playerOrder" | "answersByPlayerId"
+>): string[] => {
+  const here = activePlayerIds.filter(
+    (playerId) => playerOrder.includes(playerId) || answersByPlayerId[playerId],
+  );
+  return here.length > 0 ? here : activePlayerIds;
+};
+
 export const createInitialScoreboard = (
   activePlayerIds: string[],
 ): Record<string, PlayerScore> => {
@@ -465,7 +480,7 @@ const advanceFromRevealState = (
       roundNumber: nextRoundNumber,
       songId: nextSongId,
       guessKind: nextGuessKind,
-      expectedPlayerIds: state.activePlayerIds,
+      expectedPlayerIds: expectedPlayers(state),
       nowMs,
     }),
     answersByPlayerId: {},

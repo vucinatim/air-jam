@@ -11,26 +11,23 @@ import type { PongState, TeamAssignment } from "./pong-store-types";
 
 const MAX_TEAM_SLOTS = 2;
 
-const toConnectedPlayerIdSet = (
-  connectedPlayerIds: string[],
-  actorId?: string,
-): Set<string> => {
-  const connectedSet = new Set(connectedPlayerIds);
+const toPlayerIdSet = (playerIds: string[], actorId?: string): Set<string> => {
+  const playerIdSet = new Set(playerIds);
   if (actorId) {
-    connectedSet.add(actorId);
+    playerIdSet.add(actorId);
   }
-  return connectedSet;
+  return playerIdSet;
 };
 
-const pruneDisconnectedAssignments = (
+const pruneDepartedAssignments = (
   assignments: Record<string, TeamAssignment>,
-  connectedSet: Set<string>,
+  playerIdSet: Set<string>,
 ): Record<string, TeamAssignment> => {
   let changed = false;
   const nextAssignments: Record<string, TeamAssignment> = {};
 
   Object.entries(assignments).forEach(([playerId, assignment]) => {
-    if (connectedSet.has(playerId)) {
+    if (playerIdSet.has(playerId)) {
       nextAssignments[playerId] = assignment;
       return;
     }
@@ -53,11 +50,11 @@ export const reduceJoinTeam = (
   state: PongState,
   {
     actorId,
-    connectedPlayerIds,
+    playerIds,
     team,
   }: {
     actorId?: string;
-    connectedPlayerIds: string[];
+    playerIds: string[];
     team: TeamId;
   },
 ): Partial<PongState> | PongState => {
@@ -66,9 +63,9 @@ export const reduceJoinTeam = (
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds, playerId);
+  const playerIdSet = toPlayerIdSet(playerIds, playerId);
   const prunedAssignments = normalizeTeamAssignments(
-    pruneDisconnectedAssignments(state.teamAssignments, connectedSet),
+    pruneDepartedAssignments(state.teamAssignments, playerIdSet),
   );
   const newAssignments = { ...prunedAssignments };
   const currentAssignment = newAssignments[playerId];
@@ -116,11 +113,11 @@ export const reduceSetPointsToWin = (
 export const reduceSetBotCount = (
   state: PongState,
   {
-    connectedPlayerIds,
+    playerIds,
     team,
     count,
   }: {
-    connectedPlayerIds: string[];
+    playerIds: string[];
     team: TeamId;
     count: number;
   },
@@ -129,9 +126,9 @@ export const reduceSetBotCount = (
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds);
+  const playerIdSet = toPlayerIdSet(playerIds);
   const teamAssignments = normalizeTeamAssignments(
-    pruneDisconnectedAssignments(state.teamAssignments, connectedSet),
+    pruneDepartedAssignments(state.teamAssignments, playerIdSet),
   );
   const nextCount = Math.min(
     Math.max(0, getMaxBotsForTeam(teamAssignments, team, count)),
@@ -157,17 +154,17 @@ export const reduceSetBotCount = (
 
 export const reduceStartMatch = (
   state: PongState,
-  connectedPlayerIds: string[],
+  playerIds: string[],
   nowMs: number,
 ): Partial<PongState> | PongState => {
   if (state.matchPhase !== "lobby") {
     return state;
   }
 
-  const connectedSet = toConnectedPlayerIdSet(connectedPlayerIds);
-  const teamAssignments = pruneDisconnectedAssignments(
+  const playerIdSet = toPlayerIdSet(playerIds);
+  const teamAssignments = pruneDepartedAssignments(
     state.teamAssignments,
-    connectedSet,
+    playerIdSet,
   );
   const teamCounts = getTeamCounts(Object.values(teamAssignments));
   const { canStart } = getMatchReadiness(teamCounts, state.botCounts);
@@ -183,6 +180,7 @@ export const reduceStartMatch = (
     matchPhase: "playing",
     matchSummary: null,
     matchStartedAtMs: nowMs,
+    serveCalledAtMs: nowMs,
     teamAssignments,
   };
 };

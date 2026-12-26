@@ -7,12 +7,13 @@ import {
 import { quizSettings } from "../contracts/settings";
 import { isMatchReadyToStart } from "../domain/match-readiness";
 import { rankPlayers } from "../domain/round-engine";
-import { buildPlayerLabelMap, filterRecordByPlayerIds } from "./player-helpers";
+import { buildPlayerLabelMap } from "./player-helpers";
 import {
   advanceRoundClock,
   appendPlayedSongKeys,
   createInitialScoreboard,
   createRound,
+  expectedPlayers,
   finalizeRoundState,
   pickPlaylistGuessKinds,
   pickPlaylistSongs,
@@ -98,52 +99,22 @@ export const gameStore = createAirJamStore<QuizState>((set) => ({
           };
         }
 
-        const nextActivePlayerIds = state.activePlayerIds.filter((playerId) =>
-          nextPlayerOrder.includes(playerId),
-        );
-
-        if (nextActivePlayerIds.length === 0) {
-          return {
-            playerOrder: nextPlayerOrder,
-            playerLabelById: nextPlayerLabelById,
-            ...resetLobbyState({
-              ...state,
-              playerOrder: nextPlayerOrder,
-            }),
-          };
-        }
-
+        // Somebody who drops out of a match keeps their score and may walk
+        // back in; meanwhile a round does not wait for their answer.
         return {
           playerOrder: nextPlayerOrder,
-          playerLabelById: nextPlayerLabelById,
+          playerLabelById: {
+            ...state.playerLabelById,
+            ...nextPlayerLabelById,
+          },
           readyByPlayerId: nextReadyByPlayerId,
-          activePlayerIds: nextActivePlayerIds,
-          answersByPlayerId: filterRecordByPlayerIds(
-            state.answersByPlayerId,
-            nextActivePlayerIds,
-          ),
-          scoreboardByPlayerId: filterRecordByPlayerIds(
-            state.scoreboardByPlayerId,
-            nextActivePlayerIds,
-          ),
-          finalRankingPlayerIds: state.finalRankingPlayerIds.filter(
-            (playerId) => nextActivePlayerIds.includes(playerId),
-          ),
           currentRound: state.currentRound
             ? {
                 ...state.currentRound,
-                expectedPlayerIds: state.currentRound.expectedPlayerIds.filter(
-                  (playerId) => nextActivePlayerIds.includes(playerId),
-                ),
-              }
-            : null,
-          roundReveal: state.roundReveal
-            ? {
-                ...state.roundReveal,
-                resultsByPlayerId: filterRecordByPlayerIds(
-                  state.roundReveal.resultsByPlayerId,
-                  nextActivePlayerIds,
-                ),
+                expectedPlayerIds: expectedPlayers({
+                  ...state,
+                  playerOrder: nextPlayerOrder,
+                }),
               }
             : null,
         };

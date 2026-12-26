@@ -27,11 +27,11 @@ export const pongStore = createAirJamStore<PongState>((set) => ({
   ...createInitialPongState(),
 
   actions: {
-    joinTeam: ({ actorId, connectedPlayerIds }, { team }) => {
+    joinTeam: ({ actorId, players }, { team }) => {
       set((state) => {
         return reduceJoinTeam(state, {
           actorId,
-          connectedPlayerIds,
+          playerIds: players.map((player) => player.id),
           team,
         });
       });
@@ -40,17 +40,23 @@ export const pongStore = createAirJamStore<PongState>((set) => ({
     setPointsToWin: (_ctx, { pointsToWin }) =>
       set((state) => reduceSetPointsToWin(state, pointsToWin)),
 
-    setBotCount: ({ connectedPlayerIds }, { team, count }) =>
+    setBotCount: ({ players }, { team, count }) =>
       set((state) =>
         reduceSetBotCount(state, {
-          connectedPlayerIds,
+          playerIds: players.map((player) => player.id),
           team,
           count,
         }),
       ),
 
-    startMatch: ({ connectedPlayerIds, now }) =>
-      set((state) => reduceStartMatch(state, connectedPlayerIds, now)),
+    startMatch: ({ players, now }) =>
+      set((state) =>
+        reduceStartMatch(
+          state,
+          players.map((player) => player.id),
+          now,
+        ),
+      ),
 
     restartMatch: ({ now }) => set((state) => reduceRestartMatch(state, now)),
 
@@ -60,5 +66,15 @@ export const pongStore = createAirJamStore<PongState>((set) => ({
       set((state) =>
         role === "host" ? reduceScorePoint(state, team, now) : state,
       ),
+
+    callServe: ({ role, now }) =>
+      set((state) =>
+        role === "host" && state.matchPhase === "playing"
+          ? { serveCalledAtMs: now }
+          : state,
+      ),
+
+    beginRally: ({ role }) =>
+      set((state) => (role === "host" ? { serveCalledAtMs: null } : state)),
   },
 }));

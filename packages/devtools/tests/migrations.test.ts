@@ -210,6 +210,34 @@ export const App = () => {
 `);
   });
 
+  it("gives actions everyone with a place where they read the connected ids", async () => {
+    const { cwd, read } = await game({
+      "src/store.ts": `import { createAirJamStore } from "@air-jam/sdk/core";
+export const store = createAirJamStore((set) => ({
+  actions: {
+    join: ({ actorId, connectedPlayerIds }, { team }) =>
+      set((state) => join(state, { actorId, connectedPlayerIds, team })),
+    start: (ctx) => set((state) => start(state, ctx.connectedPlayerIds)),
+    sync: (_ctx, { connectedPlayerIds }) => set({ connectedPlayerIds }),
+  },
+}));
+`,
+    });
+    const report = await migrateGame({ cwd, from: "0.9.3", to: "1.0.0" });
+    expect(report.decisions).toEqual([]);
+    expect(await read("src/store.ts"))
+      .toBe(`import { createAirJamStore } from "@air-jam/sdk/core";
+export const store = createAirJamStore((set) => ({
+  actions: {
+    join: ({ actorId, players }, { team }) =>
+      set((state) => join(state, { actorId, connectedPlayerIds: players.map((player) => player.id), team })),
+    start: (ctx) => set((state) => start(state, ctx.players.map((player) => player.id))),
+    sync: (_ctx, { connectedPlayerIds }) => set({ connectedPlayerIds }),
+  },
+}));
+`);
+  });
+
   it("removes the game's mute button with the props that only fed it, and stops where its preference feeds the game's own sound", async () => {
     const host = `import { MusicPlaylist, useHostAudioMutePreference } from "@air-jam/sdk";
 import { HostMuteButton } from "@air-jam/sdk/ui";

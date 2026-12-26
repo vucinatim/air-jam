@@ -79,7 +79,7 @@ describe("host join urls", () => {
       .mockImplementation(() => environment);
     const declaration = { stores: [] };
     const { result, rerender, unmount } = renderHook(
-      () => useHostRuntimeApi({}, "test host", declaration),
+      () => useHostRuntimeApi({}, "test host", declaration, true),
       {
         wrapper: ({ children }: { children: ReactNode }) =>
           createElement(

@@ -126,6 +126,7 @@ async function openRoom(
     setDevLogContext: () => {},
     seed: () => seed,
     now: () => nowMs,
+    date: () => nowMs,
   };
   const store = createConnectionStore();
   // The game's own SDK builds its host, so its stores and host share one runtime.

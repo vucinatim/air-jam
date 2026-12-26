@@ -15,9 +15,12 @@ import {
   reduceReturnToLobby,
   reduceSelectCharacter,
   reduceStartMatch,
-  reduceSyncConnectedPlayers,
+  reduceSyncPlayers,
 } from "./space-store-state";
 import type { SpaceGameState } from "./types";
+
+const idsOf = (players: readonly { id: string }[]) =>
+  players.map((player) => player.id);
 
 const hostOnly = (role: AirJamActionContext["role"]): boolean =>
   role === "host";
@@ -26,35 +29,35 @@ export const spaceStore = createAirJamStore<SpaceGameState>((set) => ({
   ...createInitialSpaceGameState(),
 
   actions: {
-    syncConnectedPlayers: ({ role, settings }, { connectedPlayerIds }) =>
+    syncPlayers: ({ role, settings }, { playerIds }) =>
       set((state) => {
         if (!hostOnly(role)) {
           return state;
         }
 
         return {
-          ...reduceSyncConnectedPlayers(state, connectedPlayerIds),
+          ...reduceSyncPlayers(state, playerIds),
           gameDurationMs: settings.gameDurationMs,
           taskDurationMs: settings.taskDurationMs,
         };
       }),
 
-    startMatch: ({ connectedPlayerIds, settings }) =>
+    startMatch: ({ players, now, settings }) =>
       set((state) => ({
-        ...reduceStartMatch(state, connectedPlayerIds),
+        ...reduceStartMatch(state, players, now),
         gameDurationMs: settings.gameDurationMs,
         taskDurationMs: settings.taskDurationMs,
       })),
 
-    restartMatch: ({ connectedPlayerIds, settings }) =>
+    restartMatch: ({ players, now, settings }) =>
       set((state) => ({
-        ...reduceRestartMatch(state, connectedPlayerIds),
+        ...reduceRestartMatch(state, idsOf(players), now),
         gameDurationMs: settings.gameDurationMs,
         taskDurationMs: settings.taskDurationMs,
       })),
 
-    returnToLobby: ({ connectedPlayerIds }) =>
-      set((state) => reduceReturnToLobby(state, connectedPlayerIds)),
+    returnToLobby: ({ players }) =>
+      set((state) => reduceReturnToLobby(state, idsOf(players))),
 
     finishMatch: ({ role }) =>
       set((state) => {
@@ -65,14 +68,9 @@ export const spaceStore = createAirJamStore<SpaceGameState>((set) => ({
         return reduceFinishMatch(state);
       }),
 
-    selectCharacter: ({ actorId, connectedPlayerIds }, { playerId }) =>
+    selectCharacter: ({ actorId, players }, { playerId }) =>
       set((state) => {
-        return reduceSelectCharacter(
-          state,
-          actorId,
-          connectedPlayerIds,
-          playerId,
-        );
+        return reduceSelectCharacter(state, actorId, idsOf(players), playerId);
       }),
 
     completeTask: ({ role }, { playerId, reward }) =>

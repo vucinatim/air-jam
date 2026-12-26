@@ -70,11 +70,11 @@ export const codeReviewSimulation = defineAirJamSimulation<
       botCounts,
     );
     const playerIds = context.players.map((player) => player.id);
-    const roster = playerIds.join("\u0000");
+    const roster = [matchPhase, ...playerIds].join("\u0000");
     if (roster !== sim.roster) {
       sim.roster = roster;
-      void gameStore.actions.syncConnectedPlayers({
-        connectedPlayerIds: playerIds,
+      void gameStore.actions.syncPlayers({
+        playerIds,
       });
     }
     if (matchPhase !== sim.matchPhase) {

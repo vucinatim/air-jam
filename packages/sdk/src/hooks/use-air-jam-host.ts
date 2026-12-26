@@ -117,6 +117,8 @@ export interface AirJamHostApi {
   mode: RunMode;
   /** Current runtime pause/play state */
   runtimeState: RuntimeState;
+  /** The pause is the SDK's own, for a match nobody was at; it says so itself, so a game's pause screen stays away. */
+  awaitsPeople: boolean;
   /** Controller orientation published by the authoritative game runtime. */
   controllerOrientation: ControllerOrientation;
   /** The phase the game declares with `useHostMatchPhase`; null while it declares none. */
@@ -190,6 +192,8 @@ export interface AirJamHostState {
   queuePosition: number | null;
   mode: RunMode;
   runtimeState: RuntimeState;
+  /** The pause is the SDK's own, for a match nobody was at; it says so itself, so a game's pause screen stays away. */
+  awaitsPeople: boolean;
   controllerOrientation: ControllerOrientation;
   matchPhase: StandardMatchPhase | null;
 }
@@ -224,6 +228,7 @@ const toHostState = (state: AirJamConnectionState): AirJamHostState => ({
   queuePosition: state.queuePosition,
   mode: state.mode,
   runtimeState: state.runtimeState,
+  awaitsPeople: state.awaitsPeople,
   controllerOrientation: state.controllerOrientation,
   matchPhase: state.matchPhase,
 });

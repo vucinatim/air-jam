@@ -118,11 +118,17 @@ step: (sim, { input, players }) => {
 
 #### When a phone drops
 
-A phone that loses its connection keeps its seat while the room waits for it
-to come back (two minutes by default). The game hears at once: the player stays
-in `players` with `connected: false`, and becomes connected again when the
-phone is back. The simulation step also gets `reconnectingPlayerIds`, so each
-game decides whether to wait, let a bot cover or carry on:
+A phone that loses its connection, or is locked, keeps its place while the room
+waits for it to come back (two minutes by default). The game hears at once: the
+player stays in `players` with `connected: false`, and becomes connected again
+when the phone is back.
+
+Ben's phone locks for a minute, or he takes a call. What does your game do to
+him, and to everybody else? If you decide nothing, it plays on without him: his
+ship drifts, his turn never ends, or his team lets every word through because
+nobody is there to catch one. A fast duel may hold still for him, a quiz may
+stop expecting his answer, and a race may let a bot drive. The simulation step
+gets `reconnectingPlayerIds` for whichever you choose:
 
 ```ts
 step: (sim, { players, reconnectingPlayerIds }) => {
@@ -133,6 +139,70 @@ step: (sim, { players, reconnectingPlayerIds }) => {
 
 Outside the simulation, `getReconnectingPlayerIds(players)` from
 `@air-jam/sdk/core` gives the same list from `useAirJamHost()` state.
+
+After the two minutes the place goes free, `onPlayerLeave` runs and somebody
+else can sit down. The room still knows whose place it was: the same phone gets
+its `playerId` back, and its private entry, for as long as the room lives and
+has a free chair. So keep what somebody earned until the match ends, and walking
+back in simply works. Keep their name beside it: `players` holds only those with
+a place, and the final score still has to say who won the second round. Somebody
+who left on purpose, or was removed, comes back as a new player.
+
+Somebody who takes an old place back and does nothing is not waited for: the
+place goes free as soon as that phone drops again. Doing something is an action
+or a moved control, and a tilted phone counts as a moved control, because the
+room cannot tell a hand from a pocket.
+
+#### One room, one run
+
+A run of your game lives exactly as long as its room.
+
+- **The screen comes back to its room** (a reload, a closed lid, a lost
+  network): the run goes on. The stores, the game time, the pause, the settings
+  and everybody's place are as they were, and nobody is announced as joining
+  again. Whoever left meanwhile is reported as leaving. The room waits ten
+  minutes for its screen, and nobody loses a place while it waits.
+- **The room is a new one**: the old run is over. Every store is back at its
+  declared state, the simulation is created anew, game time starts at zero and
+  the host's components mount afresh. Whoever scans first starts from nothing.
+
+You write nothing for either. It works when three things are true:
+
+1. **What must survive a reload is in a store**: the phase, scores, teams, whose
+   turn it is. A simulation is created again after a reload, so ball positions
+   and particles start over, and so would a score or a countdown kept only
+   there. Store when a countdown began, and work out what is left.
+2. **Times are game time.** Store `ctx.now` (or a step's `now`), never
+   `Date.now()`; it goes on where it stopped, so a deadline in a store still
+   means the same moment. With or without a simulation, it stands still while
+   the game is paused or its screen away.
+3. **`create` reads the stores.** After a reload they already hold the match
+   under way and `now` is its game time: begin from them, not from the lobby.
+
+```ts
+create: ({ now }) => {
+  const { phase, roundStartedAt } = gameStore.getState();
+  return { roundMs: phase === "playing" ? now - roundStartedAt : 0 };
+},
+```
+
+Keep nothing about a match in module variables: they outlive the run.
+
+#### When nobody is there
+
+Two seconds after the screen loses its room, people are told and game time
+stands still. When the screen is back and a match was under way, the match
+waits, paused, for somebody to go on. It waits the same way after the screen's
+computer slept or its tab was hidden for five seconds, and once every phone in
+the match has dropped.
+
+The SDK says so on the screen and gives every phone a Continue button, in the
+Arcade too, so you draw nothing for it, and `useAirJamHost()` says
+`awaitsPeople: true`, as `useAirJamController()` does on the phone, so that a
+pause screen of your own can stay away. A moved
+control, an action, or a key or touch at the screen goes on as well. A match
+that only agents play never waits. Tell the SDK when a match is under way with `useHostMatchPhase`: a lobby
+never waits, and its game time is not saved every second as a match's is.
 
 ### 4. Game Exit
 

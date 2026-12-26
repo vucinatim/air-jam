@@ -135,9 +135,21 @@ export function defineAirJamSettings<
   };
 }
 
+/** The values a game still accepts, of ones it was given or played with earlier. */
+export const acceptedSettings = (
+  declaration: AirJamSettings,
+  values: SettingsValues,
+): SettingsValues =>
+  Object.fromEntries(
+    Object.entries(values).filter(
+      ([name, value]) =>
+        Object.hasOwn(declaration, name) &&
+        isValidSettingValue(declaration[name], value),
+    ),
+  );
+
 /** One host owns these values. Every successful patch replaces one immutable snapshot. */
 export class HostSettings {
-  readonly initial: SettingsValues;
   private snapshot: { values: SettingsValues; revision: number };
   private readonly listeners = new Set<() => void>();
 
@@ -146,7 +158,7 @@ export class HostSettings {
     initial: SettingsValues = {},
   ) {
     this.validate(initial, false);
-    this.initial = Object.freeze({
+    const values = Object.freeze({
       ...Object.fromEntries(
         Object.entries(declaration).map(([name, definition]) => [
           name,
@@ -155,10 +167,16 @@ export class HostSettings {
       ),
       ...initial,
     });
-    this.snapshot = Object.freeze({ values: this.initial, revision: 0 });
+    this.snapshot = Object.freeze({ values, revision: 0 });
   }
 
   readonly read = () => this.snapshot;
+
+  /** Takes back the values a run was played with, as far as the game still accepts them. */
+  restore(values: SettingsValues): void {
+    this.replace(acceptedSettings(this.declaration, values));
+  }
+
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -176,9 +194,16 @@ export class HostSettings {
         "AJ_SETTING_STALE: Read the current settings revision before updating.",
       );
     this.validate(patch, true);
+    return this.replace(patch, accepted);
+  }
+
+  private replace(
+    patch: SettingsValues,
+    accepted: (revision: number) => void = () => {},
+  ) {
     this.snapshot = Object.freeze({
       values: Object.freeze({ ...this.snapshot.values, ...patch }),
-      revision: expectedRevision + 1,
+      revision: this.snapshot.revision + 1,
     });
     accepted(this.snapshot.revision);
     for (const listener of this.listeners) listener();
