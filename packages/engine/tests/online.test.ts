@@ -365,6 +365,60 @@ describe("an online match", () => {
     expect(told()[1]).toEqual([1]);
   });
 
+  it("stands still for good once the keys are let go on a line that fills up, and answers the next ones", () => {
+    let held: ReturnType<Bot> = {};
+    const match = pretendMatch(ballArena, {
+      bots: [() => held, still],
+      network: networkProfiles.good,
+      seed: 4,
+    });
+    const { world: drawn } = match.clients.get(1)!;
+    /** Where the player's fighter stands: in the match, and on their own screen. */
+    const places = () =>
+      [match.authority.match.world, drawn].map((world) => {
+        const { body } = world
+          .each(Body, Fighter)
+          .find(({ owner }) => owner === 1)!;
+        return { x: body.position.x, y: body.position.y };
+      });
+    match.play(1);
+    const start = places();
+
+    for (let waitMs = 0; waitMs < 1400; waitMs += 50) {
+      const x = Math.floor(waitMs / 350) % 2 ? 1 : -1;
+      held = { move: { x, y: 0 }, aim: { x, y: 0 }, dash: waitMs > 700 };
+      match.upload = {
+        ...networkProfiles.good,
+        busy: { waitMs, bytesPerSecond: 60_000 },
+      };
+      match.play(0.1);
+      if (waitMs === 300)
+        places().forEach(({ x }, side) =>
+          expect(start[side].x - x).toBeGreaterThan(2),
+        );
+    }
+    held = {};
+    match.play(1);
+    match.upload = null;
+    match.play(1);
+    const rest = places();
+    for (let passed = 0; passed < 4000; passed += 50) {
+      match.play(0.05);
+      places().forEach(({ x, y }, side) =>
+        expect(Math.hypot(x - rest[side].x, y - rest[side].y)).toBeLessThan(
+          0.1,
+        ),
+      );
+    }
+
+    const way = rest[0].x > 0 ? -1 : 1;
+    held = { move: { x: way, y: 0 } };
+    match.play(0.5);
+    places().forEach(({ x }, side) =>
+      expect((x - rest[side].x) * way).toBeGreaterThan(2),
+    );
+  });
+
   it("does not take its own page standing still for a slow line", () => {
     const match = pretendMatch(ballArena, {
       bots: [ballChaser(), ballChaser()],
