@@ -175,10 +175,12 @@ You write nothing for either. It works when three things are true:
 
 1. **What must survive a reload is in a store**: the phase, scores, teams, whose
    turn it is. A simulation is created again after a reload, so ball positions
-   and particles start over, and so would a score kept only there.
+   and particles start over, and so would a score or a countdown kept only
+   there. Store when a countdown began, and work out what is left.
 2. **Times are game time.** Store `ctx.now` (or a step's `now`), never
    `Date.now()`; it goes on where it stopped, so a deadline in a store still
-   means the same moment.
+   means the same moment. With or without a simulation, it stands still while
+   the game is paused or its screen away.
 3. **`create` reads the stores.** After a reload they already hold the match
    under way and `now` is its game time: begin from them, not from the lobby.
 

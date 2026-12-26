@@ -32,6 +32,7 @@ export const createInitialMatchState = (): MatchStateSnapshot => ({
   teamAssignments: {},
   matchSummary: null,
   countdownSeconds: null,
+  countdownStartedAtMs: null,
   matchStartedAtMs: null,
   scores: createEmptyTeamCounts(),
 });
@@ -294,6 +295,7 @@ export const reduceStartMatch = (
   state: MatchStateSnapshot,
   { playerIds = [] }: MatchActionContext,
   countdownDurationMs: number,
+  nowMs: number,
 ): MatchStateSnapshot => {
   if (state.matchPhase !== "lobby") {
     return state;
@@ -336,6 +338,7 @@ export const reduceStartMatch = (
     botCounts: normalizedBotCounts,
     matchSummary: null,
     countdownSeconds: countdownDurationMs / 1000,
+    countdownStartedAtMs: nowMs,
     matchStartedAtMs: null,
   };
 };
@@ -360,6 +363,7 @@ export const reduceFinishCountdown = (
     ...state,
     matchPhase: "playing",
     countdownSeconds: null,
+    countdownStartedAtMs: null,
     matchStartedAtMs: nowMs,
   };
 };
@@ -367,6 +371,7 @@ export const reduceFinishCountdown = (
 export const reduceRestartMatch = (
   state: MatchStateSnapshot,
   countdownDurationMs: number,
+  nowMs: number,
 ): MatchStateSnapshot => {
   if (state.matchPhase !== "ended") {
     return state;
@@ -377,6 +382,7 @@ export const reduceRestartMatch = (
     matchPhase: "countdown",
     matchSummary: null,
     countdownSeconds: countdownDurationMs / 1000,
+    countdownStartedAtMs: nowMs,
     matchStartedAtMs: null,
   };
 };
@@ -388,6 +394,7 @@ export const reduceReturnToLobby = (
     ...state,
     matchPhase: "lobby",
     countdownSeconds: null,
+    countdownStartedAtMs: null,
     matchSummary: null,
     matchStartedAtMs: null,
   };
@@ -424,6 +431,7 @@ export const reduceEndMatch = (
     ...state,
     matchPhase: "ended",
     countdownSeconds: null,
+    countdownStartedAtMs: null,
     matchStartedAtMs: null,
     matchSummary,
   };

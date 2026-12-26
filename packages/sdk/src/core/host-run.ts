@@ -9,6 +9,7 @@ import {
 } from "./input-log";
 import type { SettingsValues } from "./settings";
 import {
+  MAX_FRAME_DELTA_MS,
   SimulationClock,
   type AirJamSimulation,
   type SimulationRoom,
@@ -31,8 +32,49 @@ export interface HostRunOptions {
   readonly simulated: boolean;
   /** Where the page that had this run before left it. */
   readonly start?: AirJamInputLogStart & { readonly timeMs: number };
-  /** The host's clock, for a game without a simulation. */
+  /** The host's clock. */
   readonly now: () => number;
+  /** Whether the host draws frames; without them its owner moves the clock in jumps. */
+  readonly drawn: boolean;
+  /** Whether game time passes now. */
+  readonly playing: () => boolean;
+}
+
+/** Game time without a simulation: what passes on the host's clock while the game plays and draws. */
+class PlayClock {
+  private readAt: number;
+  private wasPlaying: boolean;
+  /** Game time that may still pass before the next frame. */
+  private leftMs = 0;
+
+  constructor(
+    private readonly options: Pick<HostRunOptions, "now" | "drawn" | "playing">,
+    private playedMs: number,
+  ) {
+    this.readAt = options.now();
+    this.wasPlaying = options.playing();
+    this.frame();
+  }
+
+  frame(): void {
+    this.read();
+    this.leftMs = this.options.drawn
+      ? MAX_FRAME_DELTA_MS
+      : Number.POSITIVE_INFINITY;
+  }
+
+  /** Read at every change of whether the game plays, so each stretch counts as it was. */
+  read(): number {
+    const now = this.options.now();
+    if (this.wasPlaying) {
+      const passedMs = Math.min(now - this.readAt, this.leftMs);
+      this.playedMs += passedMs;
+      this.leftMs -= passedMs;
+    }
+    this.readAt = now;
+    this.wasPlaying = this.options.playing();
+    return this.playedMs;
+  }
 }
 
 /**
@@ -48,12 +90,14 @@ export class HostRun {
   private simulation: HostSimulation | null = null;
   private current: HostClock | null = null;
   private stepAt = 0;
-  private readonly beganAt: number;
+  private readonly playClock: PlayClock | null;
 
   constructor(private readonly options: HostRunOptions) {
-    this.beganAt = options.now();
     this.recorder = options.simulated ? new InputRecorder(options.start) : null;
     this.timeline = options.simulated ? new HostTimeline(Date.now()) : null;
+    this.playClock = options.simulated
+      ? null
+      : new PlayClock(options, options.start?.timeMs ?? 0);
   }
 
   /** The run's clock; null while its simulation loads, or when the game declares none. */
@@ -63,9 +107,12 @@ export class HostRun {
 
   /** Game time in milliseconds since the run began, on whichever page it was played. */
   get timeMs(): number {
-    const { simulated, start, now } = this.options;
-    if (simulated) return this.current?.timeMs ?? start?.timeMs ?? 0;
-    return (start?.timeMs ?? 0) + now() - this.beganAt;
+    return (
+      this.playClock?.read() ??
+      this.current?.timeMs ??
+      this.options.start?.timeMs ??
+      0
+    );
   }
 
   /** Whether the input log has reached its time or entry limit. */
@@ -76,7 +123,10 @@ export class HostRun {
   /** Creates the game's simulation for this run. */
   simulate(
     simulation: HostSimulation,
-    room: Omit<SimulationRoom<unknown, SettingsValues>, "beginStep"> & {
+    room: Omit<
+      SimulationRoom<unknown, SettingsValues>,
+      "beginStep" | "playing"
+    > & {
       /** The controls that changed since the last step. */
       sample(): readonly { controllerId: string; input: unknown }[];
       stepping(tick: number): void;
@@ -88,6 +138,7 @@ export class HostRun {
       simulation,
       {
         ...room,
+        playing: this.options.playing,
         beginStep: (tick) => {
           this.stepAt = Date.now();
           room.stepping(tick);
@@ -114,9 +165,12 @@ export class HostRun {
     );
   }
 
-  /** Notes how the picture keeps up; called once per display frame. */
-  frame(): void {
-    if (this.current) this.timeline?.frame(Date.now(), this.current.pace);
+  /** Moves the run on by one display frame, and notes how the picture keeps up. */
+  frame(now: number): void {
+    this.playClock?.frame();
+    if (!this.current) return;
+    this.current.frame(now);
+    this.timeline?.frame(Date.now(), this.current.pace);
   }
 
   /** Wall time belongs only to entries the bounded recorder actually accepted. */

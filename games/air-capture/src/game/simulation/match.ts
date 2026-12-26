@@ -198,25 +198,29 @@ export const followMatchPhase = (
     startRound(sim, random);
     emit({ type: "match-started" });
   }
-  sim.countdownStartedAt = matchPhase === "countdown" ? sim.time : null;
   sim.matchPhase = matchPhase;
 };
 
 /** Ends the countdown on game time and the match when a team reaches the target. */
-export const decideMatch = (sim: AirCaptureSim, emit: Emit): void => {
-  if (sim.countdownStartedAt !== null) {
-    const countdownEndsAt =
-      sim.countdownStartedAt + sim.settings.matchCountdownDurationMs / 1000;
-    if (sim.time >= countdownEndsAt) {
-      sim.countdownStartedAt = null;
-      void prototypeMatchStore.actions.finishCountdown();
-    } else
+export const decideMatch = (
+  sim: AirCaptureSim,
+  nowMs: number,
+  emit: Emit,
+): void => {
+  const { matchPhase, pointsToWin, countdownStartedAtMs } =
+    prototypeMatchStore.getState();
+  if (matchPhase === "countdown") {
+    const remainingMs =
+      (countdownStartedAtMs ?? nowMs) +
+      sim.settings.matchCountdownDurationMs -
+      nowMs;
+    if (remainingMs <= 0) void prototypeMatchStore.actions.finishCountdown();
+    else
       void prototypeMatchStore.actions.setCountdownSeconds({
-        seconds: Math.ceil(countdownEndsAt - sim.time),
+        seconds: Math.ceil(remainingMs / 1000),
       });
     return;
   }
-  const { matchPhase, pointsToWin } = prototypeMatchStore.getState();
   if (matchPhase !== "playing") return;
   const winner = TEAM_IDS.find(
     (teamId) => sim.ctf.scores[teamId] >= pointsToWin,

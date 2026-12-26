@@ -123,8 +123,6 @@ export const airCaptureSimulation = defineAirJamSimulation<
     jumpPadCooldownUntil: new Map(),
     roundId: 0,
     matchPhase: prototypeMatchStore.getState().matchPhase,
-    countdownStartedAt:
-      prototypeMatchStore.getState().matchPhase === "countdown" ? 0 : null,
     roster: "",
     nextEntityId: 0,
   }),
@@ -157,7 +155,7 @@ export const airCaptureSimulation = defineAirJamSimulation<
     stepRockets(sim, delta, context.emit);
     stepArena(sim, context.random, context.emit);
     resolveDeathsAndRespawns(sim, context.emit);
-    decideMatch(sim, context.emit);
+    decideMatch(sim, context.now, context.emit);
   },
   // The arena lives in the simulation; agents read the same snapshot bots fly by.
   observe: (sim) => ({ ...readArena(sim), scores: { ...sim.ctf.scores } }),

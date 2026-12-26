@@ -127,7 +127,8 @@ export interface SimulationRoom<TInput, TSettings> {
   playing: () => boolean;
 }
 
-const MAX_FRAME_DELTA_MS = 250;
+/** Game time one drawn frame can hold; a longer gap was a stall or a nap. */
+export const MAX_FRAME_DELTA_MS = 250;
 const MAX_STEPS_PER_FRAME = 5;
 
 /**

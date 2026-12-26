@@ -66,5 +66,12 @@ export const pongStore = createAirJamStore<PongState>((set) => ({
       set((state) =>
         role === "host" ? reduceScorePoint(state, team, now) : state,
       ),
+
+    callServe: ({ role, now }) =>
+      set((state) =>
+        role === "host" && state.matchPhase === "playing"
+          ? { serveCalledAtMs: now }
+          : state,
+      ),
   },
 }));

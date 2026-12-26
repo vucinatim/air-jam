@@ -29,6 +29,7 @@ interface PrototypeMatchState {
   teamAssignments: Record<string, TeamAssignment>;
   matchSummary: MatchSummary | null;
   countdownSeconds: number | null;
+  countdownStartedAtMs: number | null;
   matchStartedAtMs: number | null;
   scores: Record<TeamId, number>;
 
@@ -109,12 +110,13 @@ export const prototypeMatchStore = createAirJamStore<PrototypeMatchState>(
           reduceSetPointsToWin(state as MatchStateSnapshot, { pointsToWin }),
         ),
 
-      startMatch: ({ players, settings }) =>
+      startMatch: ({ players, settings, now }) =>
         set((state) =>
           reduceStartMatch(
             state as MatchStateSnapshot,
             { playerIds: idsOf(players) },
             settings.matchCountdownDurationMs,
+            now,
           ),
         ),
 
@@ -131,11 +133,12 @@ export const prototypeMatchStore = createAirJamStore<PrototypeMatchState>(
       finishCountdown: ({ now }) =>
         set((state) => reduceFinishCountdown(state as MatchStateSnapshot, now)),
 
-      restartMatch: ({ settings }) =>
+      restartMatch: ({ settings, now }) =>
         set((state) =>
           reduceRestartMatch(
             state as MatchStateSnapshot,
             settings.matchCountdownDurationMs,
+            now,
           ),
         ),
 

@@ -325,7 +325,7 @@ export class HostRuntime {
 
   /**
    * Game time in milliseconds since the run began: the steps taken when the
-   * game declares a simulation, else the time that passed.
+   * game declares a simulation, else the time it played.
    */
   readonly now = (): number => this.run?.timeMs ?? 0;
 
@@ -665,6 +665,9 @@ export class HostRuntime {
       settings: this.settings.read().values,
       simulated: this.declaresSimulation,
       now: this.environment.now,
+      drawn: this.environment.frames !== undefined,
+      playing: () =>
+        this.store.getState().runtimeState === "playing" && !this.peopleTold,
       ...(held
         ? {
             start: {
@@ -688,22 +691,21 @@ export class HostRuntime {
     if (!simulation) return;
     run.simulate(simulation, {
       sample: () => this.input?.sample() ?? [],
-      stepping: () => {
-        const { players } = this.store.getState();
-        if (
-          run.timeMs - this.runSavedAt >= RUN_SAVED_EVERY_MS &&
-          players.some((player) => player.connected)
-        )
-          this.publishPresentation();
-      },
+      stepping: () => this.saveRunWhenDue(run),
       input: (controllerId) => this.input?.read(controllerId) ?? {},
       players: () => this.store.getState().players,
       reconnectingPlayerIds: () =>
         getReconnectingPlayerIds(this.store.getState().players),
       settings: () => this.settings.read().values,
-      playing: () =>
-        this.store.getState().runtimeState === "playing" && !this.peopleTold,
     });
+  }
+
+  private saveRunWhenDue(run: HostRun): void {
+    if (
+      run.timeMs - this.runSavedAt >= RUN_SAVED_EVERY_MS &&
+      this.store.getState().players.some((player) => player.connected)
+    )
+      this.publishPresentation();
   }
 
   /** The screen has been away long enough that everybody was told. */
@@ -1083,15 +1085,16 @@ export class HostRuntime {
     const run = this.run;
     const clock = run?.clock;
     const frames = this.environment.frames;
-    if (!run || !clock || !frames || !this.running) return () => {};
-    clock.rest();
-    const tracked = trackHostSimulation(clock.pace);
+    const loading = this.declaresSimulation && !clock;
+    if (!run || loading || !frames || !this.running) return () => {};
+    clock?.rest();
+    const tracked = clock ? trackHostSimulation(clock.pace) : null;
     const stop = frames((now) => {
       if (run.fault) return;
       this.noteDrawn();
       try {
-        clock.frame(now);
-        run.frame();
+        run.frame(now);
+        this.saveRunWhenDue(run);
       } catch (error) {
         const fault = hostRuntimeFault(error);
         run.fault = fault;
@@ -1107,7 +1110,7 @@ export class HostRuntime {
     });
     return () => {
       stop();
-      tracked.release();
+      tracked?.release();
     };
   }
 

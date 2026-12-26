@@ -83,6 +83,7 @@ describe("pong store state transitions", () => {
       matchPhase: "playing",
       matchSummary: null,
       matchStartedAtMs: 42_000,
+      serveCalledAtMs: 42_000,
       teamAssignments: {
         hostA: { team: "team1", position: "front" },
         hostB: { team: "team2", position: "front" },

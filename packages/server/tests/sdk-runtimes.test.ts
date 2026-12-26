@@ -769,6 +769,95 @@ describe("a run of a game", () => {
     expect(evening.joined).toEqual(["p1", "p2"]);
   });
 
+  it("keeps the clock of a game without a simulation through a pause, an outage, a nap and a reload", async () => {
+    const { clock, network, links, host, phone } = openRooms();
+    const round = createAirJamStore<{
+      endsAt: number;
+      actions: {
+        start: (ctx: AirJamActionContext, _payload: undefined) => void;
+      };
+    }>((set) => ({
+      endsAt: 0,
+      actions: { start: ({ now }) => set({ endsAt: now + 60_000 }) },
+    }));
+    let asleep = false;
+    const frames: AirJamHostEnvironment["frames"] = (onFrame) => {
+      let stop = () => {};
+      const next = () => {
+        stop = clock.at(clock.now() + 50, () => {
+          next();
+          if (!asleep) onFrame(clock.now());
+        });
+      };
+      next();
+      return () => stop();
+    };
+    const open = () => {
+      const runtime = new HostRuntime({
+        config,
+        store: createConnectionStore(),
+        environment: { ...host(), frames },
+        stores: [round],
+      });
+      return { runtime, stop: runtime.start() };
+    };
+    const { runtime, stop } = open();
+    await clock.advance();
+    const link = links.at(-1);
+    const code = runtime.roomId ?? "";
+    const ana = new ControllerRuntime(
+      { store: createConnectionStore(), environment: phone(code), stores: [] },
+      {},
+    );
+    const stopAna = ana.start();
+    await clock.advance();
+    await round.actions.start();
+    runtime.store.getState().setMatchPhase("playing");
+    const left = (screen = runtime) =>
+      Math.round((round.getState().endsAt - screen.now()) / 1_000);
+    await clock.advance(10_000);
+    expect(left()).toBe(50);
+
+    runtime.pauseRuntime();
+    await clock.advance(30_000);
+    runtime.resumeRuntime();
+    expect(left()).toBe(50);
+
+    // People are told after two seconds, and the match then waits for them.
+    network.down = true;
+    link?.break();
+    await clock.advance(20_000);
+    expect(left()).toBe(48);
+    network.down = false;
+    await clock.advance(6_000);
+    expect(runtime.store.getState().runtimeState).toBe("paused");
+    runtime.resumeRuntime();
+
+    // The link outlives this nap, and reading the time must not move it.
+    asleep = true;
+    await clock.advance(4_000);
+    runtime.now();
+    await clock.advance(4_000);
+    expect(left()).toBe(48);
+    asleep = false;
+    await clock.advance(100);
+    expect(runtime.store.getState().runtimeState).toBe("paused");
+    runtime.resumeRuntime();
+
+    // Nothing but time changes before the screen reloads.
+    await clock.advance(18_000);
+    expect(left()).toBe(30);
+    stop();
+    round.reset();
+    const again = open();
+    await clock.advance(100);
+    expect(again.runtime.roomId).toBe(code);
+    expect(left(again.runtime)).toBeLessThanOrEqual(31);
+    expect(left(again.runtime)).toBeGreaterThanOrEqual(29);
+    again.stop();
+    stopAna();
+  });
+
   it("stands still once people are told the screen is away, and a match then waits for somebody", async () => {
     const evening = openEvening();
     const { clock } = evening;

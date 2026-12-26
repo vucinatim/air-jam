@@ -487,6 +487,19 @@ describe("room core", () => {
       expect(back(3)).toEqual({});
     });
 
+    it("keeps a phone's claim however many agents have come and gone", () => {
+      const room = ready(1);
+      room.disconnect("c1", 0);
+      const now = 3 * MINUTE;
+      for (let agent = 100; agent < 170; agent += 1) {
+        const hello = phoneHello(key(agent), { kind: "agent" });
+        room.connect(`a${agent}`, "phone", hello, now);
+        room.disconnect(`a${agent}`, now);
+      }
+      const back = phoneHello(key(1), { instance: "r1" });
+      expect(closes(room.connect("back", "phone", back, now))).toEqual({});
+    });
+
     it("holds a returned seat for two minutes only once its owner has done something", () => {
       const touched = new Uint8Array([1, 0, 0, 1]);
       const resting = new Uint8Array([1, 0, 0, 0]);

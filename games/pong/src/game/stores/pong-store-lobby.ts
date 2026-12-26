@@ -180,6 +180,7 @@ export const reduceStartMatch = (
     matchPhase: "playing",
     matchSummary: null,
     matchStartedAtMs: nowMs,
+    serveCalledAtMs: nowMs,
     teamAssignments,
   };
 };

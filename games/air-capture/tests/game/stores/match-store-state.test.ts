@@ -172,11 +172,13 @@ describe("air-capture match store state", () => {
         playerIds: ["p1"],
       },
       4500,
+      20_000,
     );
 
     expect(result).toMatchObject({
       matchPhase: "countdown",
       countdownSeconds: 4.5,
+      countdownStartedAtMs: 20_000,
       matchStartedAtMs: null,
       botCounts: {
         solaris: 0,
@@ -263,6 +265,7 @@ describe("air-capture match store state", () => {
       teamAssignments: {},
       matchSummary: null,
       countdownSeconds: null,
+      countdownStartedAtMs: null,
       matchStartedAtMs: null,
       scores: { solaris: 0, nebulon: 0 },
     });

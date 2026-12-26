@@ -28,6 +28,7 @@ const fixture = vi.hoisted(() => ({
     botCounts: { solaris: 0, nebulon: 1 },
     teamAssignments: {} as Record<string, { teamId: "solaris" | "nebulon" }>,
     scores: { solaris: 0, nebulon: 0 },
+    countdownStartedAtMs: null as number | null,
   },
   actions: {
     syncPlayers: vi.fn(),
@@ -52,22 +53,24 @@ const idle: GameLoopInput = {
   ability: false,
 };
 
-const createMatch = (seed = 7) => {
+const createMatch = (seed = 7, startTick = 0) => {
+  let tick = startTick;
   let currentSettings = { ...settings };
   const random = createSeededRandom(seed);
   const sim = airCaptureSimulation.create({
     random,
     settings: currentSettings,
-    now: 0,
+    now: tick * airCaptureSimulation.stepMs,
   });
   const events: AirCaptureEvent[] = [];
   let input: GameLoopInput = idle;
   const step = (count = 1) => {
-    for (let index = 0; index < count; index += 1)
+    for (let index = 0; index < count; index += 1) {
+      tick += 1;
       airCaptureSimulation.step(sim, {
         settings: currentSettings,
-        tick: index,
-        now: index * airCaptureSimulation.stepMs,
+        tick,
+        now: tick * airCaptureSimulation.stepMs,
         stepMs: airCaptureSimulation.stepMs,
         dtSeconds: airCaptureSimulation.stepMs / 1000,
         random,
@@ -75,11 +78,18 @@ const createMatch = (seed = 7) => {
         players: [{ id: HUMAN, label: "One", color: "#ffffff" }],
         emit: (event) => events.push(event),
       });
+    }
+  };
+  const startCountdown = () => {
+    fixture.state.matchPhase = "countdown";
+    fixture.state.countdownStartedAtMs = tick * airCaptureSimulation.stepMs;
   };
   return {
     sim,
     events,
     step,
+    startCountdown,
+    ticks: () => tick,
     updateSettings: (patch: Partial<AirCaptureSettings>) => {
       currentSettings = { ...currentSettings, ...patch };
     },
@@ -144,9 +154,9 @@ describe("Air Capture simulation", () => {
   });
 
   it("ends the countdown after three seconds of game time", () => {
-    const { step } = createMatch();
+    const { step, startCountdown } = createMatch();
     step();
-    fixture.state.matchPhase = "countdown";
+    startCountdown();
     step(170);
     expect(fixture.actions.finishCountdown).not.toHaveBeenCalled();
     step(20);
@@ -154,9 +164,9 @@ describe("Air Capture simulation", () => {
   });
 
   it("applies a live countdown duration change to an active countdown", () => {
-    const { step, updateSettings } = createMatch();
+    const { step, startCountdown, updateSettings } = createMatch();
     step();
-    fixture.state.matchPhase = "countdown";
+    startCountdown();
     step(120);
     expect(fixture.actions.finishCountdown).not.toHaveBeenCalled();
     updateSettings({ matchCountdownDurationMs: 1500 });
@@ -198,15 +208,24 @@ describe("Air Capture simulation", () => {
     expect(events.some((event) => event.type === "impact")).toBe(true);
   });
 
-  it("goes on with its score, or its countdown, when the screen reloads", () => {
+  it("goes on with its countdown when the screen reloads", () => {
+    const first = createMatch();
+    first.step();
+    first.startCountdown();
+    first.step(120);
+    const reloaded = createMatch(7, first.ticks());
+    reloaded.step(50);
+    expect(fixture.actions.finishCountdown).not.toHaveBeenCalled();
+    reloaded.step(20);
+    expect(fixture.actions.finishCountdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on with its score when the screen reloads", () => {
     fixture.state.matchPhase = "playing";
     fixture.state.scores = { solaris: 2, nebulon: 1 };
     const { sim, step } = createMatch();
     step();
     expect(sim.ctf.scores).toEqual({ solaris: 2, nebulon: 1 });
-    fixture.state.matchPhase = "countdown";
-    createMatch().step(181);
-    expect(fixture.actions.finishCountdown).toHaveBeenCalled();
   });
 
   it("scores when a ship brings the enemy flag home, and ends the match at the target", () => {

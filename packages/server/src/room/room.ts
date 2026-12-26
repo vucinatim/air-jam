@@ -165,7 +165,7 @@ const MAXIMUM_WAITING_REQUESTS = 256;
 /** How long a room waits for the host it opened for; one that was here gets `hostGraceMs`. */
 const FIRST_HOST_WAIT_MS = 60_000;
 
-/** Dropped seats a room remembers; past it the one gone longest is forgotten. */
+/** Dropped people a room remembers; past it the one gone longest is forgotten. */
 const MAXIMUM_DROPPED_SEATS = 64;
 
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
@@ -1066,7 +1066,7 @@ export class Room {
     this.seats.delete(seat.id);
     this.seatsByKey.delete(seat.key);
     this.changedSeats.add(seat.id);
-    if (cause === "dropped") this.rememberSeat(seat);
+    if (cause === "dropped" && seat.kind !== "agent") this.rememberSeat(seat);
     const left = { type: "left", seat: seat.id } as const;
     this.toHost(left);
     this.toPhones(left);
