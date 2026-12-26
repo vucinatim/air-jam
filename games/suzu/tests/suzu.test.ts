@@ -3,6 +3,7 @@ import type { HeldControls } from "@air-jam/engine/input";
 import { Authority } from "@air-jam/engine/net/authority";
 import { Client } from "@air-jam/engine/net/client";
 import { playLocally } from "@air-jam/engine/play";
+import { MatchTable } from "@air-jam/engine/table";
 import { describe, expect, it } from "vitest";
 import { createBot } from "../src/game/bot";
 import { suzu } from "../src/game/game";
@@ -216,6 +217,22 @@ describe("Suzu", () => {
     pages[1].ready();
     expect(play(3)).toEqual(["fight", "fight"]);
     expect(seatAt(2)(3)).toEqual(["fight", "fight"]);
+  });
+
+  it("is a duel, so a third is turned away", () => {
+    const table = new MatchTable(suzu, {}, (numbers) => numbers.fill(7), 0);
+    const turnedAway = ["a", "b", "c"].map((key) => {
+      let reason = "";
+      const socket = {
+        send: () => {},
+        congested: () => false,
+        close: (_code: number, why: string) => (reason = why),
+      };
+      const greeting = { seat: key.repeat(32), name: key };
+      table.accept(socket, 0).receive(JSON.stringify(greeting), 0);
+      return reason;
+    });
+    expect(turnedAway).toEqual(["", "", "Every seat is taken."]);
   });
 
   it("gives whoever comes after somebody left the free side", () => {

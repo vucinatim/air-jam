@@ -26,12 +26,25 @@ const waitAsBefore = (covers: Practice["covers"]) => {
   covers.own = 1;
 };
 
+/**
+ * A tab open since before the engine kept the seats reloads into its own again,
+ * or its old self would hold that seat for a minute. Goes out with `patience`.
+ */
+const bringSeat = (room: string | null) => {
+  const before = `suzu-seat-${room}`;
+  const kept = sessionStorage.getItem(before);
+  if (!kept) return;
+  sessionStorage.setItem(`air-jam-seat-${room}`, kept);
+  sessionStorage.removeItem(before);
+};
+
 /** Sits down at the match the address asks for. */
 export const takeSeat = (): Seat => {
   const asked = new URLSearchParams(location.search);
   const seed = Date.now() >>> 0;
   const asBefore = asked.get("patience") === "old";
   if (asked.has("friend")) {
+    bringSeat(asked.get("friend"));
     const room = roomInAddress("friend");
     const session = joinMatch(suzu, room, { name: "Ringer" });
     if (asBefore) waitAsBefore(session.covers);

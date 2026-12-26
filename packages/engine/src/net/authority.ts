@@ -78,6 +78,9 @@ class Seat {
   /** Snapshots under way, by step. */
   flight = new Flight();
   lateMs = 0;
+  /** Whether the page has shown that it follows this very run. */
+  follows = false;
+
   constructor(public player: Player) {}
 }
 
@@ -244,6 +247,7 @@ export class Authority {
           const run = runMeant(message);
           if (!run || run === this.run) throw error;
           seat.heardAt = now;
+          seat.follows = false;
           return;
         }
         this.receive(seat, read, now);
@@ -344,8 +348,9 @@ export class Authority {
       this.seatsChanged = true;
     }
     this.takeCommands(seat, message);
+    seat.follows = message.run === this.run;
     // Steps counted in an earlier run would stand in the way of this one's.
-    if (message.run !== this.run) return;
+    if (!seat.follows) return;
     seat.lateMs = message.lateMs;
     // It could not follow, so it is told everything from the start.
     if (message.confirmed === 0 && seat.confirmed > 0)
@@ -499,9 +504,16 @@ export class Authority {
         slack: seat.slack,
         made: world.counterOf(id),
         answers: seat.answers,
-        happenings: this.happenings.filter(
-          ({ tick, to }) => tick > baseline && (to === null || to.includes(id)),
-        ),
+        // Nothing of the game's own goes to a page that may be of another
+        // version, or it could not read as far as being told so. To a new one
+        // these would be things that happened before it came.
+        happenings:
+          baseline === 0 && !seat.follows
+            ? []
+            : this.happenings.filter(
+                ({ tick, to }) =>
+                  tick > baseline && (to === null || to.includes(id)),
+              ),
       });
       writeSnapshot(writer, { world, knowledge }, before);
       seat.link.send(writer.finish());

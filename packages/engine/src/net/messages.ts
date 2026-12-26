@@ -271,11 +271,14 @@ export type AuthorityMessage =
       /** Stands where the world's difference begins. */
       readonly reader: ByteReader;
     }
-  | { readonly type: "broken"; readonly reason: string };
+  | { readonly type: "broken"; readonly reason: string }
+  /** Of another version of the game, so the rest cannot be read. */
+  | { readonly type: "outdated" };
 
 export const readAuthorityMessage = (
   bytes: Uint8Array,
   game: Game,
+  fingerprint: number,
 ): AuthorityMessage => {
   const reader = new ByteReader(bytes);
   const kind = reader.u8();
@@ -287,13 +290,16 @@ export const readAuthorityMessage = (
   const baseline = reader.u32();
   const you = reader.u8();
   const run = reader.u32();
+  const seed = baseline === 0 ? reader.u32() : 0;
+  if (baseline === 0 && reader.u32() !== fingerprint)
+    return { type: "outdated" };
   const start = {
     tick,
     baseline,
     you,
     run,
-    seed: baseline === 0 ? reader.u32() : 0,
-    fingerprint: baseline === 0 ? reader.u32() : 0,
+    seed,
+    fingerprint,
     echo: reader.u32(),
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),

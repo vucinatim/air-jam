@@ -26,6 +26,8 @@ import {
 import { ByteWriter } from "../src/net/bytes";
 import { Client } from "../src/net/client";
 import type { Link } from "../src/net/link";
+import { readAuthorityMessage } from "../src/net/messages";
+import { fingerprintOf } from "../src/saved";
 import { networkProfiles, pretendMatch, type Bot } from "../src/testing";
 
 const still: Bot = () => ({});
@@ -264,15 +266,21 @@ it("somebody new never gets the number, nor the belongings, of somebody who left
 });
 
 it("begins another match when the game has changed, and tells a page left open to reload", () => {
+  const Opened = event("opened", { at: int() });
   const changed = defineGame({
     ...counting,
     commands: [],
+    events: [Opened],
     world: [
       facts("score", {
         points: int(),
         names: plain(z.array(z.string()), []),
         best: int(),
       }),
+    ],
+    systems: [
+      // Happens before any page is there, and an old one cannot read it.
+      rule("open", ({ tick, emit }) => emit(Opened, { at: tick })),
     ],
   });
   let now = 0;
@@ -283,6 +291,7 @@ it("begins another match when the game has changed, and tells a page left open t
       (numbers) => numbers.map((_, index) => index + run),
       now,
     );
+  const replies: Uint8Array[] = [];
   const sit = (table: MatchTable, client: Client, seat: string) => {
     const link: Link = {
       ordered: true,
@@ -294,7 +303,10 @@ it("begins another match when the game has changed, and tells a page left open t
       {
         ...link,
         close: (_code, reason) => closed.push(reason),
-        send: (bytes) => client.receive(bytes, now),
+        send: (bytes) => {
+          replies.push(bytes);
+          client.receive(bytes, now);
+        },
       },
       now,
     );
@@ -318,8 +330,17 @@ it("begins another match when the game has changed, and tells a page left open t
   const after = lay(changed, 2, before.save());
   // It says something the changed game does not know any more.
   void open.send(add, undefined);
+  replies.length = 0;
   sit(after, open, seat)();
   expect(open.status.phase).toBe("outdated");
+  // Pages from before this was so read all of the first reply, so nothing of
+  // the changed game's own may be in it.
+  const first = readAuthorityMessage(
+    replies[0],
+    changed,
+    fingerprintOf(changed),
+  );
+  expect(first).toMatchObject({ header: { baseline: 0, happenings: [] } });
 
   const reloaded = new Client(changed, 2);
   sit(after, reloaded, seat)();

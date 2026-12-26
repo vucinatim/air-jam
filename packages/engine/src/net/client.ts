@@ -327,19 +327,18 @@ export class Client implements NetworkSession {
   }
 
   receive(bytes: Uint8Array, now: number): void {
-    const message = readAuthorityMessage(bytes, this.game);
+    if (this.ended) return;
+    const message = readAuthorityMessage(bytes, this.game, this.fingerprint);
+    if (message.type === "outdated") {
+      this.end({ phase: "outdated" });
+      return;
+    }
     if (message.type === "broken") {
       this.end({ phase: "broken", reason: message.reason });
       return;
     }
     const { header, reader } = message;
-    if (header.baseline === 0) {
-      if (header.fingerprint !== this.fingerprint) {
-        this.end({ phase: "outdated" });
-        return;
-      }
-      this.seed = header.seed;
-    }
+    if (header.baseline === 0) this.seed = header.seed;
     if (this.header && header.run !== this.header.run) this.startOver();
     const newest = this.past.newest?.tick ?? 0;
     if (header.tick <= newest) return;
