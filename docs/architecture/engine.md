@@ -103,11 +103,13 @@ world is corrected at once; the picture keeps its place and motion and bends ove
 a fifth of a second towards what is right.
 
 **Everyone else** is drawn a little in the past, between two snapshots that both
-arrived. How far is set by eight in ten of the recent deliveries. A Mac's radio
+arrived. How far is set by seven in ten of the recent deliveries. A Mac's radio
 goes away for almost a tenth of a second twice a second; waiting for the slowest
 would show a rival a tenth of a second later all the time to cover that. Instead
 they move on by themselves until the late one comes, slowing to a rest, and bend to
-where they are. Controls are sent early enough for 19 in 20 of them to be in time.
+where they are. Controls are sent early enough for eight in ten of them to be in time. On a line
+that loses packets this costs about one in ten of the hits an attacker saw land,
+which waiting for every step would keep, a tenth of a second later for everyone.
 
 `seen` on the authority is the world at that same moment, for up to three quarters
 of a second back. It is where the others really were. While they went on by
