@@ -29,12 +29,20 @@ test("the Vite launcher honors bind host overrides and records topology in the g
       }
       export async function createServer(config) {
         const root = path.join(process.cwd(), "web");
+        const routes = new Map();
+        const middlewares = { use: (route, handler) => routes.set(route, handler) };
+        config.plugins
+          .find(({ name }) => name === "airjam-game-id")
+          .configureServer({ middlewares });
         return {
           config: { root },
           async listen() {},
           printUrls() {
             const record = JSON.parse(fs.readFileSync(".airjam/devtools/dev-topology.json", "utf8"));
+            let gameId;
+            routes.get("/__airjam/game-id")({}, { end: (text) => (gameId = text) });
             console.log(JSON.stringify({
+              answersWithItsRecord: gameId === record.id,
               server: config.server,
               topology: record.topology,
               viteRootRecord: fs.existsSync(path.join(root, ".airjam/devtools/dev-topology.json")),
@@ -69,6 +77,7 @@ test("the Vite launcher honors bind host overrides and records topology in the g
         },
       );
       assert.deepEqual(JSON.parse(output), {
+        answersWithItsRecord: true,
         server: expected,
         topology,
         viteRootRecord: false,

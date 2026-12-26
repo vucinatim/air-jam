@@ -8,6 +8,7 @@ export default defineConfig({
     context: "src/context.ts",
     controller: "src/controller.ts",
     dev: "src/dev.ts",
+    "live-dev": "src/live-dev.ts",
     "game-session": "src/game-session.ts",
     "game-session-broker": "src/game-session-broker.ts",
     games: "src/games.ts",

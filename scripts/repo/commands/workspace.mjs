@@ -7,6 +7,7 @@ let workspaceRuntimePromise;
 const loadWorkspaceRuntime = () => {
   workspaceRuntimePromise ??= (async () => {
     await ensureWorkspacePackageBuild("@air-jam/sdk");
+    await ensureWorkspacePackageBuild("@air-jam/devtools");
     const [dev, secureInit] = await Promise.all([
       import("../../workspace/commands/dev.mjs"),
       import("../../workspace/commands/secure-init.mjs"),

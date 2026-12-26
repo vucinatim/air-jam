@@ -126,20 +126,34 @@ const createThumb = (
 const createTicker = (
   host: HostRoomSession,
   onPublish: (document: MatchDocument) => void,
+  withHands = false,
 ) => {
   let tick = 0;
   return () => {
     tick += 1;
     const document = { tick, publishedAt: sharedNow(), players: MATCH_FACTS };
     onPublish(document);
-    host.publish("game", document);
+    if (withHands)
+      host.publish(
+        "game",
+        { ...document, hands: handsAt(tick) },
+        { private: "hands" },
+      );
+    else host.publish("game", document);
   };
 };
+
+/** Every hand changes with every tick, so patches carry them all. */
+const handsAt = (tick: number) =>
+  Object.fromEntries(
+    Object.keys(MATCH_FACTS).map((seat) => [seat, `${seat} holds ${tick}`]),
+  );
 
 interface MatchDocument extends StateDocument {
   readonly tick: number;
   readonly publishedAt: number;
   readonly players: typeof MATCH_FACTS;
+  readonly hands?: Record<string, string>;
 }
 
 /** Whether a phone's copy carries the match facts the host publishes with every tick. */
@@ -156,6 +170,7 @@ const every = (perSecond: number, work: () => void) => {
 };
 
 let tap: (() => void) | null = null;
+let lock: ((locked: boolean) => void) | null = null;
 
 const runHost = async (command: Extract<DeviceCommand, { type: "host" }>) => {
   const credentialCommand = command.credentialCommand;
@@ -172,6 +187,10 @@ const runHost = async (command: Extract<DeviceCommand, { type: "host" }>) => {
     heartbeat: command.heartbeat ? undefined : null,
     deviceWakeEvents: null,
   });
+  lock = (locked) => {
+    host.configure({ locked });
+    report({ type: "lock", at: sharedNow() });
+  };
   const seen = new Map<string, number>();
   const reportStatus = (status: RoomSessionStatus) =>
     report({
@@ -206,8 +225,10 @@ const runHost = async (command: Extract<DeviceCommand, { type: "host" }>) => {
     if (status.phase === "open")
       stopTicking = every(
         command.statesPerSecond,
-        createTicker(host, ({ tick }) =>
-          report({ type: "published", at: sharedNow(), tick }),
+        createTicker(
+          host,
+          ({ tick }) => report({ type: "published", at: sharedNow(), tick }),
+          command.hands,
         ),
       );
   });
@@ -238,7 +259,12 @@ const runPhone = (command: Extract<DeviceCommand, { type: "phone" }>) => {
   );
   phone.on("state", ({ document }) => {
     if (carriesMatchFacts(document))
-      report({ type: "state", at: sharedNow(), tick: document.tick });
+      report({
+        type: "state",
+        at: sharedNow(),
+        tick: document.tick,
+        hands: document.hands,
+      });
   });
   const step = createThumb(phone, (count) =>
     report({ type: "pressed", at: sharedNow(), presses: count }),
@@ -669,6 +695,8 @@ process.on("message", (message: unknown) => {
       return runPhone(command);
     case "press":
       return tap?.();
+    case "lock":
+      return lock?.(command.locked);
     case "network":
       return command.stalled ? network.stall() : network.resume();
     case "dial":

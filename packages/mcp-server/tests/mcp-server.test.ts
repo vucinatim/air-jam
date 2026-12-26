@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, vi } from "vitest";
 import {
@@ -24,6 +25,10 @@ import {
   inspectMcpProjectSetup,
 } from "../dist/index.js";
 
+import {
+  RELEASE_PLATFORM_URL,
+  stubReleasePlatform,
+} from "../../devtools/tests/release-platform-fixture.js";
 import { buildToolDefinitions } from "../dist/tools.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -96,7 +101,44 @@ export const airjam = defineAirJamGame({
   return root;
 };
 
+const storePlatformLogin = (platformBaseUrl: string) =>
+  writeStoredPlatformMachineSession({
+    version: 2,
+    platformBaseUrl,
+    clientName: null,
+    storedAt: new Date().toISOString(),
+    user: {
+      id: "creator",
+      name: "Creator",
+      email: "creator@example.com",
+      role: "creator",
+    },
+    session: {
+      id: "session",
+      token: "secret-access",
+      refreshToken: "secret-refresh",
+      expiresAt: "2099-01-01T00:00:00Z",
+      refreshExpiresAt: "2099-02-01T00:00:00Z",
+      createdAt: new Date().toISOString(),
+      userAgent: "airjam-cli",
+    },
+  });
+
+const connectClient = async (cwd: string): Promise<Client> => {
+  const server = await createAirJamMcpServer({ cwd });
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+  return client;
+};
+
 afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await Promise.all(
     tempRoots
       .splice(0)
@@ -387,30 +429,66 @@ describe("createAirJamMcpServer", () => {
     expect(listed.tools.map((tool) => tool.name)).toContain(
       "airjam.release_finalize",
     );
-    expect(
-      listed.tools.find((tool) => tool.name === "airjam.release_bundle")
-        ?.execution,
-    ).toEqual({
-      taskSupport: "required",
-    });
-    expect(
-      listed.tools.find((tool) => tool.name === "airjam.release_submit")
-        ?.execution,
-    ).toEqual({
-      taskSupport: "required",
-    });
-    expect(
-      listed.tools.find((tool) => tool.name === "airjam.release_bundle")
-        ?.description,
-    ).toContain(
-      "Requires an MCP client with task-backed tool execution support.",
+  });
+
+  it("gives an ordinary client the result of a release bundle", async () => {
+    const root = await createStandaloneGameRoot();
+    const packagePath = path.join(root, "package.json");
+    await writeFile(
+      packagePath,
+      JSON.stringify({
+        ...JSON.parse(await readFile(packagePath, "utf8")),
+        scripts: { build: "unused" },
+      }),
     );
-    expect(
-      listed.tools.find((tool) => tool.name === "airjam.release_submit")
-        ?.description,
-    ).toContain(
-      "Requires an MCP client with task-backed tool execution support.",
-    );
+    await mkdir(path.join(root, "dist"));
+    await writeFile(path.join(root, "dist", "index.html"), "<html></html>");
+    const client = await connectClient(root);
+
+    const result = await client.callTool({
+      name: "airjam.release_bundle",
+      arguments: { cwd: root, skipBuild: true },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result.content)).toContain("hosted-release.zip");
+  });
+
+  it("publishes nothing after a client cancels and still answers its next call", async () => {
+    const root = await createStandaloneGameRoot();
+    const bundle = path.join(root, "release.zip");
+    await writeFile(bundle, "release upload fixture");
+    vi.stubEnv("AIRJAM_STATE_DIR", path.join(root, "state"));
+    await storePlatformLogin(RELEASE_PLATFORM_URL);
+    const client = await connectClient(root);
+    const cancel = new AbortController();
+    let submitSignal: AbortSignal | null | undefined;
+    const { requests } = stubReleasePlatform({
+      onInspect: async ({ signal }) => {
+        submitSignal ??= signal;
+        cancel.abort();
+        await setImmediate();
+      },
+    });
+
+    await expect(
+      client.callTool(
+        {
+          name: "airjam.release_submit",
+          arguments: { cwd: root, game: "pong", bundle, publish: true },
+        },
+        undefined,
+        { signal: cancel.signal },
+      ),
+    ).rejects.toThrow(/abort/u);
+    const inspected = await client.callTool({
+      name: "airjam.release_inspect",
+      arguments: { releaseId: "rel_1" },
+    });
+
+    expect(inspected.isError).not.toBe(true);
+    expect(submitSignal?.aborted).toBe(true);
+    expect(requests).not.toContain("POST /api/cli/releases/rel_1/publish");
   });
 
   it("runs inspect_project through MCP", async () => {
@@ -649,6 +727,45 @@ describe("inspectMcpProjectSetup", () => {
       registered: false,
     });
   });
+
+  it("adds only our entry to an MCP file that is already there", async () => {
+    const root = await createStandaloneGameRoot();
+    const file = path.join(root, ".mcp.json");
+    const present = async () =>
+      (await inspectMcpProjectSetup({ cwd: root })).portableDeclaration.present;
+    const read = async () => JSON.parse(await readFile(file, "utf8"));
+    const others = {
+      $schema: "https://example.test/mcp.json",
+      mcpServers: { notes: { command: "notes", env: { KEY: "kept" } } },
+      inputs: [{ id: "kept" }],
+    };
+    const withOurs = (airjam: unknown) => ({
+      ...others,
+      mcpServers: { ...others.mcpServers, airjam },
+    });
+    const ours = { command: "pnpm", args: ["exec", "airjam-mcp"] };
+
+    await writeFile(file, JSON.stringify(others));
+    expect(await present()).toBe(false);
+    await writeProjectLocalMcpConfig({ cwd: root });
+    expect(await read()).toEqual(withOurs(ours));
+    expect(await present()).toBe(true);
+
+    const custom = withOurs({ command: "custom" });
+    await writeFile(file, JSON.stringify(custom));
+    await expect(writeProjectLocalMcpConfig({ cwd: root })).rejects.toThrow(
+      "--force",
+    );
+    expect(await read()).toEqual(custom);
+    await writeProjectLocalMcpConfig({ cwd: root, force: true });
+    expect(await read()).toEqual(withOurs(ours));
+
+    await writeFile(file, '{ "secret": oops');
+    await expect(
+      writeProjectLocalMcpConfig({ cwd: root, force: true }),
+    ).rejects.toThrow(/is not valid JSON, so it was left as it is/);
+    expect(await readFile(file, "utf8")).toBe('{ "secret": oops');
+  });
 });
 
 it("selects and lists saved platform logins through the MCP auth contract", async () => {
@@ -660,27 +777,7 @@ it("selects and lists saved platform logins through the MCP auth contract", asyn
       "https://beta.airjam.io",
       "http://127.0.0.1:3100",
     ]) {
-      await writeStoredPlatformMachineSession({
-        version: 2,
-        platformBaseUrl,
-        clientName: null,
-        storedAt: new Date().toISOString(),
-        user: {
-          id: "creator",
-          name: "Creator",
-          email: "creator@example.com",
-          role: "creator",
-        },
-        session: {
-          id: "session",
-          token: "secret-access",
-          refreshToken: "secret-refresh",
-          expiresAt: "2099-01-01T00:00:00Z",
-          refreshExpiresAt: "2099-02-01T00:00:00Z",
-          createdAt: new Date().toISOString(),
-          userAgent: "airjam-cli",
-        },
-      });
+      await storePlatformLogin(platformBaseUrl);
     }
     const tool = buildToolDefinitions({ projectMode: "monorepo" })[
       "airjam.auth_status"

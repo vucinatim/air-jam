@@ -1,12 +1,12 @@
 import path from "node:path";
-import { loadEnvFile } from "../../../packages/cli/runtime/dev-utils.mjs";
+import {
+  loadEnvFile,
+  waitForPort,
+} from "../../../packages/cli/runtime/dev-utils.mjs";
 import { loadCreateAirJamRuntimeEnv } from "../../../packages/cli/runtime/runtime-env.mjs";
 import { SECURE_MODE_LOCAL } from "../../../packages/cli/runtime/secure-dev.mjs";
 import { defaultWorkspaceGameId, findRepoGame } from "../lib/repo-games.mjs";
-import {
-  assertWorkspacePortsAvailable,
-  createWorkspaceProcessGroup,
-} from "../lib/workspace-stack.mjs";
+import { createWorkspaceProcessGroup } from "../lib/workspace-stack.mjs";
 
 export const startSharedWorkspaceProcesses = async ({
   processGroup,
@@ -30,6 +30,8 @@ export const startSharedWorkspaceProcesses = async ({
   );
 };
 
+const SERVER_START_TIMEOUT_MS = 60_000;
+
 export const runWorkspaceStandaloneDevCommand = async ({
   rootDir = process.cwd(),
   gameId = defaultWorkspaceGameId,
@@ -40,14 +42,21 @@ export const runWorkspaceStandaloneDevCommand = async ({
   if (!activeGame) {
     throw new Error(`Unknown game "${gameId}".`);
   }
-  loadEnvFile(path.join(rootDir, ".env"));
+  const shellEnv = { ...process.env };
   loadEnvFile(path.join(rootDir, ".env.local"));
+  loadEnvFile(path.join(rootDir, ".env"));
   const runtimeEnv = loadCreateAirJamRuntimeEnv({
     env: process.env,
     boundary: "repo.standalone-dev",
   });
-  await assertWorkspacePortsAvailable({
-    ports: [runtimeEnv.AIR_JAM_SERVER_PORT, runtimeEnv.VITE_PORT],
+  const { AIR_JAM_SERVER_PORT: serverPort, VITE_PORT: gamePort } = runtimeEnv;
+  const { assertPortsFree, readOwnPids, recordRoomServer } =
+    await import("@air-jam/devtools/live-dev");
+  await assertPortsFree({
+    folder: rootDir,
+    ports: [gamePort, serverPort],
+    ownPids: [rootDir, activeGame.dir].flatMap(readOwnPids),
+    env: shellEnv,
   });
   const processGroup = createWorkspaceProcessGroup({ rootDir });
   const gameArgs = ["--web-only"];
@@ -62,7 +71,18 @@ export const runWorkspaceStandaloneDevCommand = async ({
     processGroup,
     activeGame,
     gameArgs,
-    serverPort: runtimeEnv.AIR_JAM_SERVER_PORT,
+    serverPort,
     gameEnv: secure ? { AIR_JAM_SECURE_ROOT: rootDir } : undefined,
   });
+  try {
+    await waitForPort(serverPort, SERVER_START_TIMEOUT_MS);
+    recordRoomServer({
+      cwd: rootDir,
+      port: serverPort,
+      launcherPid: processGroup.pidOf("server"),
+    });
+  } catch (error) {
+    console.error(`[standalone:dev] ${error.message}`);
+    await processGroup.shutdown(1);
+  }
 };

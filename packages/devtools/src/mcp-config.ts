@@ -1,6 +1,7 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { inspectProject } from "./context.js";
 export type AirJamMcpServerDeclaration = {
   name: "airjam";
@@ -86,6 +87,38 @@ const pathExists = async (targetPath: string): Promise<boolean> => {
   }
 };
 
+type JsonFields = Record<string, unknown>;
+const isFields = (value: unknown): value is JsonFields =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Reads a client's MCP file; `servers` is null when it is not one we can add to. */
+const readMcpFile = async (configPath: string) => {
+  const source = await readFile(configPath, "utf8");
+  let fields: unknown;
+  try {
+    // The parser quotes the file in its errors, and these files hold keys.
+    fields = JSON.parse(source.replace(/^\uFEFF/, "")) as unknown;
+  } catch {
+    return {
+      source,
+      fields: null,
+      servers: null,
+      problem: "is not valid JSON",
+    };
+  }
+  if (!isFields(fields))
+    return { source, fields: null, servers: null, problem: "is not an object" };
+  const servers = fields.mcpServers ?? {};
+  return isFields(servers)
+    ? { source, fields, servers, problem: null }
+    : {
+        source,
+        fields,
+        servers: null,
+        problem: "has an `mcpServers` that is not an object",
+      };
+};
+
 const resolveClaudeDesktopConfigPath = (): string | null => {
   if (process.platform === "darwin") {
     return path.join(
@@ -120,19 +153,14 @@ const inspectJsonRegistration = async (
   if (!(await pathExists(configPath))) {
     return { profile, configPath, configPresent: false, registered: false };
   }
-  try {
-    const parsed = JSON.parse(await readFile(configPath, "utf8")) as {
-      mcpServers?: Record<string, unknown>;
-    };
-    return {
-      profile,
-      configPath,
-      configPresent: true,
-      registered: Boolean(parsed.mcpServers?.airjam),
-    };
-  } catch {
-    return { profile, configPath, configPresent: true, registered: false };
-  }
+  const { servers } = await readMcpFile(configPath);
+  return {
+    profile,
+    configPath,
+    configPresent: true,
+    registered:
+      isFields(servers?.airjam) && typeof servers.airjam.command === "string",
+  };
 };
 
 const inspectCodexRegistration = async (
@@ -219,7 +247,9 @@ export const inspectMcpProjectSetup = async ({
     },
     portableDeclaration: {
       configPath,
-      present: await pathExists(configPath),
+      present:
+        (await inspectJsonRegistration("portable", configPath)).registered ===
+        true,
     },
     clients: {
       codex: await inspectCodexRegistration(projectDir),
@@ -232,6 +262,7 @@ export const inspectMcpProjectSetup = async ({
   };
 };
 
+/** Adds our entry to the project's MCP file and leaves everything else in it as it was. */
 export const writeProjectLocalMcpConfig = async ({
   cwd = process.cwd(),
   force = false,
@@ -239,24 +270,39 @@ export const writeProjectLocalMcpConfig = async ({
   cwd?: string;
   force?: boolean;
 } = {}): Promise<InspectMcpProjectSetupResult> => {
-  const inspection = await inspectMcpProjectSetup({ cwd });
-  const configPath = inspection.portableDeclaration.configPath;
-
-  if (inspection.portableDeclaration.present && !force) {
-    throw new Error(
-      `MCP declaration already exists at ${configPath}. Re-run with force to overwrite it.`,
-    );
+  const { portableDeclaration, projectDir } = await inspectMcpProjectSetup({
+    cwd,
+  });
+  const { configPath } = portableDeclaration;
+  if (!(await pathExists(configPath))) {
+    const { content } = renderMcpClientProfile({
+      profile: "portable",
+      projectDir,
+    });
+    await writeFile(configPath, content, "utf8");
+    return inspectMcpProjectSetup({ cwd });
   }
 
-  await mkdir(path.dirname(configPath), { recursive: true });
+  const { source, fields, servers, problem } = await readMcpFile(configPath);
+  if (problem !== null)
+    throw new Error(
+      `${configPath} ${problem}, so it was left as it is. Correct it and run this again.`,
+    );
+  const { airjam } = createProjectLocalMcpConfig().mcpServers;
+  if (isDeepStrictEqual(servers.airjam, airjam))
+    return inspectMcpProjectSetup({ cwd });
+  if ("airjam" in servers && !force)
+    throw new Error(
+      `${configPath} already has an "airjam" server with other settings, so it was left as it is. Use --force to renew that one entry; everything else in the file stays.`,
+    );
+
+  const indent = /^\s*\{\r?\n([ \t]+)/.exec(source)?.[1] ?? "  ";
+  const ending = /\s*$/.exec(source)![0];
+  const next = { ...fields, mcpServers: { ...servers, airjam } };
   await writeFile(
     configPath,
-    renderMcpClientProfile({
-      profile: "portable",
-      projectDir: inspection.projectDir,
-    }).content,
+    `${JSON.stringify(next, null, indent)}${ending}`,
     "utf8",
   );
-
   return inspectMcpProjectSetup({ cwd });
 };

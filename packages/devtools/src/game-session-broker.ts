@@ -36,12 +36,20 @@ import {
   resolveDevtoolsHelperScript,
 } from "./helper-scripts.js";
 import { assertProcessScopesConfirmed } from "./managed-process-scope.js";
+import {
+  mayStillRun,
+  numberInUse,
+  recordedProcessSchema,
+  recordProcess,
+} from "./recorded-processes.js";
 
 const stateSchema = z
   .object({
     schemaVersion: z.literal(1),
     instanceId: z.uuid(),
     pid: z.number().int().positive(),
+    /** Absent in a record an older Air Jam left. */
+    process: recordedProcessSchema.optional(),
     projectDir: z.string().min(1),
     origin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
     secret: z.string().min(40),
@@ -261,10 +269,10 @@ export async function stopGameSessionBroker(projectDir: string) {
         state,
         request: { operation: "shutdown" },
       });
-    try {
-      process.kill(state.pid, 0);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    const ownerRuns = state.process
+      ? mayStillRun(state.process)
+      : numberInUse(state.pid);
+    if (!ownerRuns) {
       const current = await readGameSessionBrokerState(projectDir);
       if (current?.instanceId !== state.instanceId)
         throw new Error("Owner changed during repair.");
@@ -738,6 +746,7 @@ export async function runGameSessionBroker({
           schemaVersion: 1,
           instanceId,
           pid: process.pid,
+          process: recordProcess(process.pid),
           projectDir: resolvedProjectDir,
           origin: `http://127.0.0.1:${address.port}`,
           secret,

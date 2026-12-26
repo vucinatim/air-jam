@@ -3,21 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
-
-export const isPortOpen = (port) =>
-  new Promise((resolve) => {
-    const socket = net.createConnection({ port, host: "127.0.0.1" });
-    const done = (value) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolve(value);
-    };
-
-    socket.setTimeout(400);
-    socket.on("connect", () => done(true));
-    socket.on("timeout", () => done(false));
-    socket.on("error", () => done(false));
-  });
+import { parseEnv } from "node:util";
 
 export const waitForPort = (port, timeoutMs) =>
   new Promise((resolve, reject) => {
@@ -45,29 +31,12 @@ export const waitForPort = (port, timeoutMs) =>
     tryConnect();
   });
 
+/** Fills only what `env` leaves open, so load the file that should win first. */
 export const loadEnvFile = (filePath, env = process.env) => {
-  if (!fs.existsSync(filePath)) {
-    return;
-  }
-
-  const content = fs.readFileSync(filePath, "utf8");
-  for (const rawLine of content.split("\n")) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) {
-      continue;
-    }
-
-    const eq = line.indexOf("=");
-    if (eq <= 0) {
-      continue;
-    }
-
-    const key = line.slice(0, eq).trim();
-    const value = line.slice(eq + 1).trim();
-    if (!env[key]) {
-      env[key] = value;
-    }
-  }
+  if (!fs.existsSync(filePath)) return;
+  const settings = parseEnv(fs.readFileSync(filePath, "utf8"));
+  for (const [key, value] of Object.entries(settings))
+    if (!env[key]) env[key] = value;
 };
 
 const isPrivateIpv4 = (ip) =>

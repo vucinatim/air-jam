@@ -33,6 +33,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import * as yauzl from "yauzl";
 import yazl from "yazl";
 import { runCommandResult } from "./commands.js";
@@ -45,6 +46,7 @@ import {
 import { AIRJAM_CONFIG_PATH, inspectGame } from "./games.js";
 import { resolvePnpmExecutable } from "./package-manager.js";
 import {
+  AirJamPlatformApiError,
   requestPlatformMachineApi,
   resolvePlatformMachineAuth,
 } from "./platform-auth.js";
@@ -106,9 +108,6 @@ const FONT_FETCH_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const DEFAULT_RELEASE_PROCESSING_TIMEOUT_MS = 10 * 60 * 1000;
 const RELEASE_PROCESSING_POLL_INTERVAL_MS = 2_000;
-
-const wait = async (durationMs: number) =>
-  new Promise((resolve) => setTimeout(resolve, durationMs));
 
 const sanitizePathSegment = (value: string): string =>
   value.trim().replace(/[^a-zA-Z0-9._-]+/g, "-");
@@ -278,8 +277,9 @@ const inferFileExtensionFromUrl = (value: string): string | null => {
   }
 };
 
-const fetchRemoteAsset = async (value: string) => {
+const fetchRemoteAsset = async (value: string, signal?: AbortSignal) => {
   const response = await fetch(value, {
+    signal,
     headers: {
       "user-agent": FONT_FETCH_USER_AGENT,
     },
@@ -301,6 +301,7 @@ const fetchRemoteAsset = async (value: string) => {
 type VendoredFontState = {
   cssByUrl: Map<string, string>;
   assetByUrl: Map<string, string>;
+  signal?: AbortSignal;
 };
 
 const rewriteCssAsync = async ({
@@ -343,7 +344,10 @@ const vendorRemoteFontAsset = async ({
     return cached;
   }
 
-  const { buffer, contentType } = await fetchRemoteAsset(assetUrl);
+  const { buffer, contentType } = await fetchRemoteAsset(
+    assetUrl,
+    state.signal,
+  );
   const extension =
     inferFileExtensionFromContentType(contentType) ||
     inferFileExtensionFromUrl(assetUrl) ||
@@ -371,7 +375,10 @@ const vendorRemoteFontStylesheet = async ({
     return cached;
   }
 
-  const { buffer, contentType } = await fetchRemoteAsset(stylesheetUrl);
+  const { buffer, contentType } = await fetchRemoteAsset(
+    stylesheetUrl,
+    state.signal,
+  );
   if (contentType && !contentType.toLowerCase().includes("text/css")) {
     throw new Error(
       `Expected remote stylesheet ${stylesheetUrl} to return CSS but received ${contentType}.`,
@@ -411,14 +418,17 @@ const vendorRemoteFontStylesheet = async ({
 
 const vendorCssFontDependencies = async ({
   bundleRoot,
+  signal,
 }: {
   bundleRoot: string;
+  signal?: AbortSignal;
 }): Promise<void> => {
   const files = await collectDirectoryFiles(bundleRoot);
   const cssFiles = files.filter((filePath) => filePath.endsWith(".css"));
   const state: VendoredFontState = {
     cssByUrl: new Map(),
     assetByUrl: new Map(),
+    signal,
   };
 
   for (const cssFilePath of cssFiles) {
@@ -478,13 +488,13 @@ const vendorCssFontDependencies = async ({
 
 const materializeBundleSourceTree = async ({
   sourceDir,
+  bundleRoot,
+  signal,
 }: {
   sourceDir: string;
-}): Promise<string> => {
-  const tempRoot = await mkdtemp(
-    path.join(os.tmpdir(), "airjam-hosted-release-bundle-"),
-  );
-  const bundleRoot = path.join(tempRoot, "dist");
+  bundleRoot: string;
+  signal?: AbortSignal;
+}): Promise<void> => {
   const files = await collectDirectoryFiles(sourceDir);
 
   for (const sourcePath of files) {
@@ -494,8 +504,7 @@ const materializeBundleSourceTree = async ({
     await copyFile(sourcePath, targetPath);
   }
 
-  await vendorCssFontDependencies({ bundleRoot });
-  return bundleRoot;
+  await vendorCssFontDependencies({ bundleRoot, signal });
 };
 
 const isIgnoredArchiveEntry = (archivePath: string): boolean =>
@@ -1085,13 +1094,23 @@ const validateBundleArchive = async (
 const writeHostedReleaseBundle = async ({
   sourceDir,
   outputFile,
+  signal,
 }: {
   sourceDir: string;
   outputFile: string;
+  signal?: AbortSignal;
 }): Promise<void> => {
-  const bundleSourceDir = await materializeBundleSourceTree({ sourceDir });
+  const tempRoot = await mkdtemp(
+    path.join(os.tmpdir(), "airjam-hosted-release-bundle-"),
+  );
+  const bundleSourceDir = path.join(tempRoot, "dist");
 
   try {
+    await materializeBundleSourceTree({
+      sourceDir,
+      bundleRoot: bundleSourceDir,
+      signal,
+    });
     const files = await collectDirectoryFiles(bundleSourceDir);
     const zipFile = new yazl.ZipFile();
     await mkdir(path.dirname(outputFile), { recursive: true });
@@ -1101,6 +1120,8 @@ const writeHostedReleaseBundle = async ({
       output.on("close", resolve);
       output.on("error", reject);
       zipFile.outputStream.on("error", reject);
+      // Without a listener, a failed read here ends the whole process.
+      zipFile.on("error", reject);
     });
 
     zipFile.outputStream.pipe(output);
@@ -1127,7 +1148,7 @@ const writeHostedReleaseBundle = async ({
 
     await closePromise;
   } finally {
-    await rm(path.dirname(bundleSourceDir), { recursive: true, force: true });
+    await rm(tempRoot, { recursive: true, force: true });
   }
 };
 
@@ -1214,6 +1235,7 @@ export const bundleLocalRelease = async ({
   distDir,
   out,
   skipBuild = false,
+  signal,
 }: BundleLocalReleaseOptions = {}): Promise<BundleLocalReleaseResult> => {
   const projectDir = await resolveCanonicalPath(cwd);
   const resolvedDistDir = path.resolve(projectDir, distDir || "dist");
@@ -1230,6 +1252,7 @@ export const bundleLocalRelease = async ({
     throw new Error(`Hosted release bundle cannot be created:\n${summary}`);
   }
 
+  signal?.throwIfAborted();
   const { buildResult, validation: projectValidation } =
     await validateProjectBuildOutput({
       projectDir,
@@ -1237,6 +1260,8 @@ export const bundleLocalRelease = async ({
       packageManager: doctor.packageManager,
       skipBuild,
     });
+  // The build blocks the event loop, so a cancel sent during it arrives only now.
+  signal?.throwIfAborted();
 
   if (!projectValidation.ok) {
     const summary = projectValidation.issues
@@ -1253,6 +1278,7 @@ export const bundleLocalRelease = async ({
   await writeHostedReleaseBundle({
     sourceDir: resolvedDistDir,
     outputFile,
+    signal,
   });
 
   const bundleValidation = await validateBundleArchive(outputFile);
@@ -1277,6 +1303,7 @@ export const bundleLocalRelease = async ({
 const uploadReleaseBundle = async ({
   bundlePath,
   upload,
+  signal,
 }: {
   bundlePath: string;
   upload: {
@@ -1284,12 +1311,14 @@ const uploadReleaseBundle = async ({
     url: string;
     headers: Record<string, string>;
   };
+  signal?: AbortSignal;
 }) => {
   const archive = await readFile(bundlePath);
   const response = await fetch(upload.url, {
     method: upload.method,
     headers: upload.headers,
     body: archive,
+    signal,
   });
 
   if (!response.ok) {
@@ -1332,7 +1361,8 @@ export const inspectPlatformRelease = async ({
   platformUrl,
   token,
   releaseId,
-}: InspectPlatformReleaseOptions) => {
+  signal,
+}: InspectPlatformReleaseOptions & { signal?: AbortSignal }) => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
 
   return requestPlatformMachineApi({
@@ -1340,6 +1370,7 @@ export const inspectPlatformRelease = async ({
     pathname: `/api/cli/releases/${encodeURIComponent(releaseId)}`,
     token: resolved.token,
     schema: platformMachineGetReleaseResultSchema,
+    signal,
   });
 };
 
@@ -1347,16 +1378,30 @@ export const publishPlatformRelease = async ({
   platformUrl,
   token,
   releaseId,
+  signal,
 }: PublishPlatformReleaseOptions) => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
+  signal?.throwIfAborted();
 
-  return requestPlatformMachineApi({
-    baseUrl: resolved.baseUrl,
-    pathname: `/api/cli/releases/${encodeURIComponent(releaseId)}/publish`,
-    method: "POST",
-    token: resolved.token,
-    schema: platformMachinePublishReleaseResultSchema,
-  });
+  try {
+    // Takes no signal: aborting a sent publish loses its answer, not its effect.
+    return await requestPlatformMachineApi({
+      baseUrl: resolved.baseUrl,
+      pathname: `/api/cli/releases/${encodeURIComponent(releaseId)}/publish`,
+      method: "POST",
+      token: resolved.token,
+      schema: platformMachinePublishReleaseResultSchema,
+    });
+  } catch (error) {
+    // Only a 4xx says the platform refused; anything else may have gone live.
+    if (error instanceof AirJamPlatformApiError && error.status < 500) {
+      throw error;
+    }
+    throw new Error(
+      `Release ${releaseId} may or may not be live: its publish request was sent to ${resolved.baseUrl}, but no clear answer came back. Look before publishing again: airjam release inspect --release ${releaseId} --platform-url ${resolved.baseUrl} (over MCP, airjam.release_inspect with the same releaseId and platformUrl).`,
+      { cause: error },
+    );
+  }
 };
 
 export const archivePlatformRelease = async ({
@@ -1381,6 +1426,7 @@ export const uploadPlatformReleaseGeneration = async ({
   releaseId,
   cwd = process.cwd(),
   bundlePath,
+  signal,
 }: UploadPlatformReleaseGenerationOptions) => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
   const effectiveBundlePath = path.resolve(cwd, bundlePath);
@@ -1399,11 +1445,13 @@ export const uploadPlatformReleaseGeneration = async ({
       sizeBytes: archive.size,
     },
     schema: platformMachineRequestReleaseUploadTargetResultSchema,
+    signal,
   });
 
   await uploadReleaseBundle({
     bundlePath: effectiveBundlePath,
     upload: uploadTarget.upload,
+    signal,
   });
 
   return { ...uploadTarget, bundlePath: effectiveBundlePath };
@@ -1414,6 +1462,7 @@ export const finalizePlatformReleaseGeneration = async ({
   token,
   releaseId,
   generationId,
+  signal,
 }: FinalizePlatformReleaseGenerationOptions) => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
 
@@ -1423,6 +1472,7 @@ export const finalizePlatformReleaseGeneration = async ({
     method: "POST",
     token: resolved.token,
     schema: platformMachineFinalizeReleaseUploadResultSchema,
+    signal,
   });
 };
 
@@ -1433,6 +1483,7 @@ export const exportPlatformReleaseGeneration = async ({
   generationId,
   cwd = process.cwd(),
   out,
+  signal,
 }: ExportPlatformReleaseGenerationOptions): Promise<ExportPlatformReleaseGenerationResult> => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
   const target = await requestPlatformMachineApi({
@@ -1441,6 +1492,7 @@ export const exportPlatformReleaseGeneration = async ({
     method: "POST",
     token: resolved.token,
     schema: platformMachineRequestReleaseGenerationExportResultSchema,
+    signal,
   });
   const expectedSize =
     target.generation.observedSizeBytes ?? target.generation.declaredSizeBytes;
@@ -1452,6 +1504,7 @@ export const exportPlatformReleaseGeneration = async ({
   try {
     const response = await fetch(target.download.url, {
       method: target.download.method,
+      signal,
     });
     if (!response.ok) {
       throw new Error(
@@ -1527,6 +1580,7 @@ export const waitForPlatformReleaseGeneration = async ({
   generationId,
   timeoutMs = DEFAULT_RELEASE_PROCESSING_TIMEOUT_MS,
   pollIntervalMs = RELEASE_PROCESSING_POLL_INTERVAL_MS,
+  signal,
 }: FinalizePlatformReleaseGenerationOptions & {
   timeoutMs?: number;
   pollIntervalMs?: number;
@@ -1546,6 +1600,7 @@ export const waitForPlatformReleaseGeneration = async ({
       platformUrl,
       token,
       releaseId,
+      signal,
     });
     const generation = inspected.release.generations.find(
       (candidate) => candidate.id === generationId,
@@ -1587,7 +1642,11 @@ export const waitForPlatformReleaseGeneration = async ({
         `Timed out waiting for release generation ${generationId}. Processing remains durable; inspect release ${releaseId} to continue.`,
       );
     }
-    await wait(Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())));
+    await wait(
+      Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())),
+      undefined,
+      { signal },
+    );
   }
 };
 
@@ -1604,6 +1663,7 @@ export const submitPlatformRelease = async ({
   processingTimeoutMs = DEFAULT_RELEASE_PROCESSING_TIMEOUT_MS,
   processingPollIntervalMs = RELEASE_PROCESSING_POLL_INTERVAL_MS,
   publish = false,
+  signal,
 }: SubmitPlatformReleaseOptions): Promise<SubmitPlatformReleaseResult> => {
   const resolved = await resolvePlatformMachineAuth({ platformUrl, token });
   const effectiveBundlePath = bundlePath
@@ -1613,6 +1673,7 @@ export const submitPlatformRelease = async ({
           cwd,
           distDir,
           skipBuild,
+          signal,
         })
       ).outputFile;
 
@@ -1626,6 +1687,7 @@ export const submitPlatformRelease = async ({
       ...(versionLabel?.trim() ? { versionLabel: versionLabel.trim() } : {}),
     },
     schema: platformMachineCreateReleaseDraftResultSchema,
+    signal,
   });
 
   const uploadTarget = await uploadPlatformReleaseGeneration({
@@ -1633,6 +1695,7 @@ export const submitPlatformRelease = async ({
     token: resolved.token,
     releaseId: createdDraft.release.id,
     bundlePath: effectiveBundlePath,
+    signal,
   });
 
   const submitted = await finalizePlatformReleaseGeneration({
@@ -1640,6 +1703,7 @@ export const submitPlatformRelease = async ({
     token: resolved.token,
     releaseId: createdDraft.release.id,
     generationId: uploadTarget.generation.id,
+    signal,
   });
 
   const shouldWaitForProcessing = waitForProcessing || publish;
@@ -1651,25 +1715,24 @@ export const submitPlatformRelease = async ({
         generationId: uploadTarget.generation.id,
         timeoutMs: processingTimeoutMs,
         pollIntervalMs: processingPollIntervalMs,
+        signal,
       })
     : null;
 
   let publishedRelease = null;
-  if (publish) {
-    if (processedRelease?.status !== "ready") {
-      throw new Error(
-        `Release ${createdDraft.release.id} is ${processedRelease?.status ?? submitted.release.status} and cannot be published.`,
-      );
-    }
-
-    const published = await requestPlatformMachineApi({
-      baseUrl: resolved.baseUrl,
-      pathname: `/api/cli/releases/${encodeURIComponent(createdDraft.release.id)}/publish`,
-      method: "POST",
-      token: resolved.token,
-      schema: platformMachinePublishReleaseResultSchema,
-    });
-    publishedRelease = published.release;
+  if (publish && processedRelease) {
+    // Someone else, such as the creator on the website, may have published it already.
+    publishedRelease =
+      processedRelease.status === "live"
+        ? processedRelease
+        : (
+            await publishPlatformRelease({
+              platformUrl: resolved.baseUrl,
+              token: resolved.token,
+              releaseId: createdDraft.release.id,
+              signal,
+            })
+          ).release;
   }
 
   return {

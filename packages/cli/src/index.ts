@@ -1655,9 +1655,15 @@ const buildProgram = () => {
 
   mcpCommand
     .command("init")
-    .description(`Write ${AIRJAM_PROJECT_MCP_FILE} for the current project`)
+    .description(
+      `Add Air Jam to ${AIRJAM_PROJECT_MCP_FILE}, keeping everything else in it`,
+    )
     .option("--dir <path>", "Project directory to inspect")
-    .option("--force", "Overwrite an existing project-local MCP config", false)
+    .option(
+      "--force",
+      "Renew an existing airjam entry; every other entry stays",
+      false,
+    )
     .option("--json", "Print one machine-readable JSON document", false)
     .action(async (options: unknown) => {
       await runMcpInit(
@@ -2228,7 +2234,9 @@ const buildProgram = () => {
 
   program
     .command("status")
-    .description("Show local Air Jam dev process and known-port status")
+    .description(
+      "Show this project's dev processes and who else holds its ports",
+    )
     .option("--dir <path>", "Project directory to inspect")
     .action(async (options: unknown) => {
       const input = resolveActionOptions<{ dir?: string }>(options);
@@ -2243,7 +2251,7 @@ const buildProgram = () => {
   resetCommand
     .command("local")
     .description(
-      "Stop managed dev processes and stale known-port Air Jam local listeners",
+      "Stop this project's own dev processes and report anything else on its ports",
     )
     .option("--dir <path>", "Project directory to reset")
     .action(async (options: unknown) => {
@@ -2272,7 +2280,7 @@ const buildProgram = () => {
     .option("--server-only", "Start only the local Air Jam server", false)
     .option(
       "--allow-existing-game",
-      "Reuse an already-running Vite server on the game port",
+      "Keep using this project's own game when it already runs",
       false,
     )
     .addHelpText(
@@ -2286,6 +2294,7 @@ const buildProgram = () => {
         "  VITE_AIR_JAM_PUBLIC_HOST=<url>   Explicit host/controller origin",
         "",
         "Set ports and the public origin when parallel agents or local projects need isolated dev stacks.",
+        "A taken port fails the start and names two free ones for .env.local.",
       ].join("\n"),
     )
     .action(async () => {

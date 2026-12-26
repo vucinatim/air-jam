@@ -49,7 +49,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { detectProjectContext } from "./context.js";
-import { getTopology } from "./dev.js";
+import { getRunningTopology, getTopology } from "./dev.js";
 import type { PinnedGameBuild } from "./game-build-protocol.js";
 import type { GameSurfaceWatchEvent } from "./game-run-watch.js";
 import { inspectGame } from "./games.js";
@@ -323,7 +323,7 @@ const resolveControllerJoinUrlFromTopology = async ({
     return null;
   }
 
-  const topology = await getTopology({
+  const topology = await getRunningTopology({
     cwd,
     gameId,
     mode,
@@ -364,7 +364,7 @@ const startIsolatedRuntimeOwner = async ({
 }> => {
   const topology = build
     ? null
-    : await getTopology({
+    : await getRunningTopology({
         cwd,
         gameId,
         mode,

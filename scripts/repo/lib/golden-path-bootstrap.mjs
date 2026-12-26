@@ -650,7 +650,6 @@ export const runGoldenPathBootstrap = async ({
     AIR_JAM_SERVER_PORT: String(serverPort),
     VITE_PORT: String(gamePort),
     VITE_AIR_JAM_PUBLIC_HOST: `http://127.0.0.1:${gamePort}`,
-    AIRJAM_DEVTOOLS_KNOWN_PORTS: `${serverPort},${gamePort}`,
     npm_config_audit: "false",
     npm_config_cache: path.join(runRoot, "npm-cache"),
     npm_config_registry: registryUrl,
