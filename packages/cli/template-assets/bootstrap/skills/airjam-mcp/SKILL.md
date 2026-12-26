@@ -26,6 +26,7 @@ Prefer the Air Jam MCP for:
 4. topology inspection
 5. live game-session reads and host staging action invocation
 6. quality gates
+7. hosted releases; read the Hosted Release Rule in `docs/airjam/agent-mcp.md` before publishing
 
 For terminal-only agents, use the canonical `pnpm exec airjam` equivalents.
 The persistent `airjam session open/read/input/invoke/close` lifecycle exposes

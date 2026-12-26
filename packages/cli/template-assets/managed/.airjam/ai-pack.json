@@ -21,8 +21,8 @@
     {
       "path": "docs/airjam/agent-mcp.md",
       "kind": "docs-local",
-      "size": 9908,
-      "sha256": "707baab910cb620c522a0ad01209a3329dd83f78edb72e33e1ff6877f4ed54cf"
+      "size": 11073,
+      "sha256": "7650ed6b3969842afb73c1c26f13f9db95545478aae4ad4c23b03e7d373c2677"
     },
     {
       "path": "docs/airjam/canvas-2d-gameplay.md",
@@ -205,5 +205,5 @@
       "sha256": "0eaa064c38b4568c200fbf5cadb96f16c7c738a29469c4c955fb1ac5f8077edf"
     }
   ],
-  "contentDigest": "19ccea21a521fc57e220faa154bd26849fec84fd5d0ee72fb9f00bc1fcc1e47f"
+  "contentDigest": "0b2603dd2982937589f72f77a0a04ba138fe9258a5c2540d1ed94ff673f11698"
 }

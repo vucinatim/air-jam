@@ -193,6 +193,7 @@ export type BundleLocalReleaseOptions = {
   distDir?: string;
   out?: string;
   skipBuild?: boolean;
+  signal?: AbortSignal;
 };
 
 export type BundleLocalReleaseResult = {
@@ -279,6 +280,8 @@ export type PublishPlatformReleaseOptions = {
   platformUrl?: string;
   token?: string;
   releaseId: string;
+  /** Stops the publish only until its request is sent. */
+  signal?: AbortSignal;
 };
 
 export type UploadPlatformReleaseGenerationOptions = {
@@ -287,6 +290,7 @@ export type UploadPlatformReleaseGenerationOptions = {
   releaseId: string;
   cwd?: string;
   bundlePath: string;
+  signal?: AbortSignal;
 };
 
 export type FinalizePlatformReleaseGenerationOptions = {
@@ -294,6 +298,7 @@ export type FinalizePlatformReleaseGenerationOptions = {
   token?: string;
   releaseId: string;
   generationId: string;
+  signal?: AbortSignal;
 };
 
 export type ExportPlatformReleaseGenerationOptions = {
@@ -303,6 +308,7 @@ export type ExportPlatformReleaseGenerationOptions = {
   generationId: string;
   cwd?: string;
   out?: string;
+  signal?: AbortSignal;
 };
 
 export type ExportPlatformReleaseGenerationResult =
@@ -324,6 +330,8 @@ export type SubmitPlatformReleaseOptions = {
   processingTimeoutMs?: number;
   processingPollIntervalMs?: number;
   publish?: boolean;
+  /** Stops the work at its next step; a publish request already sent is awaited. */
+  signal?: AbortSignal;
 };
 
 export type ListPlatformReleaseTargetsResult =

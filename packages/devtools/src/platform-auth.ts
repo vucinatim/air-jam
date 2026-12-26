@@ -253,6 +253,7 @@ export const requestPlatformMachineApi = async <T>({
   body,
   token,
   schema,
+  signal,
 }: {
   baseUrl: string;
   pathname: string;
@@ -260,6 +261,7 @@ export const requestPlatformMachineApi = async <T>({
   body?: unknown;
   token?: string;
   schema: { parse: (value: unknown) => T };
+  signal?: AbortSignal;
 }): Promise<T> => {
   const platformUrl = parsePlatformUrl(baseUrl);
   const requestUrl = new URL(pathname, platformUrl);
@@ -274,6 +276,7 @@ export const requestPlatformMachineApi = async <T>({
   }
   const response = await fetch(requestUrl, {
     method,
+    signal,
     // Redirects can replay device codes or credentials, even on the same origin.
     redirect: "error",
     headers: {

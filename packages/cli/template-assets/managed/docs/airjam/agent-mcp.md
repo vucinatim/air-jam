@@ -15,6 +15,7 @@ The project-local Air Jam MCP is the intended agent-facing path for:
 5. runtime topology inspection
 6. live game-session reads and semantic action invocation
 7. quality-gate execution
+8. hosted release submission, inspection, and publishing
 
 The goal is to keep agents on explicit Air Jam contracts instead of forcing them to rediscover repo commands.
 
@@ -83,6 +84,18 @@ For runtime or multiplayer issues:
 10. read the returned action `outcome` together with `acknowledgementObservation` and `snapshotAfterStatus`: a missing host acknowledgement is not the same thing as semantic rejection if the post-action snapshot shows committed state change
 11. if an isolated harness or runtime ownership tool times out, check Air Jam status/log/reset tooling before treating it as gameplay bug
 12. after editing host-only runtime refs, physics loops, or `useHostActionListener` side effects, hard refresh the host or run `pnpm exec airjam reset local` if actions appear duplicated or rendered state no longer matches replicated state
+
+## Hosted Release Rule
+
+Publishing is the one step other people see, so check instead of guessing:
+
+1. call `airjam.release_submit` without `waitForProcessing` or `publish`, follow the release with `airjam.release_inspect`, and call `airjam.release_publish` once it is `ready`
+2. use `waitForProcessing` or `publish` on the submit only when your client waits for minutes; many cancel a call by themselves after 60 seconds
+3. a cancelled or timed-out call returns nothing: nothing more is uploaded or published, unless the publish request was already sent, and then the game still goes live
+4. after such a call, find the release with `airjam.release_list` and look at it with `airjam.release_inspect` before you submit or publish again
+5. if a long build outlasted your client, call again with `skipBuild` to reuse its output
+6. if a publish reports that the release may or may not be live, inspect the release it names; tell the creator it is live only when its status says `live`
+7. never archive a release to undo a publish: the previous release does not come back, and the game leaves the public Arcade
 
 ## Semantic Staging Rule
 
