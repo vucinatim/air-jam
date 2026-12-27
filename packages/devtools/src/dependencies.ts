@@ -1,6 +1,4 @@
 import crossSpawn from "cross-spawn";
-import { rm } from "node:fs/promises";
-import path from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { dependencyInstallObservationSchema } from "./dependency-install-contract.js";
@@ -17,6 +15,48 @@ const eventSchema = z.object({
   script: z.string().optional(),
 });
 
+/**
+ * Runs inside pnpm and reports the bytes it receives: pnpm itself says nothing
+ * while an ordinary package downloads, which on a slow line takes minutes.
+ */
+const RECEIVED_BYTES_REPORTER = `--import=data:text/javascript,${encodeURIComponent(`
+import channel from "node:diagnostics_channel";
+import { isMainThread } from "node:worker_threads";
+if (isMainThread) {
+  // Install scripts inherit pnpm's environment, not this reporter.
+  process.env.NODE_OPTIONS = process.env.NODE_OPTIONS.split(" ").filter((option) => !option.startsWith("--import=data:text/javascript,")).join(" ");
+  const sockets = new Set();
+  channel.subscribe("net.client.socket", ({ socket }) => sockets.add(socket));
+  let reported = 0;
+  setInterval(() => {
+    let received = 0;
+    for (const socket of sockets) received += socket.bytesRead;
+    if (received === reported) return;
+    reported = received;
+    process.stdout.write(JSON.stringify({ name: "airjam:received" }) + "\\n");
+  }, 1000).unref();
+}
+`)}`;
+
+/** Reports of work getting done; pnpm's retries and warnings are not movement. */
+const movingEvents = new Set([
+  "airjam:received",
+  "pnpm:progress",
+  "pnpm:fetching-progress",
+  "pnpm:stage",
+  "pnpm:stats",
+  "pnpm:lifecycle",
+]);
+
+const STANDSTILL_LIMIT_MS = 120_000;
+
+export interface DependencyInstallProgress {
+  /** Packages the project needs, once pnpm has resolved them. */
+  packages: number;
+  /** Packages downloaded or already on this computer. */
+  ready: number;
+}
+
 export class DependencyInstallObservation {
   private packages = new Map<string, Set<string>>();
   private started = performance.now();
@@ -26,16 +66,17 @@ export class DependencyInstallObservation {
   private importMethods = new Set<string>();
   private lifecycleScripts = 0;
   private errors = "";
-  accept(line: string) {
+  /** Records one line of pnpm's output; true when it shows the install moving forward. */
+  accept(line: string): boolean {
     let value: unknown;
     try {
       value = JSON.parse(line);
     } catch {
       this.errors = (this.errors + "\n" + line).slice(-16_384);
-      return;
+      return false;
     }
     const parsed = eventSchema.safeParse(value);
-    if (!parsed.success) return;
+    if (!parsed.success) return false;
     const event = parsed.data;
     if (
       event.method &&
@@ -68,6 +109,17 @@ export class DependencyInstallObservation {
       this.added = event.added;
     if (event.level === "error")
       this.errors = (this.errors + "\n" + line).slice(-16_384);
+    return movingEvents.has(event.name ?? "");
+  }
+  progress(): DependencyInstallProgress {
+    return {
+      packages: this.packages.size,
+      ready: this.count("found_in_store") + this.count("fetched"),
+    };
+  }
+  private count(status: string) {
+    return [...this.packages.values()].filter((states) => states.has(status))
+      .length;
   }
   failure(exitCode: number | null, signal: NodeJS.Signals | null = null) {
     return new Error(
@@ -75,13 +127,11 @@ export class DependencyInstallObservation {
     );
   }
   finish() {
-    const count = (status: string) =>
-      [...this.packages.values()].filter((states) => states.has(status)).length;
     return dependencyInstallObservationSchema.parse({
       durationMs: performance.now() - this.started,
       packageCount: this.packages.size,
-      reused: count("found_in_store"),
-      downloaded: count("fetched"),
+      reused: this.count("found_in_store"),
+      downloaded: this.count("fetched"),
       added: this.added,
       stages: this.stages,
       importMethods: [...this.importMethods].sort(),
@@ -104,7 +154,12 @@ export class DependencyInstallObservation {
   }
 }
 
-/** Workspace preparation, explicit upgrades and pinned tests share one installer. */
+/**
+ * Workspace preparation, explicit upgrades and pinned tests share one installer.
+ * It ends an install that stands still; callers wait for it instead of adding a limit of their own.
+ * What a failed install leaves behind is the caller's: pnpm goes on from it, and only the caller
+ * knows whether a tree that worked was there before.
+ */
 export async function installDependencies(
   directory: string,
   options: {
@@ -113,10 +168,15 @@ export async function installDependencies(
     lockfile?: "frozen" | "update";
     scripts?: "run" | "ignore";
     packageImportMethod?: "copy" | "clone-or-copy";
+    onProgress?: (progress: DependencyInstallProgress) => void;
   } = {},
 ) {
   options.signal?.throwIfAborted();
   const observation = new DependencyInstallObservation();
+  const standstill = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, standstill.signal])
+    : standstill.signal;
   const child = crossSpawn(
     resolvePnpmExecutable(),
     [
@@ -134,18 +194,37 @@ export async function installDependencies(
     {
       cwd: directory,
       stdio: ["ignore", "pipe", "pipe"],
-      signal: options.signal,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, RECEIVED_BYTES_REPORTER]
+          .filter(Boolean)
+          .join(" "),
+      },
+      signal,
       killSignal: "SIGKILL",
     },
   );
   if (!child.stderr || !child.stdout)
     throw new Error("The dependency installer requires piped output.");
+  const standstillTimer = setTimeout(
+    () =>
+      standstill.abort(
+        new Error(
+          `The install stood still for ${STANDSTILL_LIMIT_MS / 1000} seconds.`,
+        ),
+      ),
+    STANDSTILL_LIMIT_MS,
+  );
   const output = [child.stdout, child.stderr].map((input) =>
     createInterface({ input }),
   );
   const reading = Promise.all(
     output.map(async (reader) => {
-      for await (const line of reader) observation.accept(line);
+      for await (const line of reader) {
+        if (!observation.accept(line)) continue;
+        standstillTimer.refresh();
+        options.onProgress?.(observation.progress());
+      }
     }),
   );
   const finished = new Promise<{
@@ -166,18 +245,20 @@ export async function installDependencies(
   } catch (error) {
     child.kill("SIGKILL");
     await closed;
-    const failure = options.signal?.aborted
+    const failure = signal.aborted
       ? new Error(
-          observation.failure(child.exitCode, child.signalCode).message,
+          [
+            standstill.signal.reason?.message,
+            observation.failure(child.exitCode, child.signalCode).message,
+          ]
+            .filter(Boolean)
+            .join(" "),
           { cause: error },
         )
       : error;
-    await rm(path.join(directory, "node_modules"), {
-      recursive: true,
-      force: true,
-    });
     throw failure;
   } finally {
+    clearTimeout(standstillTimer);
     for (const reader of output) reader.close();
   }
 }

@@ -1,7 +1,10 @@
 import crossSpawn from "cross-spawn";
 import { ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -157,13 +160,14 @@ it.each([
     {
       cwd: "/not-used",
       stdio: ["ignore", "pipe", "pipe"],
-      signal: undefined,
+      env: expect.any(Object),
+      signal: expect.any(AbortSignal),
       killSignal: "SIGKILL",
     },
   );
 });
 
-it("waits for a real aborted installer to close before removing its writable tree", async () => {
+it("returns from a cancelled install only once pnpm has stopped writing", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "airjam-install-abort-"));
   const script = path.join(directory, "installer.cjs");
   const marker = path.join(directory, "ready");
@@ -190,7 +194,7 @@ it("waits for a real aborted installer to close before removing its writable tre
     expect(existsSync(marker)).toBe(true);
     cancellation.abort();
     await rejection;
-    expect(existsSync(path.join(directory, "node_modules"))).toBe(false);
+    await rm(path.join(directory, "node_modules"), { recursive: true });
     await delay(50);
     expect(existsSync(path.join(directory, "node_modules"))).toBe(false);
   } finally {
@@ -208,6 +212,84 @@ it("waits for a real aborted installer to close before removing its writable tre
       await closed;
     }
     await installation.catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("lets a slow install run while it moves and ends one that stands still", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = new ChildProcess();
+    const stdout = new PassThrough();
+    child.stdout = stdout;
+    child.stderr = new PassThrough();
+    child.stderr.push(null);
+    vi.mocked(crossSpawn).mockImplementationOnce(
+      (_command, _flags, options) => {
+        options?.signal?.addEventListener("abort", () => {
+          stdout.end();
+          child.emit("error", options.signal?.reason);
+          child.emit("close", null, "SIGKILL");
+        });
+        return child;
+      },
+    );
+    const progress = vi.fn();
+    const directory = path.join(tmpdir(), "airjam-install-standstill");
+    const installation = installDependencies(directory, {
+      onProgress: progress,
+    });
+    const rejection = expect(installation).rejects.toThrow(
+      "stood still for 120 seconds",
+    );
+    const event = (name: string, fields: object) =>
+      stdout.write(JSON.stringify({ name, ...fields }) + "\n");
+    for (let index = 0; index < 5; index++) {
+      event("pnpm:progress", {
+        packageId: `package-${index}`,
+        status: "fetched",
+      });
+      await vi.advanceTimersByTimeAsync(100_000);
+    }
+    expect(progress).toHaveBeenLastCalledWith({ packages: 5, ready: 5 });
+    expect(vi.mocked(crossSpawn).mock.lastCall?.[2]?.signal?.aborted).toBe(
+      false,
+    );
+    // Retrying an unanswered download is not movement.
+    event("pnpm:request-retry", { attempt: 1 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await rejection;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("counts the bytes of one long download as movement and keeps the counter out of install scripts", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "airjam-install-bytes-"));
+  const registry = createServer((_request, response) => {
+    response.write("first bytes");
+    setTimeout(() => response.end("last bytes"), 1_500);
+  });
+  await once(registry.listen(0, "127.0.0.1"), "listening");
+  const { port } = registry.address() as AddressInfo;
+  const script = path.join(directory, "installer.mjs");
+  await writeFile(
+    script,
+    `import http from "node:http";
+http.get("http://127.0.0.1:${port}", (response) => response.resume().on("end", () => {
+  console.log(JSON.stringify({ name: "pnpm:package-import-method", method: "copy" }));
+  if (process.env.NODE_OPTIONS.includes("--import")) process.exitCode = 1;
+}));`,
+  );
+  vi.mocked(crossSpawn).mockImplementationOnce((_command, _flags, options) =>
+    spawn(process.execPath, [script], options ?? {}),
+  );
+  const progress = vi.fn();
+  try {
+    await installDependencies(directory, { onProgress: progress });
+    expect(progress).toHaveBeenCalled();
+  } finally {
+    registry.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
