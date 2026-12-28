@@ -212,6 +212,9 @@ moves, on the server too. Commands are still carried out and seen by both, so a 
 change what somebody carries. Who closes their page or loses the line does not count.
 When somebody no longer pauses, a short count brings all back in, which
 `session.standing` tells, and everything goes on from just where it stood.
+No time passes for what is done meanwhile: the tick and every stopwatch stay as they
+were. `World.revision` counts on instead, and it is what names a snapshot, a place in a
+recording and what a page says it has.
 
 **A slow line.** `world.player(id)?.slow` says whether somebody's connection is too
 slow just now to play well, on everybody's screen alike; the words are the game's.

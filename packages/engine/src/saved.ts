@@ -7,7 +7,7 @@ import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
 import type { World } from "./world";
 
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
 /** Friends begin to look anew at whatever goes on from a save, so it holds hardly more than the moment. */
@@ -70,6 +70,7 @@ export const saveMatch = (
   writer.u8(worlds.length);
   worlds.forEach((one, index) => {
     writer.u32(one.tick);
+    writer.u32(one.revision);
     const before = worlds[index - 1];
     writeSnapshot(
       writer,
@@ -102,6 +103,7 @@ export const loadMatch = (
   const count = reader.u8();
   for (let index = 0; index < count; index += 1) {
     world.tick = reader.u32();
+    world.revision = reader.u32();
     readSnapshot(reader, world, game);
     if (index < count - 1) past.keep(world);
   }

@@ -45,7 +45,7 @@ export interface StepArrivals {
    */
   readonly own?: ReadonlyMap<PlayerId, readonly OwnStep[]>;
   readonly commands?: readonly SentCommand[];
-  /** The match stands still: only commands are carried out, and who is seated is noted. */
+  /** The match stands still: no time passes, only commands are carried out and who is seated is noted. */
   readonly still?: true;
 }
 
@@ -162,7 +162,7 @@ export class Match {
     });
     match.world.copy(world);
     for (const one of past.since(0)) match.past.keep(one);
-    match.recorder.startFrom(saved, world.tick);
+    match.recorder.startFrom(saved, world.revision);
     return match;
   }
 
@@ -181,11 +181,12 @@ export class Match {
 
   private take(arrivals: StepArrivals): StepResult {
     const { world, game } = this;
-    if (this.recorder.isFull(world.tick))
-      this.recorder.startFrom(this.save(), world.tick);
-    this.recorder.record(world.tick + 1, arrivals);
+    if (this.recorder.isFull(world.revision))
+      this.recorder.startFrom(this.save(), world.revision);
+    this.recorder.record(world.revision + 1, arrivals);
     this.before.copy(world);
-    world.tick += 1;
+    world.revision += 1;
+    if (!arrivals.still) world.tick += 1;
     if (arrivals.players) world.players = arrivals.players;
     const happenings: Happening[] = [];
     const faults: GameFault[] = [];
@@ -329,7 +330,7 @@ export class Match {
         payload: payload.data as never,
         random: secretChance(
           this.options.secret,
-          world.tick,
+          world.revision,
           COMMAND_CHANCE + index,
         ),
         emit: createEmit(world.tick, caused),

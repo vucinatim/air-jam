@@ -757,6 +757,17 @@ it("a recording of commands that carry nothing, or what no command can, replays"
   expect(replay(counting, recording).world.facts(Score).points).toBe(1);
 });
 
+it("a page tells a match of any other version from its own, whatever comes after", () => {
+  const page = new Client(counting, 1);
+  const writer = new ByteWriter();
+  writer.u8(2);
+  for (const told of [9, 0]) writer.u32(told);
+  writer.u8(1);
+  for (const told of [77, 5, languageOf(counting) ^ 1]) writer.u32(told);
+  page.receive(writer.finish(), 0);
+  expect(page.status.phase).toBe("outdated");
+});
+
 it("a message grows its buffer without losing what comes next", () => {
   const writer = new ByteWriter();
   writer.json("x".repeat(5000));
