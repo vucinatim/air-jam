@@ -57,7 +57,7 @@ const STALE_STEPS = 30;
 /** Where the match awaits them, they are worth saying for as long as it does. */
 const AWAITED_STEPS = 60;
 /**
- * Own steps older than this without any news of them will not count any more.
+ * Own steps this much older than an answer takes will not count any more.
  * Without a limit a page that fell behind works them all out again with every
  * bit of news, falls further behind meanwhile, and never comes back.
  */
@@ -581,7 +581,8 @@ export class Client implements NetworkSession {
         if (gained) this.correct(() => this.guessAgain(newest));
       }
       while (this.tick < Math.floor(own)) this.stepOnce(view);
-      this.giveUp(this.tick - LOST_STEPS);
+      const answered = (this.flight.quickestMs ?? 0) / this.stepMs;
+      this.giveUp(this.tick - LOST_STEPS - Math.ceil(answered));
       if (stoodStill)
         // What waited for this page meanwhile is handed over right after.
         this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };

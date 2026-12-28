@@ -175,6 +175,20 @@ describe.each([
     expect((at() - from) / 2).toBeCloseTo(SPEED, 0);
   });
 
+  it("are never put right on a line that is only slow", () => {
+    const { page, watch } = played({
+      ...networkProfiles.good,
+      delayMs: 1_250,
+      loss: 0,
+    });
+    watch(6);
+    const { movedByCorrections } = page.report;
+    watch(3);
+    expect(page.report.movedByCorrections - movedByCorrections).toBeLessThan(
+      0.01,
+    );
+  });
+
   it("play on in a match that came back from an earlier save", () => {
     const { match, page, at, watch, cut, apartAtRest } = played();
     const saved = match.authority.save();
