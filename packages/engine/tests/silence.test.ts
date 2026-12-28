@@ -150,7 +150,7 @@ describe.each([
   });
 
   it("are not thrown back either when the new line is judged too badly at first", () => {
-    const { match, watch, apartAtRest } = played(networkProfiles.bad, 9);
+    const { match, watch, apartAtRest } = played(networkProfiles.bad, 24);
     match.disconnect(1);
     match.play(2.4);
     match.reconnect(1);
