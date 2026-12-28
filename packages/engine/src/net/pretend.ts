@@ -36,7 +36,7 @@ export const networkProfiles = {
   good: { delayMs: 20, jitterMs: 5, loss: 0.001, carries: "stream" },
   far: { delayMs: 75, jitterMs: 15, loss: 0, carries: "stream" },
   bad: { delayMs: 75, jitterMs: 25, loss: 0.02, carries: "stream" },
-  /** Tim's Mac on his own Wi-Fi to a match in the nearest city, measured. */
+  /** A Mac on its own Wi-Fi to a match in the nearest city, measured. */
   macWifi: {
     delayMs: 11,
     jitterMs: 4,
@@ -44,7 +44,7 @@ export const networkProfiles = {
     carries: "stream",
     pauses: { everyMs: 512, lastMs: 85 },
   },
-  /** What Tim first called barely playable: stalls run into one another. */
+  /** What a player first called barely playable: stalls run into one another. */
   awful: { delayMs: 75, jitterMs: 75, loss: 0.075, carries: "stream" },
   /** A good line on which somebody sends a video beside the game. */
   crowded: {

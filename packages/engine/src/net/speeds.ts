@@ -16,21 +16,28 @@ export const distance = (
 export class Speeds {
   private readonly fastest = new Map<EntityId, number>();
 
-  /** Compares two snapshots, one after the other. */
-  watch(before: World, after: World): void {
+  /** Compares two snapshots, one after the other; `same` is `after.sameAs(before)`. */
+  watch(before: World, after: World, same: Uint8Array): void {
     const steps = after.tick - before.tick;
     if (steps <= 0) return;
     for (const id of this.fastest.keys())
       if (after.slotOf(id) === undefined) this.fastest.delete(id);
+    const fades = FADES ** (steps / 2);
     for (const slot of after.living()) {
       const id = after.ids.array[slot];
+      if (same[slot] === 1) {
+        const left = (this.fastest.get(id) ?? 0) * fades;
+        if (left > STILL) this.fastest.set(id, left);
+        else this.fastest.delete(id);
+        continue;
+      }
       const old = before.slotOf(id);
       const from = old === undefined ? null : before.placeOf(old);
       const to = after.placeOf(slot);
       if (!from || !to) continue;
       const jumped = before.jumps.array[old!] !== after.jumps.array[slot];
       const speed = jumped ? 0 : distance(from, to) / steps;
-      const known = (this.fastest.get(id) ?? 0) * FADES ** (steps / 2);
+      const known = (this.fastest.get(id) ?? 0) * fades;
       this.fastest.set(id, Math.max(speed, known));
     }
   }

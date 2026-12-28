@@ -10,6 +10,8 @@ export interface Column {
   readonly kind: ColumnKind;
   readonly blend: Blend;
   readonly single: boolean;
+  /** See `Fineness`. */
+  readonly grain: number | null;
   array: ColumnArray;
 }
 
@@ -24,8 +26,12 @@ export const columnCell = (kind: ColumnKind): number => (kind === "u8" ? 1 : 4);
 
 export const createColumn = (
   kind: ColumnKind,
-  { blend = "step", single = false }: { blend?: Blend; single?: boolean } = {},
-): Column => ({ kind, blend, single, array: new arrayOf[kind](0) });
+  {
+    blend = "step",
+    single = false,
+    grain = null,
+  }: { blend?: Blend; single?: boolean; grain?: number | null } = {},
+): Column => ({ kind, blend, single, grain, array: new arrayOf[kind](0) });
 
 /** Points every column at its part of one buffer sized for `capacity` slots. */
 export const layColumns = (
@@ -58,14 +64,18 @@ export interface StoredField {
   readonly columns: readonly Column[];
   plain: unknown[];
   /** The vectors lent out, by slot. */
-  readonly vectors: Row[];
+  readonly vectors: (Row | undefined)[];
 }
 
 const columnsOf = (spec: FieldSpec, single: boolean): Column[] => {
   switch (spec.kind) {
     case "number":
       return [
-        createColumn(spec.whole ? "i32" : "f32", { blend: spec.blend, single }),
+        createColumn(spec.whole ? "i32" : "f32", {
+          blend: spec.blend,
+          single,
+          grain: spec.grain,
+        }),
       ];
     case "stopwatch":
       return [createColumn("i32", { single })];
@@ -76,7 +86,7 @@ const columnsOf = (spec: FieldSpec, single: boolean): Column[] => {
       return [createColumn("u32", { single })];
     case "vector":
       return spec.axes.map(() =>
-        createColumn("f32", { blend: "glide", single }),
+        createColumn("f32", { blend: "glide", single, grain: spec.grain }),
       );
     case "plain":
       return [];
@@ -112,22 +122,39 @@ export class Touches {
 export class Moments {
   /** Steps with their fraction. */
   world = 0;
+  private others: number | null = null;
   private readonly slots = new Map<number, number>();
 
-  constructor(readonly stepsPerSecond: number) {}
+  constructor(
+    readonly stepsPerSecond: number,
+    /** Steps the slower clock has lost up to a moment. */
+    readonly lost: (moment: number) => number = () => 0,
+  ) {}
 
   at(slot: number | null): number {
-    return slot === null ? this.world : (this.slots.get(slot) ?? this.world);
+    return slot === null ? this.world : (this.slots.get(slot) ?? this.rest);
   }
 
   set(slot: number, moment: number): void {
     this.slots.set(slot, moment);
   }
 
+  /** Everything but what is said otherwise after this stands at a moment, while the world's facts stay at theirs. */
+  entitiesAt(moment: number): void {
+    this.others = moment;
+    if (this.slots.size > 0) this.slots.clear();
+  }
+
+  /** The moment of what no other is known for. */
+  get rest(): number {
+    return this.others ?? this.world;
+  }
+
   /** Everything stands at one moment again. */
   allAt(moment: number): void {
     this.world = moment;
-    this.slots.clear();
+    this.others = null;
+    if (this.slots.size > 0) this.slots.clear();
   }
 }
 
@@ -190,8 +217,9 @@ const writeCell = (
   touches: Touches,
 ): void => {
   requireWritable(slot, touches);
+  const { grain } = column;
   const before = column.array[slot];
-  column.array[slot] = value;
+  column.array[slot] = grain ? Math.round(value / grain) * grain : value;
   if (column.array[slot] !== before) touches.note(slot);
 };
 
@@ -238,6 +266,40 @@ const vectorAccessor = (
   };
 };
 
+/** A stopwatch keeps the step it began at on everybody's clock, and only reads slower. */
+const slowStopwatch = (
+  column: Column,
+  path: string,
+  touches: Touches,
+  moments: Moments,
+  single: boolean,
+): Accessor => {
+  const ranFrom = (began: number, moment: number) =>
+    moment - began - moments.lost(moment) + moments.lost(began);
+  return {
+    get() {
+      const began = column.array[this[SLOT]];
+      if (began === NEVER) return Number.POSITIVE_INFINITY;
+      const moment = moments.at(single ? null : this[SLOT]);
+      return Math.max(0, ranFrom(began, moment)) / moments.stepsPerSecond;
+    },
+    set(value: unknown) {
+      if (value === Number.POSITIVE_INFINITY)
+        return writeCell(column, this[SLOT], NEVER, touches);
+      const moment = moments.at(single ? null : this[SLOT]);
+      const wanted = finite(value, path) * moments.stepsPerSecond;
+      let late = moment;
+      let early = moment - wanted - (wanted > 0 ? moments.lost(moment) : 0);
+      while (late - early > 0.5) {
+        const middle = (late + early) / 2;
+        if (ranFrom(middle, moment) > wanted) early = middle;
+        else late = middle;
+      }
+      writeCell(column, this[SLOT], Math.round(late), touches);
+    },
+  };
+};
+
 const accessorOf = (
   stored: StoredField,
   path: string,
@@ -261,6 +323,8 @@ const accessorOf = (
         },
       };
     case "stopwatch":
+      if (spec.slows)
+        return slowStopwatch(column, path, touches, moments, single);
       return {
         get() {
           const began = column.array[this[SLOT]];
@@ -339,7 +403,7 @@ export class RowStore {
   readonly has: Column | null;
   readonly fields: readonly StoredField[];
   private readonly gate: Gate;
-  private readonly rows: Row[] = [];
+  private readonly rows: (Row | undefined)[] = [];
   private readonly OwnRow: new (slot: number) => Row;
 
   constructor(
@@ -397,8 +461,9 @@ export class RowStore {
       this.rows,
       ...this.fields.map(({ vectors }) => vectors),
     ]) {
-      if (lent[slot]) lent[slot][SLOT] = NOWHERE;
-      delete lent[slot];
+      if (!lent[slot]) continue;
+      lent[slot][SLOT] = NOWHERE;
+      lent[slot] = undefined;
     }
   }
 

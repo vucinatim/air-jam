@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   component,
   defineGame,
+  event,
+  facts,
   float,
   Match,
   oneOf,
@@ -13,6 +15,8 @@ import {
   type Player,
   type StepArrivals,
 } from "../src/index";
+import { Authority } from "../src/net/authority";
+import type { Late } from "../src/net/punctuality";
 import { playLocally } from "../src/play";
 import { networkProfiles, pretendMatch } from "../src/testing";
 import * as arena from "./arena";
@@ -133,6 +137,34 @@ describe("a match", () => {
     expect(() => replay(leaky, match.recording())).toThrow(/outside the world/);
   });
 
+  it("lets a rule decide on what was reported in its own step, and nothing older", () => {
+    const Target = component("target", { health: float(10) });
+    const TargetPrefab = prefab("target", [Target]);
+    const Struck = event("struck", { damage: float() });
+    const range = defineGame({
+      name: "range",
+      input: {},
+      world: [Target],
+      prefabs: [TargetPrefab],
+      events: [Struck],
+      systems: [
+        rule("enter", ({ world, tick }) => {
+          if (tick === 1) world.spawn(TargetPrefab);
+        }),
+        system("shoot", [Target], ({ emit, tick }) => {
+          if (tick === 2) for (const damage of [1, 2]) emit(Struck, { damage });
+        }),
+        rule("settle", ({ world, reported }) => {
+          for (const { damage } of reported(Struck))
+            world.each(Target)[0].target.health -= damage;
+        }),
+      ],
+    });
+    const match = new Match(range, options);
+    steps(match, 4);
+    expect(match.world.each(Target)[0].target.health).toBe(7);
+  });
+
   it("keeps ids, references and values right while the world grows and shrinks", () => {
     const Thing = component("thing", { size: float() });
     const Box = prefab("box", [Thing]);
@@ -180,7 +212,48 @@ describe("a recording that keeps only the latest steps", () => {
   });
 });
 
+it("says to its host when its steps come late, and with how much in the world", () => {
+  const told: Late[] = [];
+  const match = new Match(arena.arena, options);
+  const authority = new Authority(match, 1, {
+    onLate: (late) => told.push(late),
+  });
+  const play = (from: number, seconds: number, everyMs: number) => {
+    for (let now = from; now < from + seconds * 1000; now += everyMs)
+      authority.advance(now);
+  };
+  play(0, 21, 1000 / 60);
+  expect(told).toEqual([]);
+  play(21_000, 21, 400);
+  expect(told.length).toBeGreaterThan(0);
+  expect(told.at(-1)).toMatchObject({ longestMs: 383, usualMs: 383 });
+  expect(told.at(-1)!.lostMs).toBeGreaterThan(1000);
+});
+
 describe("playing on one machine", () => {
+  it("deals other things with another seed, and the same with the same", () => {
+    const Hand = component("hand", { card: float() });
+    const HandPrefab = prefab("hand", [Hand]);
+    const table = defineGame({
+      name: "table",
+      input: {},
+      world: [Hand],
+      prefabs: [HandPrefab],
+      systems: [
+        rule("deal", ({ world, random, tick }) => {
+          if (tick === 1) world.spawn(HandPrefab, { hand: { card: random() } });
+        }),
+      ],
+    });
+    const cardOf = (seed: number) => {
+      const session = playLocally(table, { seed });
+      session.frame(0);
+      return session.world.each(Hand)[0].hand.card;
+    };
+    expect(cardOf(1)).toBe(cardOf(1));
+    expect(cardOf(1)).not.toBe(cardOf(2));
+  });
+
   it("draws smoothly between steps, never loses a tap and answers commands", async () => {
     const session = playLocally(arena.arena, {
       bots: [() => ({})],
@@ -290,5 +363,50 @@ describe("playing on one machine", () => {
     });
     expect(oldest.rest).toBeGreaterThan(30 / 60);
     expect(oldest.leap).toBeLessThan(12 / 60);
+  });
+});
+
+describe("a clock that slows", () => {
+  const Breeze = facts("breeze", { from: float(), until: float() });
+  const Leaf = component("leaf", {
+    fell: stopwatch({ slows: true }),
+    grew: stopwatch(),
+  });
+  const LeafBody = prefab("leaf", [Leaf]);
+  /** Between two steps it runs at a quarter of its speed. */
+  const game = defineGame({
+    name: "breeze",
+    input: arena.arena.input,
+    world: [Breeze, Leaf],
+    prefabs: [LeafBody],
+    slowed: (world, moment) => {
+      const { from, until } = world.facts(Breeze);
+      return Math.max(0, Math.min(moment, until) - from) * 0.75;
+    },
+    systems: [
+      rule("ring", ({ world, tick }) => {
+        if (tick === 1) {
+          Object.assign(world.facts(Breeze), { from: 11, until: 51 });
+          world.spawn(LeafBody, { leaf: { fell: 0, grew: 0 } });
+        }
+        if (tick === 31) world.spawn(LeafBody, { leaf: { fell: 2 / 60 } });
+      }),
+    ],
+  });
+
+  it("is read slower while it lasts, smoothly and without being written", () => {
+    const match = new Match(game, options);
+    steps(match, 31);
+    const [first, second] = match.world.each(Leaf);
+    expect(first.leaf.grew * 60).toBeCloseTo(30);
+    expect(first.leaf.fell * 60).toBeCloseTo(15);
+    expect(second.leaf.fell * 60).toBeCloseTo(2, 0);
+
+    const between = match.past.blank();
+    match.past.show(between, 30.5);
+    expect(between.each(Leaf)[0].leaf.fell * 60).toBeCloseTo(14.875);
+
+    steps(match, 30);
+    expect(first.leaf.fell * 60).toBeCloseTo(30);
   });
 });

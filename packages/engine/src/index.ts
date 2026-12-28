@@ -10,11 +10,13 @@ export {
   type Command,
   type CommandContext,
   type Component,
+  type DecidingContext,
   type Entity,
   type Facts,
   type GameEvent,
   type KnownTo,
   type Prefab,
+  type ReadonlyRow,
   type ReadonlyWith,
   type RuleContext,
   type Sender,
@@ -42,7 +44,7 @@ export {
   type Vec3,
 } from "./fields";
 export { defineGame, type Game, type GameDeclaration } from "./game";
-export { axis, button, defineAirJamInput, stick } from "./input";
+export { axis, button, defineAirJamInput, gaze, stick } from "./input";
 export {
   Match,
   type Answer,

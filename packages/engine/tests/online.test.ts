@@ -4,6 +4,7 @@ import {
   component,
   defineAirJamInput,
   defineGame,
+  event,
   facts,
   int,
   prefab,
@@ -236,6 +237,53 @@ describe("an online match", () => {
       );
     },
   );
+
+  it("shows a player all their shot met at once, and each of it once", () => {
+    const aim = defineAirJamInput({ fire: button("pressed") });
+    const Gun = component("gun", { shots: int() });
+    const GunPrefab = prefab("gun", [Gun]);
+    const Met = event("met", { shot: int(), target: int() });
+    const range = defineGame({
+      name: "range",
+      input: aim,
+      world: [Gun],
+      prefabs: [GunPrefab],
+      events: [Met],
+      systems: [
+        rule("enter", ({ world, tick }) => {
+          if (tick === 1) world.spawn(GunPrefab, { owner: 1 });
+        }),
+        system("fire", [Gun], ({ self, input, emit }) => {
+          if (!input(aim).fire) return;
+          self.gun.shots += 1;
+          for (const target of [1, 2, 3])
+            emit(Met, { shot: self.gun.shots, target });
+        }),
+      ],
+    });
+    let pulls = 0;
+    const match = pretendMatch(range, {
+      bots: [({ now }) => ({ fire: now > 1000 * (pulls + 1) && !!++pulls })],
+      network: networkProfiles.good,
+      seed: 5,
+    });
+    const together: string[][] = [];
+    let met: string[] = [];
+    match.play(0.5);
+    match.clients
+      .get(1)!
+      .on(Met, ({ shot, target }) => met.push(`${shot}.${target}`));
+    match.play(4, () => {
+      if (met.length > 0) together.push(met);
+      met = [];
+    });
+    expect(together.length).toBeGreaterThan(2);
+    expect(together).toEqual(
+      together.map((_, index) =>
+        [1, 2, 3].map((target) => `${index + 1}.${target}`),
+      ),
+    );
+  });
 
   it("answers commands and never sends a player what they may not know", async () => {
     const match = pretendMatch(cards.arena, {

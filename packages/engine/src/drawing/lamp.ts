@@ -28,6 +28,24 @@ class LampNode extends PointLightNode {
   }
 }
 
-/** A point light that costs only the points it reaches, so a dark or distant one is free. */
-export class Lamp extends PointLight {}
+/**
+ * A point light that costs only the points it reaches, so a dark or distant one
+ * is free. It is there from the start and put out with an intensity of 0: when
+ * a scene gains or loses a light, every lit material is made anew, and the
+ * picture stands still for it, for seconds on a machine that sees them first.
+ */
+export class Lamp extends PointLight {
+  constructor(...given: ConstructorParameters<typeof PointLight>) {
+    super(...given);
+    Object.defineProperty(this, "visible", {
+      get: () => true,
+      set(visible: boolean) {
+        if (!visible)
+          throw new Error(
+            "A lamp is put out with intensity 0. Hiding it would make every lit material anew.",
+          );
+      },
+    });
+  }
+}
 Lamp.registerNode(LampNode);

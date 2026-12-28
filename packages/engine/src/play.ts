@@ -31,6 +31,14 @@ export type SessionStatus =
   /** The game's own code broke; the last good world stays readable. */
   | { readonly phase: "broken"; readonly reason: string };
 
+export interface Standing {
+  /** Milliseconds until the match goes on, or null while everybody still pauses. */
+  readonly goesOnInMs: number | null;
+}
+
+/** How long everybody has to be ready again before a match goes on. */
+export const GOES_ON_AFTER_MS = 2_400;
+
 /**
  * One screen's side of a match, the same wherever the match is decided. Call
  * `frame` once per drawn frame, then draw `world`.
@@ -47,6 +55,12 @@ export interface Session {
   readonly status: SessionStatus;
   /** The world as it looks at the last frame: smooth between steps, and only to read. */
   readonly world: ReadWorld;
+  /**
+   * Seconds of game time at which the player's own things are shown, which is
+   * later than `world.time` where the others are elsewhere. For what the game
+   * works out from its clock alone and the player stands on.
+   */
+  readonly ownTime: number;
   frame(now: number): void;
   /**
    * Says that the player can see the game and play, for rules to read from
@@ -54,6 +68,15 @@ export interface Session {
    * whatever match this page finds itself.
    */
   ready(): void;
+  /**
+   * Says that the player wants a pause, or that it is over. In a game that
+   * `pauses`, the match stands still once everybody connected wants one, and
+   * goes on after a short count when somebody no longer does. Everyone reads
+   * from `Player.paused` who waits.
+   */
+  pause(wanted: boolean): void;
+  /** Set while the match stands still, with what is left of the count before it goes on. */
+  readonly standing: Standing | null;
   /** The controls held from now on; those left out are released or centred. */
   control(held: HeldControls): void;
   send<Payload>(command: Command<Payload>, payload: Payload): Promise<Answer>;
@@ -76,8 +99,12 @@ export interface LocalSession extends Session {
 }
 
 const MAX_STEPS_PER_FRAME = 5;
-/** Everything runs on the one machine that plays, so nothing can be kept from it. */
-const NOBODY_TO_HIDE_FROM = "0".repeat(64);
+/**
+ * Everything runs on the one machine that plays, so nothing can be kept from
+ * it. What rules draw only has to differ from seed to seed.
+ */
+const secretOf = (seed: number): string =>
+  (seed >>> 0).toString(16).padStart(64, "0");
 
 /** Plays a match on this machine alone, deciding everything here. */
 export const playLocally = (
@@ -95,7 +122,7 @@ export const playLocally = (
   },
 ): LocalSession => {
   requireSeats(game, 1 + bots.length);
-  const match = new Match(game, { seed, secret: NOBODY_TO_HIDE_FROM });
+  const match = new Match(game, { seed, secret: secretOf(seed) });
   const before = new World(game);
   const stepMs = 1000 / game.stepsPerSecond;
   const seats = [null, ...bots].map((bot, index) => ({
@@ -112,11 +139,14 @@ export const playLocally = (
   // Bots see the game from the start.
   const ready = new Set(seats.filter(({ bot }) => bot).map(({ id }) => id));
   let seatsChanged = true;
+  let isPaused = false;
+  /** When the match goes on, by the frames' clock; `Infinity` while it is paused, null while it runs. */
+  let standsUntil: number | null = null;
   let playedMs = 0;
   let lastFrameAt: number | null = null;
   let owed = 0;
 
-  const step = () => {
+  const step = (still = false) => {
     before.copy(match.world);
     const commands = waiting.splice(0);
     const { answers, happenings } = match.step({
@@ -129,12 +159,17 @@ export const playLocally = (
             ready: ready.has(id),
             slow: false,
             leader: !bot,
+            paused: !bot && isPaused,
           }),
         ),
       }),
-      controls: new Map(
-        seats.map(({ id, sampler, held }) => [id, sampler.sample(held)]),
-      ),
+      ...(still
+        ? { still: true as const }
+        : {
+            controls: new Map(
+              seats.map(({ id, sampler, held }) => [id, sampler.sample(held)]),
+            ),
+          }),
       commands: commands.map(({ sent }) => sent),
     });
     seatsChanged = false;
@@ -155,6 +190,9 @@ export const playLocally = (
     run: 0,
     decidedBy: seats[0].id,
     world: seat.shown,
+    get ownTime() {
+      return seat.shown.time;
+    },
     // Only the screen in front of the match moves it on.
     frame: () => {},
     get status(): SessionStatus {
@@ -165,6 +203,16 @@ export const playLocally = (
     ready() {
       seatsChanged ||= !ready.has(seat.id);
       ready.add(seat.id);
+    },
+    pause(wanted) {
+      if (seat.bot || wanted === isPaused) return;
+      isPaused = wanted;
+      seatsChanged = true;
+    },
+    get standing(): Standing | null {
+      if (standsUntil === null) return null;
+      const left = standsUntil - (lastFrameAt ?? 0);
+      return { goesOnInMs: Number.isFinite(left) ? Math.max(0, left) : null };
     },
     control(held) {
       seat.held = holdControls(game.input, seat.held, held);
@@ -196,7 +244,19 @@ export const playLocally = (
     session: sessionOf(seat),
   }));
   mine.session.frame = (now) => {
-    if (!match.broken) {
+    // Nobody is here but this player and bots, who never mind.
+    if (game.pauses && isPaused) standsUntil = Number.POSITIVE_INFINITY;
+    else if (standsUntil === Number.POSITIVE_INFINITY)
+      standsUntil = now + GOES_ON_AFTER_MS;
+    else if (standsUntil !== null && now >= standsUntil) standsUntil = null;
+    if (standsUntil !== null && !match.broken) {
+      lastFrameAt = now;
+      for (const { sampler, held } of seats) sampler.forget(held);
+      if (seatsChanged || waiting.length > 0) step(true);
+      // Nothing is on its way anywhere, so what a command changed is seen at once.
+      before.copy(match.world);
+      owed = 0;
+    } else if (!match.broken) {
       const passed =
         lastFrameAt === null ? stepMs : Math.max(0, now - lastFrameAt);
       playedMs += passed;

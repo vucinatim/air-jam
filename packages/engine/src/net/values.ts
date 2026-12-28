@@ -3,17 +3,36 @@ import { ownJson } from "../owned";
 import type { Column, StoredField } from "../rows";
 import type { ByteReader, ByteWriter } from "./bytes";
 
-const writeCell = (writer: ByteWriter, column: Column, slot: number): void => {
+/** Whole numbers of either sign, the small ones small: 0, -1, 1, -2, 2 and so on. */
+const toCount = (value: number): number =>
+  value < 0 ? -value * 2 - 1 : value * 2;
+const fromCount = (count: number): number =>
+  count % 2 === 1 ? -(count + 1) / 2 : count / 2;
+
+const writeCell = (
+  writer: ByteWriter,
+  column: Column,
+  slot: number,
+  before: number,
+): void => {
   const value = column.array[slot];
-  if (column.kind === "f32") writer.f32(value);
+  if (column.grain)
+    writer.count(toCount(Math.round((value - before) / column.grain)));
+  else if (column.kind === "f32") writer.f32(value);
   else if (column.kind === "i32") writer.i32(value);
   else if (column.kind === "u32") writer.count(value);
   else writer.u8(value);
 };
 
-const readCell = (reader: ByteReader, column: Column, slot: number): void => {
-  column.array[slot] =
-    column.kind === "f32"
+const readCell = (
+  reader: ByteReader,
+  column: Column,
+  slot: number,
+  before: number,
+): void => {
+  column.array[slot] = column.grain
+    ? before + fromCount(reader.count()) * column.grain
+    : column.kind === "f32"
       ? reader.f32()
       : column.kind === "i32"
         ? reader.i32()
@@ -22,23 +41,37 @@ const readCell = (reader: ByteReader, column: Column, slot: number): void => {
           : reader.u8();
 };
 
+/** Writes a field whole, or, where it has a grain, as the difference from what it was. */
 export const writeField = (
   writer: ByteWriter,
   field: StoredField,
   slot: number,
+  before: { readonly field: StoredField; readonly slot: number } | null,
 ): void => {
   if (field.spec.kind === "plain") writer.json(field.plain[slot]);
-  else for (const column of field.columns) writeCell(writer, column, slot);
+  else
+    field.columns.forEach((column, part) =>
+      writeCell(
+        writer,
+        column,
+        slot,
+        before ? before.field.columns[part].array[before.slot] : 0,
+      ),
+    );
 };
 
+/** Reads what `writeField` wrote; a difference is from what the field holds now. */
 export const readField = (
   reader: ByteReader,
   field: StoredField,
   slot: number,
+  isDifference: boolean,
 ): void => {
   if (field.spec.kind === "plain")
     field.plain[slot] = ownJson(reader.json(), field.name);
-  else for (const column of field.columns) readCell(reader, column, slot);
+  else
+    for (const column of field.columns)
+      readCell(reader, column, slot, isDifference ? column.array[slot] : 0);
 };
 
 const writeValue = (

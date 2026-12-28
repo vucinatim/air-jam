@@ -27,7 +27,19 @@ export const knowledgeOf = (world: World, player: PlayerId): Knowledge => {
     if (!store.has && knowsStore(store, world, player, null))
       data[index * capacity] = 1;
   });
+  const isOpen = (store: RowStore) =>
+    !game.sight && store.declaration.knownTo === "everyone";
+  stores.forEach((store, index) => {
+    if (store.has && isOpen(store)) data.set(store.has.array, index * capacity);
+  });
+  const others = stores.flatMap((store, index) =>
+    isOpen(store) ? [] : [{ store, index }],
+  );
   for (const slot of world.living()) {
+    if (others.length === 0) {
+      entities[slot] = 1;
+      continue;
+    }
     const entity = world.entityAt(slot);
     if (
       entity.owner !== player &&
@@ -36,13 +48,12 @@ export const knowledgeOf = (world: World, player: PlayerId): Knowledge => {
     )
       continue;
     entities[slot] = 1;
-    stores.forEach((store, index) => {
+    for (const { store, index } of others)
       if (
         store.has?.array[slot] === 1 &&
         knowsStore(store, world, player, entity.owner)
       )
         data[index * capacity + slot] = 1;
-    });
   }
   return { capacity, entities, data };
 };
@@ -66,6 +77,8 @@ const FACTS = -1;
 const WHOLE = 0;
 const CHANGED = 1;
 const GONE = 2;
+/** Which fields of a component changed is told in bits, so many to a number. */
+const FIELDS_AT_ONCE = 28;
 
 const writeRow = (
   writer: ByteWriter,
@@ -74,17 +87,37 @@ const writeRow = (
   before: RowStore | null,
   beforeSlot: number,
 ): void => {
-  const changed = store.fields.filter(
-    (field, index) =>
-      !before || fieldDiffers(field, slot, before.fields[index], beforeSlot),
-  );
-  if (before) {
-    writer.count(changed.length);
-    for (const field of changed) {
-      writer.u8(store.fields.indexOf(field));
-      writeField(writer, field, slot);
-    }
-  } else for (const field of store.fields) writeField(writer, field, slot);
+  if (!before) {
+    for (const field of store.fields) writeField(writer, field, slot, null);
+    return;
+  }
+  const { fields } = store;
+  for (let first = 0; first < fields.length; first += FIELDS_AT_ONCE) {
+    const some = fields.slice(first, first + FIELDS_AT_ONCE);
+    const changed = some.map((field, index) =>
+      fieldDiffers(field, slot, before.fields[first + index], beforeSlot),
+    );
+    writer.count(
+      changed.reduce((bits, is, index) => (is ? bits | (1 << index) : bits), 0),
+    );
+    some.forEach((field, index) => {
+      if (changed[index])
+        writeField(writer, field, slot, {
+          field: before.fields[first + index],
+          slot: beforeSlot,
+        });
+    });
+  }
+};
+
+const readChanges = (reader: ByteReader, store: RowStore, slot: number) => {
+  const { fields } = store;
+  for (let first = 0; first < fields.length; first += FIELDS_AT_ONCE) {
+    const changed = reader.count();
+    fields.slice(first, first + FIELDS_AT_ONCE).forEach((field, index) => {
+      if ((changed & (1 << index)) !== 0) readField(reader, field, slot, true);
+    });
+  }
 };
 
 const rowDiffers = (
@@ -150,10 +183,8 @@ export const writeSnapshot = (
     beforeSlot: number | null,
     found: ReturnType<typeof operations>,
   ) => {
-    writer.u8(found.length);
     for (const { index, operation } of found) {
-      writer.u8(index);
-      writer.u8(operation);
+      writer.count(index * 3 + operation);
       if (operation === GONE) continue;
       writeRow(
         writer,
@@ -165,20 +196,31 @@ export const writeSnapshot = (
     }
   };
 
-  writeOperations(FACTS, before && FACTS, operations(FACTS, before && FACTS));
+  const facts = operations(FACTS, before && FACTS);
+  writer.count(facts.length);
+  writeOperations(FACTS, before && FACTS, facts);
 
+  // Ids go up, so each is told by how much further it is than the last.
+  let last = 0;
   if (before)
     for (const slot of before.world.living()) {
       if (before.knowledge.entities[slot] === 0) continue;
       const id = before.world.ids.array[slot];
       const slotNow = world.slotOf(id);
-      if (slotNow === undefined || knowledge.entities[slotNow] === 0)
-        writer.count(id);
+      if (slotNow !== undefined && knowledge.entities[slotNow] === 1) continue;
+      writer.count(id - last);
+      last = id;
     }
   writer.count(0);
+  last = 0;
 
+  const same = before && world.sameAs(before.world);
+  const knowsTheSame = (slot: number) =>
+    before!.knowledge.entities[slot] === 1 &&
+    world.stores.every((_, index) => knows(index, slot) === knew(index, slot));
   for (const slot of world.living()) {
     if (knowledge.entities[slot] === 0) continue;
+    if (same?.[slot] === 1 && knowsTheSame(slot)) continue;
     const id = world.ids.array[slot];
     const slot0 = before?.world.slotOf(id);
     const beforeSlot =
@@ -191,8 +233,9 @@ export const writeSnapshot = (
       before!.world.owners.array[beforeSlot] !== world.owners.array[slot] ||
       before!.world.jumps.array[beforeSlot] !== world.jumps.array[slot];
     if (found.length === 0 && !headed) continue;
-    writer.count(id);
-    writer.u8(headed ? 1 : 0);
+    writer.count(id - last);
+    last = id;
+    writer.count(found.length * 2 + (headed ? 1 : 0));
     if (headed) {
       writer.u8(world.owners.array[slot]);
       writer.u8(world.prefabs.array[slot]);
@@ -210,11 +253,12 @@ export const readSnapshot = (
   game: Game,
 ): void => {
   if (reader.u8() === 1) world.players = reader.json() as readonly Player[];
-  const readOperations = (slot: number) => {
-    const count = reader.u8();
+  const readOperations = (slot: number, count: number) => {
     for (let read = 0; read < count; read += 1) {
-      const store = world.stores[reader.u8()];
-      const operation = reader.u8();
+      const told = reader.count();
+      const store = world.stores[Math.floor(told / 3)];
+      if (!store) throw new RangeError("There is no such component.");
+      const operation = told % 3;
       if (operation === GONE) {
         if (store.has) store.has.array[slot] = 0;
         else store.start(slot);
@@ -222,20 +266,20 @@ export const readSnapshot = (
       }
       if (store.has) store.has.array[slot] = 1;
       if (operation === WHOLE)
-        for (const field of store.fields) readField(reader, field, slot);
-      else {
-        const changed = reader.count();
-        for (let index = 0; index < changed; index += 1)
-          readField(reader, store.fields[reader.u8()], slot);
-      }
+        for (const field of store.fields) readField(reader, field, slot, false);
+      else readChanges(reader, store, slot);
     }
   };
-  readOperations(0);
-  for (let id = reader.count(); id !== 0; id = reader.count())
-    world.removeId(id);
+  readOperations(0, reader.count());
+  let id = 0;
+  for (let next = reader.count(); next !== 0; next = reader.count())
+    world.removeId((id += next));
   world.sweep();
-  for (let id = reader.count(); id !== 0; id = reader.count()) {
-    const headed = reader.u8() === 1;
+  id = 0;
+  for (let next = reader.count(); next !== 0; next = reader.count()) {
+    id += next;
+    const told = reader.count();
+    const headed = told % 2 === 1;
     const slot = world.slotOf(id) ?? world.place(id);
     if (headed) {
       world.owners.array[slot] = reader.u8();
@@ -245,6 +289,6 @@ export const readSnapshot = (
       world.prefabs.array[slot] = prefab;
       world.jumps.array[slot] = reader.u8();
     }
-    readOperations(slot);
+    readOperations(slot, Math.floor(told / 2));
   }
 };

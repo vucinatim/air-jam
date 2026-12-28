@@ -9,13 +9,21 @@ A game declares its data once: components with typed fields, facts the world has
 one of, and prefabs that name sets of components. The engine keeps every number
 in one block of memory, so copying a world is copying bytes, and a world can be
 compared, hashed, blended with another and described as plain JSON without the
-game's help. Numbers are stored in 32 bits, exactly as they will travel. Slow,
+game's help. Numbers are stored in 32 bits, exactly as they will travel. A field
+that needs no more says its `grain`, such as `position3(0, 0, 0, { grain: 1 / 512 })`:
+it is rounded to that on every machine alike, and small changes travel in a byte. A
+number that is counted, such as health or what is left to do, says `{ glides: false }`,
+or a picture between two steps would show it on its way from 3 to 2. Slow,
 irregular data is `plain`: JSON checked by a zod schema, copied when it is set so
 nothing outside can change it, and replaced whole.
 
 A `stopwatch` holds the step something began: a swing, a dash, the last hit. It
 is set once, sent once and runs by itself, smoothly in a picture and at the moment
 the entity is shown at, so an animation driven by it always fits the movement.
+
+A game in which time can slow gives `slowed`: how many steps the slower clock has lost up to
+a moment, worked out from its facts. A `stopwatch({ slows: true })` runs on that clock. Nothing is
+written or sent while it slows, so a picture between two steps, and `seen`, read it exactly.
 
 Entities are visited in the order of their ids on every machine. An id says in
 its top byte for whom the entity was made and counts up from there.
@@ -33,6 +41,11 @@ ahead of the authority. A game answers it by which of two words it writes:
 - A **rule** is what only the game decides: phases, scores, spawning, dealing
   cards. It runs only on the authority.
 
+The two meet through events. A system reports a hit, which its player sees and
+hears at once, and a rule asks `reported(Struck)` what was reported in this step
+and decides what comes of it. That way a shot that sets off thirty other things
+costs the player's machine nothing and is never guessed wrong.
+
 Secrets follow from the same split. A component or facts `knownTo: "authority"`
 does not typecheck inside a system, and the chance a rule draws comes from a seed
 no other machine holds. Chance in a system is shared by every machine. Both are
@@ -44,6 +57,8 @@ world as it is. In `seen`, rivals and what nobody owns stand where that player's
 screen drew them, and their own entities where they are now. Aim is judged by the
 first, a dodge by the second. What a player reaches for may be gone from `world`
 already, because somebody else was there first.
+Stopwatches run at those moments too, so a blow somebody saw land has landed in
+their `seen`, and `seen.time` is the moment the others stood at.
 
 What a system removes disappears at once on the acting player's own screen when
 nobody owns it, such as a coin, and comes back only if the authority disagrees. A
@@ -89,6 +104,26 @@ a few are missing it holds on to what was held; after a fifth of a second the
 player stands still, because they may have let go. A press that came late, by up
 to half a second, is still played, with where it aimed and what its player saw.
 
+A game seen through the player's own eyes takes where they look as a `gaze`: yaw and
+pitch, finer than a mouse moves. Its page turns the camera by the mouse itself, in the
+same frame, and takes only the place of the eyes from the session's world.
+
+**Friends who are awaited.** A game whose players are not each other's rivals says
+`awaitsPlayers: true`. A step whose controls come late is then not guessed at. The
+match goes on without that player and takes their steps when they come, up to a
+second late, each at the time and with the sight it had for them. So a bad line never
+moves a player's own view, not even one that stalls all the time, which is what a game
+seen through their own eyes needs. `seen` is then exactly the picture they had, made from
+the same two snapshots, even where it went on by itself: a shot lands where they saw
+it land, and bumping into a creature comes out the same on both sides. Their steps are sent early enough for the worst
+of the last seconds, so the others see them walk evenly too, and only on a line that
+stalls beyond all measure stop and catch up. Everything else is shown later than between
+rivals, for an even walk, since nobody loses by it. Between rivals it would be a way to cheat.
+
+Among friends, what nobody owns leaves the picture as soon as a page hears that it is
+gone, without waiting for the others' moment, and an event declared `atOnce` is heard
+then too: a kill answers after one trip there and back, however late the rest is shown.
+
 **A full line**, as when somebody sends a video beside the game, shows in answers
 that come later than the quickest did. Up to 400 milliseconds are covered by
 sending controls earlier. When it stays worse than that for a second,
@@ -131,6 +166,8 @@ works it out by the game's own systems, it also keeps to its walls when nothing
 new comes. This needs to know where entities are, which is what `position2` and
 `position3` say. An entity without one joins the player's moment when their
 systems change it.
+What only rules move, such as creatures, cannot be worked out on a page. It stands
+with the others however near it is, and costs the page nothing but the drawing.
 At most 16 things are shown apart from the others' moment at once, those the player
 could reach soonest.
 
@@ -167,6 +204,14 @@ is `refused`.
 the player can see the game, and rules read `world.player(id)?.ready`. Once is enough:
 the engine says it again after a lost connection, and to a match that had to begin anew.
 When a round starts stays the game's to decide, and a game with no such moment leaves it.
+
+**A pause.** `session.pause(true)` says that the player wants one, and everybody reads
+from `world.player(id)?.paused` who waits. A game that declares `pauses: true` stands
+still once everybody connected has asked: no time passes, no stopwatch runs and nothing
+moves, on the server too. Commands are still carried out and seen by both, so a menu can
+change what somebody carries. Who closes their page or loses the line does not count.
+When somebody no longer pauses, a short count brings all back in, which
+`session.standing` tells, and everything goes on from just where it stood.
 
 **A slow line.** `world.player(id)?.slow` says whether somebody's connection is too
 slow just now to play well, on everybody's screen alike; the words are the game's.
@@ -348,3 +393,14 @@ watcher given to `play` sees it. The match decides its steps in between.
 with a line that can be changed while they play.
 `pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
 line, worst moments included.
+
+## Keeping up
+
+What stands still costs nearly nothing: worlds that are compared or blended ask
+`sameAs` first, which goes over whole columns once for each snapshot, and leave
+every unchanged entity alone. `pnpm --filter @air-jam/engine still 500` says what
+five hundred such things cost a step and a picture.
+
+A match whose steps come late says so to its host, at most every ten seconds and
+with how many of each prefab there are: `onLate`, which the hosts write to their
+log. It steps up to 15 times at once to catch up; what is more is lost time.

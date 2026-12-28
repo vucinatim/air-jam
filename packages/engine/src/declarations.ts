@@ -148,15 +148,22 @@ export interface GameEvent<F extends Fields = Fields> {
   readonly type: "event";
   readonly name: string;
   readonly fields: F;
+  /** Heard as soon as it is known, not when the others' picture comes to it. */
+  readonly atOnce: boolean;
 }
 
-/** Something that happened and is over at once: a hit, a sound, a vibration. */
+/**
+ * Something that happened and is over at once: a hit, a sound, a vibration.
+ * `atOnce` is for an answer somebody waits for, such as a kill: what others
+ * do is shown a little late, and otherwise their events wait for that.
+ */
 export const event = <F extends Fields>(
   name: string,
   fields: F,
+  { atOnce = false }: { atOnce?: boolean } = {},
 ): GameEvent<F> => {
   requireNames(`A field of ${name}`, Object.keys(fields));
-  return { type: "event", name, fields };
+  return { type: "event", name, fields, atOnce };
 };
 
 /** Reports an event to everyone, or only to the players named. */
@@ -192,11 +199,23 @@ export interface SystemContext<C extends Component = Component> extends Moment {
   readonly emit: Emit;
 }
 
-export interface RuleContext extends Moment {
+/** What only the authority's code gets to work with. */
+export interface DecidingContext extends Moment {
   readonly world: RuleWorld;
   /** From 0 to 1, drawn from chance no player can foresee. */
   readonly random: () => number;
   readonly emit: Emit;
+}
+
+export interface RuleContext extends DecidingContext {
+  /**
+   * What the systems and rules before this one reported in this step, in order.
+   * A system reports a hit, seen at once on its player's screen, and a rule
+   * decides what comes of it.
+   */
+  readonly reported: <F extends Fields>(
+    event: GameEvent<F>,
+  ) => readonly ReadonlyRow<F>[];
 }
 
 /**
@@ -252,7 +271,7 @@ export interface Refusal {
 /** Turns a command down with a reason for the player. The world stays untouched. */
 export const refuse = (reason: string): Refusal => ({ refused: reason });
 
-export interface CommandContext<Payload> extends RuleContext {
+export interface CommandContext<Payload> extends DecidingContext {
   /** The player who sent it, as the room knows them. */
   readonly from: PlayerId;
   readonly payload: Payload;

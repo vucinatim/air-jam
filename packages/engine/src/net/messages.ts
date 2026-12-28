@@ -3,6 +3,7 @@ import type { Game } from "../game";
 import { Hash } from "../hash";
 import type { StepControls } from "../input";
 import type { Answer } from "../match";
+import type { Standing } from "../play";
 import { fingerprintOf } from "../saved";
 import type { Happening } from "../step";
 import type { Sight } from "../view";
@@ -37,6 +38,8 @@ export interface ClientMessage {
   readonly slow: boolean;
   /** Its player can see the game and play. */
   readonly ready: boolean;
+  /** Its player wants a pause. */
+  readonly paused: boolean;
   /** The newest snapshot it has; 0 when it needs a whole one. */
   readonly confirmed: number;
   readonly steps: readonly StampedControls[];
@@ -46,7 +49,7 @@ export interface ClientMessage {
 }
 
 /** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
-const WIRE_VERSION = 1;
+const WIRE_VERSION = 5;
 
 /** What a page and a match must agree on to understand each other: the game's data, and these messages. */
 export const languageOf = (game: Game): number =>
@@ -56,6 +59,7 @@ const CLIENT_MESSAGE = 1;
 /** Told in the first byte, beside what kind of message it is. */
 const CLIENT_IS_SLOW = 0x80;
 const CLIENT_IS_READY = 0x40;
+const CLIENT_IS_PAUSED = 0x20;
 const SNAPSHOT_MESSAGE = 2;
 const BROKEN_MESSAGE = 3;
 
@@ -70,6 +74,8 @@ export const MAX_PAYLOAD_LENGTH = 2_000;
 const SEEN_PARTS = 256;
 const CONTROLS_CHANGED = 1;
 const THINGS_SEEN = 2;
+const SEEN_BETWEEN = 4;
+const SEEN_KNOWN = 8;
 /** Things nobody owns that a page shows at another moment than the others, all told with every step. */
 export const MAX_THINGS_SEEN = 16;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
@@ -86,7 +92,8 @@ export const writeClientMessage = (
   writer.u8(
     CLIENT_MESSAGE |
       (message.slow ? CLIENT_IS_SLOW : 0) |
-      (message.ready ? CLIENT_IS_READY : 0),
+      (message.ready ? CLIENT_IS_READY : 0) |
+      (message.paused ? CLIENT_IS_PAUSED : 0),
   );
   writer.u32(message.page);
   writer.u32(message.run);
@@ -100,11 +107,19 @@ export const writeClientMessage = (
     const now = JSON.stringify(controls);
     writer.u8(
       (now === previous ? 0 : CONTROLS_CHANGED) |
-        (seen.things.length > 0 ? THINGS_SEEN : 0),
+        (seen.things.length > 0 ? THINGS_SEEN : 0) |
+        (seen.between ? SEEN_BETWEEN : 0) |
+        (seen.known === undefined ? 0 : SEEN_KNOWN),
     );
     if (now !== previous) writeControls(writer, game.input, controls);
     previous = now;
     writer.u16(Math.round((tick - seen.others) * SEEN_PARTS));
+    if (seen.known !== undefined) writer.count(tick - seen.known);
+    if (seen.between) {
+      const [earlier, later] = seen.between;
+      writer.count(tick - later);
+      writer.count(later - earlier);
+    }
     if (seen.things.length === 0) return;
     writer.u8(seen.things.length);
     for (const [id, step] of seen.things) {
@@ -123,7 +138,8 @@ export const writeClientMessage = (
 };
 
 const isClientMessage = (kind: number): boolean =>
-  (kind & ~(CLIENT_IS_SLOW | CLIENT_IS_READY)) === CLIENT_MESSAGE;
+  (kind & ~(CLIENT_IS_SLOW | CLIENT_IS_READY | CLIENT_IS_PAUSED)) ===
+  CLIENT_MESSAGE;
 
 /** Reads what a client sent; anything malformed throws a `RangeError` or `SyntaxError`. */
 export const readClientMessage = (
@@ -153,6 +169,13 @@ export const readClientMessage = (
     const controls = same ? previous : readControls(reader, game.input);
     const tick = first + index;
     const others = tick - reader.u16() / SEEN_PARTS;
+    const known =
+      (flags & SEEN_KNOWN) === 0 ? {} : { known: tick - reader.count() };
+    let between: Sight["between"];
+    if ((flags & SEEN_BETWEEN) !== 0) {
+      const later = tick - reader.count();
+      between = [later - reader.count(), later];
+    }
     const thingCount = (flags & THINGS_SEEN) === 0 ? 0 : reader.u8();
     if (thingCount > MAX_THINGS_SEEN)
       throw new RangeError("Too many things seen in one step.");
@@ -160,7 +183,11 @@ export const readClientMessage = (
       { length: thingCount },
       () => [reader.count(), tick - reader.u16() / SEEN_PARTS] as const,
     );
-    steps.push({ tick, controls, seen: { others, things } });
+    steps.push({
+      tick,
+      controls,
+      seen: { others, ...known, ...(between && { between }), things },
+    });
   }
   const answered = reader.count();
   const commandCount = reader.u8();
@@ -184,6 +211,7 @@ export const readClientMessage = (
     lateMs,
     slow: (kind & CLIENT_IS_SLOW) !== 0,
     ready: (kind & CLIENT_IS_READY) !== 0,
+    paused: (kind & CLIENT_IS_PAUSED) !== 0,
     confirmed,
     steps,
     commands,
@@ -218,11 +246,15 @@ export interface SnapshotHeader {
   readonly heldMs: number;
   /** The newest step whose controls arrived. */
   readonly stepsReceived: number;
+  /** The newest of the player's own steps in this world: its own, unless the game awaits them. */
+  readonly stepsTaken: number;
   /**
    * How many steps early the controls came at their latest since the last
    * snapshot; below zero they missed their step. Null when none came.
    */
   readonly slack: number | null;
+  /** See `Session.standing`. While it stands, the same snapshot is told again to say so. */
+  readonly standing: Standing | null;
   /** Entities made so far for this player, so both sides name the next alike. */
   readonly made: number;
   /** Answers the client has not yet said it has. */
@@ -230,6 +262,17 @@ export interface SnapshotHeader {
   /** What happened since the baseline. */
   readonly happenings: readonly Happening[];
 }
+
+const RUNS = 0;
+const STANDS = 0xffff;
+const standingToWire = (standing: Standing | null): number =>
+  standing === null
+    ? RUNS
+    : standing.goesOnInMs === null
+      ? STANDS
+      : Math.max(1, Math.min(STANDS - 1, Math.ceil(standing.goesOnInMs)));
+const standingFromWire = (told: number): Standing | null =>
+  told === RUNS ? null : { goesOnInMs: told === STANDS ? null : told };
 
 const NO_SLACK = 0x7fff;
 const SLACK_PARTS = 64;
@@ -251,6 +294,7 @@ export const writeSnapshotHeader = (
   writer.u32(header.echo);
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
   writer.u32(header.stepsReceived);
+  writer.count(header.tick - header.stepsTaken);
   writer.i16(
     header.slack === null
       ? NO_SLACK
@@ -260,6 +304,7 @@ export const writeSnapshotHeader = (
         ),
   );
   writer.u8(header.decidedBy ?? 0);
+  writer.u16(standingToWire(header.standing));
   writer.count(header.made);
   writer.count(header.answers.length);
   for (const { number, answer } of header.answers) {
@@ -267,8 +312,9 @@ export const writeSnapshotHeader = (
     writer.json(answer.accepted ? null : answer.reason);
   }
   writer.count(header.happenings.length);
-  for (const { tick, event, values, source } of header.happenings) {
+  for (const { tick, step, event, values, source } of header.happenings) {
     writer.count(header.tick - tick);
+    writer.u8(tick - (step ?? tick));
     writer.u8(game.events.indexOf(event));
     writer.u8(source.system);
     writer.count(source.entity);
@@ -314,9 +360,11 @@ export const readAuthorityMessage = (
     echo: reader.u32(),
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
+    stepsTaken: tick - reader.count(),
   };
   const slack = reader.i16();
   const decidedBy = reader.u8() || null;
+  const standing = standingFromWire(reader.u16());
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
     const number = reader.count();
@@ -327,12 +375,14 @@ export const readAuthorityMessage = (
   });
   const happenings = Array.from({ length: reader.count() }, (): Happening => {
     const at = tick - reader.count();
+    const late = reader.u8();
     const event = game.events[reader.u8()];
     if (!event) throw new RangeError("There is no such event.");
     const system = reader.u8();
     const entity: EntityId = reader.count();
     return {
       tick: at,
+      ...(late > 0 && { step: at - late }),
       event,
       to: null,
       source: { system, entity },
@@ -346,6 +396,7 @@ export const readAuthorityMessage = (
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
       decidedBy,
+      standing,
       made,
       answers,
       happenings,

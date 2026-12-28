@@ -78,7 +78,7 @@ export const pretendMatch = (
     return deciding;
   };
   let authority = decide(
-    new Authority(new Match(game, { seed, secret }), 1, onFault),
+    new Authority(new Match(game, { seed, secret }), 1, { onFault }),
   );
   const profileNow = () => match.network;
   let now = 0;
@@ -184,7 +184,7 @@ export const pretendMatch = (
     restart(saved = authority.save()) {
       seats.forEach(disconnect);
       runs += 1;
-      authority = decide(Authority.resume(game, saved, runs, onFault));
+      authority = decide(Authority.resume(game, saved, runs, { onFault }));
       seats.forEach(connect);
     },
     play(seconds, watch) {
@@ -255,6 +255,9 @@ export const practiceOnline = (
       get me() {
         return client.me;
       },
+      get ownTime() {
+        return client.ownTime;
+      },
       get run() {
         return client.run;
       },
@@ -276,6 +279,10 @@ export const practiceOnline = (
         client.frame(match.now);
       },
       ready: () => client.ready(),
+      pause: (wanted) => client.pause(wanted),
+      get standing() {
+        return client.standing;
+      },
       control: (state) => client.control(state),
       send: (command, payload) => client.send(command, payload),
       on: (event, listener) => client.on(event, listener),

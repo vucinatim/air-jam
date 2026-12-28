@@ -5,6 +5,7 @@ import type {
   GameEvent,
   Moment,
   ReadonlyRow,
+  RuleContext,
 } from "./declarations";
 import type { EntityId, Fields, FieldSpec, PlayerId } from "./fields";
 import type { Game } from "./game";
@@ -15,6 +16,8 @@ import type { ReadWorld, World } from "./world";
 /** An event as it was reported, addressed to everyone or to the players named. */
 export interface Happening<F extends Fields = Fields> {
   readonly tick: number;
+  /** The player's own step it happened in, when that was taken late; see `awaitsPlayers`. */
+  readonly step?: number;
   readonly event: GameEvent<F>;
   readonly values: ReadonlyRow<F>;
   readonly to: readonly PlayerId[] | null;
@@ -46,6 +49,8 @@ const eventValue = (spec: FieldSpec, value: unknown): unknown => {
   const vector = value as Record<string, number>;
   return Object.fromEntries(spec.axes.map((axis) => [axis, vector[axis]]));
 };
+
+type Reported = RuleContext["reported"];
 
 const COMMAND_SOURCE = { system: 255, entity: 0 };
 
@@ -118,7 +123,11 @@ const runEach = (game: Game, work: StepWork): void => {
           system: index,
           entity: 0,
         });
-        requireDone(one.run({ ...moment, world, random, emit }));
+        const reported: Reported = (event) =>
+          happenings
+            .filter((happening) => happening.event === event)
+            .map(({ values }) => values as ReadonlyRow<typeof event.fields>);
+        requireDone(one.run({ ...moment, world, random, emit, reported }));
         return;
       }
       for (const self of world.each(...one.components)) {

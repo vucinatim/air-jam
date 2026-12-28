@@ -1,16 +1,29 @@
 /** Recent samples, each forgotten after a while, and how bad they get. */
 export class RecentSamples {
   private readonly samples: { at: number; value: number }[] = [];
-  private sorted: readonly number[] | null = null;
+  /** Their values from the least to the most. */
+  private readonly sorted: number[] = [];
 
   constructor(private readonly forgetAfterMs: number) {}
 
   add(value: number, now: number): void {
-    const { samples } = this;
+    const { samples, sorted } = this;
     while (samples.length > 0 && now - samples[0].at > this.forgetAfterMs)
-      samples.shift();
+      sorted.splice(this.placeOf(samples.shift()!.value), 1);
     samples.push({ at: now, value });
-    this.sorted = null;
+    sorted.splice(this.placeOf(value), 0, value);
+  }
+
+  /** Where a value stands among the sorted, or would. */
+  private placeOf(value: number): number {
+    let low = 0;
+    let high = this.sorted.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.sorted[middle] < value) low = middle + 1;
+      else high = middle;
+    }
+    return low;
   }
 
   get mean(): number {
@@ -20,12 +33,28 @@ export class RecentSamples {
 
   /** The value a share of the samples stay within; 1 is the worst. */
   within(share: number): number | null {
-    this.sorted ??= this.samples
-      .map(({ value }) => value)
-      .sort((one, other) => one - other);
     const { length } = this.sorted;
     if (length === 0) return null;
     return this.sorted[Math.min(length - 1, Math.floor(share * length))];
+  }
+}
+
+/** The least of recent values, each forgotten after a while. */
+class RecentLeast {
+  /** Growing values, each later than the one before: whatever a later and smaller one outlives is gone. */
+  private readonly kept: { at: number; value: number }[] = [];
+
+  constructor(private readonly forgetAfterMs: number) {}
+
+  add(value: number, now: number): void {
+    const { kept } = this;
+    while (kept.length > 0 && kept[kept.length - 1].value >= value) kept.pop();
+    kept.push({ at: now, value });
+    while (now - kept[0].at > this.forgetAfterMs) kept.shift();
+  }
+
+  get value(): number | null {
+    return this.kept.length === 0 ? null : this.kept[0].value;
   }
 }
 
@@ -44,7 +73,7 @@ export const easeOff = (delayedMs: number): number =>
 /** What is under way on a line, and how long there and back takes at best. */
 export class Flight {
   private readonly sent: { mark: number; at: number }[] = [];
-  private readonly trips = new RecentSamples(30_000);
+  private readonly trips = new RecentLeast(30_000);
 
   /** Something was sent; `mark` grows with each. */
   sends(mark: number, now: number): void {
@@ -65,7 +94,7 @@ export class Flight {
 
   /** The quickest there and back lately, or null before the first. */
   get quickestMs(): number | null {
-    return this.trips.within(0);
+    return this.trips.value;
   }
 
   /** How long the oldest thing still under way has been so. */
@@ -97,6 +126,12 @@ export class GentleClock {
 
   get steps(): number | null {
     return this.at;
+  }
+
+  /** Stands where it is, or at a step given, as if the time until now had not passed. */
+  rest(now: number, at = this.at): void {
+    this.lastNow = now;
+    this.at = at;
   }
 
   follow(target: number, now: number): number {

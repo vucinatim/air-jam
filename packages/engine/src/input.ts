@@ -9,6 +9,12 @@ export type AirJamVector = {
   y: number;
 };
 
+/** Where a player looks, in radians: yaw turns left from straight ahead (-z), pitch is up. */
+export type AirJamGaze = {
+  yaw: number;
+  pitch: number;
+};
+
 export interface AirJamButtonControl<TName extends string = string> {
   readonly kind: "button";
   readonly name: TName;
@@ -24,10 +30,15 @@ export interface AirJamStickControl<TName extends string = string> {
   /** Keeps the last direction while the stick is centred, as in snake. */
   readonly keepDirection: boolean;
 }
+export interface AirJamGazeControl<TName extends string = string> {
+  readonly kind: "gaze";
+  readonly name: TName;
+}
 export type AirJamControl<TName extends string = string> =
   | AirJamButtonControl<TName>
   | AirJamAxisControl<TName>
-  | AirJamStickControl<TName>;
+  | AirJamStickControl<TName>
+  | AirJamGazeControl<TName>;
 
 type ControlSpec = Omit<AirJamControl, "name">;
 type Named<TSpecs extends Record<string, ControlSpec>> = {
@@ -41,7 +52,9 @@ type ControlValue<TControl> = TControl extends AirJamButtonControl
   ? boolean
   : TControl extends AirJamAxisControl
     ? number
-    : AirJamVector;
+    : TControl extends AirJamGazeControl
+      ? AirJamGaze
+      : AirJamVector;
 
 /** What a simulation step reads for one player. */
 export type AirJamInputValues<TInput extends AirJamInput> = {
@@ -62,6 +75,12 @@ export const axis = () => ({ kind: "axis" }) as const;
 /** Two numbers from -1 to 1. */
 export const stick = (options: { keepDirection?: boolean } = {}) =>
   ({ kind: "stick", keepDirection: options.keepDirection ?? false }) as const;
+
+/**
+ * Where a player looks, for a game seen through their eyes. It travels finer
+ * than a mouse can move, and yaw may go round as often as it likes.
+ */
+export const gaze = () => ({ kind: "gaze" }) as const;
 
 /**
  * Declares what a game reads from each player. Phone controls, agents and
@@ -91,11 +110,20 @@ export interface AirJamButtonState {
 /** One player's controls as a source reports them; what travels and is recorded. */
 export type AirJamInputState = Record<
   string,
-  AirJamButtonState | number | AirJamVector
+  AirJamButtonState | number | AirJamVector | AirJamGaze
 >;
 
 const unit = z.number().min(-1).max(1);
 const vectorSchema = z.object({ x: unit, y: unit }).strict();
+const gazeSchema = z
+  .object({
+    yaw: z.number(),
+    pitch: z
+      .number()
+      .min(-Math.PI / 2)
+      .max(Math.PI / 2),
+  })
+  .strict();
 const buttonStateSchema = z
   .object({ down: z.boolean(), presses: z.number().int().nonnegative() })
   .strict();
@@ -106,6 +134,8 @@ const describeControl = (control: AirJamControl): string => {
       ? "Button: true while held down."
       : "Button: set true to press; set false and true again to press again.";
   if (control.kind === "axis") return "Axis from -1 to 1.";
+  if (control.kind === "gaze")
+    return "Where to look, in radians: yaw turns left from -z, pitch is up.";
   return "Stick with x and y from -1 to 1; y is down, like screen space.";
 };
 
@@ -120,7 +150,9 @@ export const createInputStateSchema = (input: AirJamInput) =>
             ? buttonStateSchema
             : control.kind === "axis"
               ? unit
-              : vectorSchema
+              : control.kind === "gaze"
+                ? gazeSchema
+                : vectorSchema
           ).optional(),
         ]),
       ),
@@ -141,7 +173,9 @@ export const createAgentInputSchema = (input: AirJamInput) =>
             ? z.boolean()
             : control.kind === "axis"
               ? unit
-              : vectorSchema
+              : control.kind === "gaze"
+                ? gazeSchema
+                : vectorSchema
           )
             .describe(describeControl(control))
             .optional(),
@@ -155,7 +189,9 @@ const neutralState = (control: AirJamControl) =>
     ? { down: false, presses: 0 }
     : control.kind === "axis"
       ? 0
-      : { x: 0, y: 0 };
+      : control.kind === "gaze"
+        ? { yaw: 0, pitch: 0 }
+        : { x: 0, y: 0 };
 
 /** Every control present, with left-out controls released or centred. */
 export const completeInputState = (
@@ -202,7 +238,9 @@ export const neutralInputValues = (
         ? false
         : control.kind === "axis"
           ? 0
-          : { x: 0, y: 0 },
+          : control.kind === "gaze"
+            ? { yaw: 0, pitch: 0 }
+            : { x: 0, y: 0 },
     ]),
   );
 
@@ -217,6 +255,7 @@ export const airJamInputDescriptionSchema = z.record(
       })
       .strict(),
     z.object({ kind: z.literal("axis"), name: z.string() }).strict(),
+    z.object({ kind: z.literal("gaze"), name: z.string() }).strict(),
     z
       .object({
         kind: z.literal("stick"),
@@ -229,7 +268,7 @@ export const airJamInputDescriptionSchema = z.record(
 
 /** What a player's controls mean in one step, by control name. */
 export type StepControls = Readonly<
-  Record<string, boolean | number | AirJamVector>
+  Record<string, boolean | number | AirJamVector | AirJamGaze>
 >;
 
 /**
@@ -255,7 +294,8 @@ export class ControlSampler {
   }
 
   sample(state: AirJamInputState): StepControls {
-    const values: Record<string, boolean | number | AirJamVector> = {};
+    const values: Record<string, boolean | number | AirJamVector | AirJamGaze> =
+      {};
     for (const control of Object.values(this.input)) {
       const value = state[control.name];
       if (control.kind === "button") {
@@ -270,7 +310,7 @@ export class ControlSampler {
         if (vector.x !== 0 || vector.y !== 0)
           this.kept.set(control.name, vector);
         values[control.name] = this.kept.get(control.name) ?? vector;
-      } else values[control.name] = value as number | AirJamVector;
+      } else values[control.name] = value as number | AirJamVector | AirJamGaze;
     }
     return values;
   }
@@ -280,7 +320,7 @@ export class ControlSampler {
 export type HeldControls = Readonly<
   Record<
     string,
-    boolean | AirJamButtonState | number | AirJamVector | undefined
+    boolean | AirJamButtonState | number | AirJamVector | AirJamGaze | undefined
   >
 >;
 
