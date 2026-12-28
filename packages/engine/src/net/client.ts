@@ -1016,11 +1016,22 @@ export class Client implements NetworkSession {
    */
   private putRight(newest: World): void {
     if (this.remaking) this.remaking.touched = true;
-    else this.remaking = this.startAgain(newest);
+    else this.remaking = this.startAgain(newest, { round: 0, since: this.now });
     this.workOn(newest);
   }
 
-  private startAgain(newest: World, last?: Remaking): Remaking {
+  /** The first step to be taken again after the authority's word. Awaited steps that were not taken by now never will be. */
+  private firstAgain(newest: World): number {
+    const mayBeTaken = this.game.awaitsPlayers
+      ? newest.tick - AWAITED_STEPS
+      : Number.NEGATIVE_INFINITY;
+    return Math.max(this.taken, mayBeTaken) + 1;
+  }
+
+  private startAgain(
+    newest: World,
+    { round, since }: Pick<Remaking, "round" | "since">,
+  ): Remaking {
     const { taken } = this;
     const { awaitsPlayers } = this.game;
     const made = new Map<number, GuessedStep>();
@@ -1028,27 +1039,33 @@ export class Client implements NetworkSession {
     return {
       made,
       from: taken,
-      // Awaited steps that were not taken by now never will be.
-      next: awaitsPlayers
-        ? Math.max(taken, newest.tick - AWAITED_STEPS) + 1
-        : taken + 1,
+      next: this.firstAgain(newest),
       // The first step stands on the confirmed world, not on an older guess.
       before: null,
       touched: false,
-      round: last ? last.round + 1 : 0,
-      since: last?.since ?? this.now,
+      round,
+      since,
     };
   }
 
   /** Goes on with the steps to be taken again, and shows them once they are all done. */
   private workOn(newest: World): void {
+    const begun = this.remaking!;
+    // Newer news may leave less to do than what was begun with older.
+    if (this.firstAgain(newest) > begun.next) {
+      this.drop(begun);
+      this.remaking = this.startAgain(newest, begun);
+    }
     for (;;) {
       const job = this.remaking!;
       if (!this.remake(job, newest)) return;
       if (!job.touched || job.round === 2 || job.next <= this.tick)
         return this.finish(job);
       this.drop(job);
-      this.remaking = this.startAgain(newest, job);
+      this.remaking = this.startAgain(newest, {
+        round: job.round + 1,
+        since: job.since,
+      });
     }
   }
 

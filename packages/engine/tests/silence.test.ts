@@ -209,6 +209,14 @@ describe.each([
     expect(apartAtRest()).toBeLessThan(0.01);
   });
 
+  it("do not jump either while news outruns a slow page's putting right", () => {
+    const { match, watch } = played(networkProfiles.macWifi, 4, { stepMs: 1 });
+    // It wakes as the line pauses, so the newest news comes a moment later.
+    match.play(0.23);
+    match.freeze(1, 5);
+    expect(watch(7).moved).toBeLessThan(0.35);
+  });
+
   it("run at full speed on a page that always draws seldom", () => {
     const match = pretendMatch(field(awaited), {
       bots: [() => ({ run: 1 }), () => ({})],
