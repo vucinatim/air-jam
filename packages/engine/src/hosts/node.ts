@@ -36,7 +36,11 @@ const now = () => performance.now();
 const layTable = (game: Game, options: TableOptions) =>
   new MatchTable(
     game,
-    { onFault: (fault) => console.error(fault), ...options },
+    {
+      onFault: (fault) => console.error(fault),
+      onLate: (late) => console.warn("The match is late.", late),
+      ...options,
+    },
     (numbers) => crypto.getRandomValues(numbers),
     now(),
   );

@@ -5,6 +5,7 @@ import type { StepControls } from "./input";
 import {
   Match,
   type MatchOptions,
+  type OwnStep,
   type SentCommand,
   type StepArrivals,
   type StepResult,
@@ -23,7 +24,10 @@ interface RecordedStep {
   readonly controls?: Readonly<Record<PlayerId, StepControls | null>>;
   /** What each player saw when they acted, as `StepArrivals` has it. */
   readonly seen?: Readonly<Record<PlayerId, Sight>>;
+  /** Each player's own steps taken now, where the game awaits them. */
+  readonly own?: Readonly<Record<PlayerId, readonly OwnStep[]>>;
   readonly commands?: readonly SentCommand[];
+  readonly still?: true;
 }
 
 /** Everything that reached a match, as plain JSON. */
@@ -105,7 +109,7 @@ export class Recorder {
 
   record(
     tick: number,
-    { players, controls, seen, commands }: StepArrivals,
+    { players, controls, seen, own, commands, still }: StepArrivals,
   ): void {
     this.ticks = tick;
     const changed: Record<PlayerId, StepControls | null> = {};
@@ -130,7 +134,9 @@ export class Recorder {
           [...seen].map(([player, sight]) => [player, structuredClone(sight)]),
         ),
       }),
+      ...(own && { own: kept(Object.fromEntries(own)) }),
       ...(commands?.length && { commands }),
+      ...(still && { still }),
     };
     if (Object.keys(step).length > 1) this.stretches.at(-1)!.steps.push(step);
   }
@@ -190,12 +196,21 @@ export const replay = (game: Game, recording: Recording): Match => {
     match.step({
       players: recorded?.players,
       commands: recorded?.commands,
+      ...(recorded?.still && { still: true }),
       controls,
       ...(recorded?.seen && {
         seen: new Map(
           Object.entries(recorded.seen).map(([player, seen]) => [
             Number(player),
             seen,
+          ]),
+        ),
+      }),
+      ...(recorded?.own && {
+        own: new Map(
+          Object.entries(recorded.own).map(([player, own]) => [
+            Number(player),
+            own,
           ]),
         ),
       }),

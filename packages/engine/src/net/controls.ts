@@ -1,9 +1,21 @@
-import type { AirJamInput, AirJamVector, StepControls } from "../input";
+import type {
+  AirJamGaze,
+  AirJamInput,
+  AirJamVector,
+  StepControls,
+} from "../input";
 import type { ByteReader, ByteWriter } from "./bytes";
 
 const UNIT = 0x7fff;
 const round = (value: number): number =>
   Math.round(Math.max(-1, Math.min(1, value)) * UNIT) / UNIT;
+
+const TURN = Math.PI * 2;
+/** Yaw as parts of a whole turn, so it can go round for ever. */
+const YAW_PARTS = 0x10000;
+const yawParts = (yaw: number): number =>
+  ((Math.round((yaw / TURN) * YAW_PARTS) % YAW_PARTS) + YAW_PARTS) % YAW_PARTS;
+const QUARTER = Math.PI / 2;
 
 /** The controls exactly as they will arrive, so both sides step with the same. */
 export const roundControls = (
@@ -15,6 +27,16 @@ export const roundControls = (
       const value = controls[name];
       if (kind === "button") return [name, value];
       if (kind === "axis") return [name, round(value as number)];
+      if (kind === "gaze") {
+        const { yaw, pitch } = value as AirJamGaze;
+        return [
+          name,
+          {
+            yaw: (yawParts(yaw) / YAW_PARTS) * TURN,
+            pitch: round(pitch / QUARTER) * QUARTER,
+          },
+        ];
+      }
       const { x, y } = value as AirJamVector;
       return [name, { x: round(x), y: round(y) }];
     }),
@@ -29,7 +51,11 @@ export const writeControls = (
     const value = controls[name];
     if (kind === "button") writer.u8(value ? 1 : 0);
     else if (kind === "axis") writer.i16(Math.round((value as number) * UNIT));
-    else {
+    else if (kind === "gaze") {
+      const { yaw, pitch } = value as AirJamGaze;
+      writer.u16(yawParts(yaw));
+      writer.i16(Math.round((pitch / QUARTER) * UNIT));
+    } else {
       const { x, y } = value as AirJamVector;
       writer.i16(Math.round(x * UNIT));
       writer.i16(Math.round(y * UNIT));
@@ -50,7 +76,12 @@ export const readControls = (
         ? reader.u8() === 1
         : kind === "axis"
           ? unit(reader)
-          : { x: unit(reader), y: unit(reader) },
+          : kind === "gaze"
+            ? {
+                yaw: (reader.u16() / YAW_PARTS) * TURN,
+                pitch: unit(reader) * QUARTER,
+              }
+            : { x: unit(reader), y: unit(reader) },
     ]),
   );
 

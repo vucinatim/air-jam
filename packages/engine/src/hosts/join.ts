@@ -98,6 +98,9 @@ export const joinMatch = (
     get me() {
       return client.me;
     },
+    get ownTime() {
+      return client.ownTime;
+    },
     get run() {
       return client.run;
     },
@@ -112,6 +115,10 @@ export const joinMatch = (
     covers: client.covers,
     frame: (now) => client.frame(now),
     ready: () => client.ready(),
+    pause: (wanted) => client.pause(wanted),
+    get standing() {
+      return client.standing;
+    },
     control: (held) => client.control(held),
     send: (command, payload) => client.send(command, payload),
     on: (event, listener) => client.on(event, listener),

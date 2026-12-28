@@ -19,6 +19,17 @@ export const KEPT_SNAPSHOTS = 128;
 export interface Sight {
   /** The step everything but the player's own stood at, with its fraction. */
   readonly others: number;
+  /**
+   * The two snapshots the page worked its picture out from, where those are not
+   * the ones right around `others` and it shall count just as it was seen.
+   */
+  readonly between?: readonly [earlier: number, later: number];
+  /**
+   * The newest snapshot the page had, where friends are awaited. What nobody
+   * owns and was gone by then was no longer shown, even if the others' moment
+   * had not come to its end.
+   */
+  readonly known?: number;
   /** What nobody owns and was shown at another step; the step taken itself means now. */
   readonly things: readonly (readonly [id: EntityId, step: number])[];
 }
@@ -27,6 +38,11 @@ export interface Sight {
 export class PastWorlds {
   private readonly worlds: World[] = [];
   private readonly spare: World[] = [];
+  /** What `same` found for a world, held against the one before it. */
+  private readonly found = new Map<
+    World,
+    { earlier: World; same: Uint8Array }
+  >();
 
   constructor(private readonly game: Game) {}
 
@@ -49,6 +65,7 @@ export class PastWorlds {
 
   /** A world to fill in and hand to `add`. */
   blank(): World {
+    this.found.clear();
     return this.spare.pop() ?? new World(this.game);
   }
 
@@ -62,6 +79,15 @@ export class PastWorlds {
     this.worlds.push(world);
     if (this.worlds.length > KEPT_SNAPSHOTS)
       this.spare.push(this.worlds.shift()!);
+  }
+
+  /** `later.sameAs(earlier)` for two of the worlds kept here, worked out once. */
+  same(earlier: World, later: World): Uint8Array {
+    const known = this.found.get(later);
+    if (known?.earlier === earlier) return known.same;
+    const same = later.sameAs(earlier);
+    this.found.set(later, { earlier, same });
+    return same;
   }
 
   /** The two worlds around a step, and how far between them it is. */
@@ -79,6 +105,22 @@ export class PastWorlds {
     };
   }
 
+  /** Takes out of a world shown at an earlier step what nobody owns and was gone by a later one. */
+  dropGone(target: World, known: number): void {
+    const later = this.at(known);
+    if (!later) return;
+    for (const slot of target.living()) {
+      const id = target.ids.array[slot];
+      if (
+        target.owners.array[slot] === 0 &&
+        later.ids.array[slot] !== id &&
+        later.slotOf(id) === undefined
+      )
+        target.removeAt(slot);
+    }
+    target.sweep();
+  }
+
   /** Takes into a world what nobody owned at a step, as it was then. */
   takeUnowned(target: World, id: EntityId, tick: number): void {
     const { earlier, later, amount } = this.around(tick);
@@ -91,8 +133,20 @@ export class PastWorlds {
    * Shows the world at a step and its fraction. Past the newest it goes on the
    * way things were moving; before the oldest it stands at the oldest.
    */
-  show(target: World, tick: number): void {
-    const { earlier, later, amount } = this.around(tick);
-    target.blend(earlier, later, amount);
+  show(target: World, tick: number, between?: Sight["between"]): void {
+    const earlier = between && this.at(between[0]);
+    const later = between && this.at(between[1]);
+    if (earlier && later && later.tick > earlier.tick) {
+      const amount = (tick - earlier.tick) / (later.tick - earlier.tick);
+      target.blend(earlier, later, amount, this.same(earlier, later));
+      return;
+    }
+    const around = this.around(tick);
+    target.blend(
+      around.earlier,
+      around.later,
+      around.amount,
+      this.same(around.earlier, around.later),
+    );
   }
 }

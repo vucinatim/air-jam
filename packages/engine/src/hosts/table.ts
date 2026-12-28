@@ -1,9 +1,8 @@
 import type { PlayerId } from "../fields";
 import type { Game } from "../game";
 import { Match } from "../match";
-import { Authority, type Connection } from "../net/authority";
+import { Authority, type Connection, type Watcher } from "../net/authority";
 import { fromBase64, OtherVersion, toBase64 } from "../saved";
-import type { GameFault } from "../step";
 import { Allowance } from "./allowance";
 import { closeCodes, helloSchema } from "./hello";
 
@@ -17,7 +16,7 @@ const LOOK_ROUND_EVERY_MS = 1_000;
 /** The recording reaches back at least this far when the game breaks. */
 const RECORD_SECONDS = 60;
 
-export interface TableOptions {
+export interface TableOptions extends Watcher {
   /**
    * What `save` returned earlier, to go on with that match. When the game has
    * changed since, it cannot go on, and another begins in its place.
@@ -25,8 +24,6 @@ export interface TableOptions {
   saved?: string;
   /** How long a lost player's seat waits for them. */
   keepSeatMs?: number;
-  /** Hears of every mistake in the game's own code. */
-  onFault?: (fault: GameFault) => void;
 }
 
 /** One player's socket, whatever platform it belongs to. */
@@ -75,7 +72,7 @@ export class MatchTable {
 
   constructor(
     private readonly game: Game,
-    { saved, keepSeatMs = 60_000, onFault }: TableOptions,
+    { saved, keepSeatMs = 60_000, ...watcher }: TableOptions,
     /** Fills an array with random numbers nobody can foresee. */
     random: (numbers: Uint32Array) => Uint32Array,
     now: number,
@@ -84,7 +81,7 @@ export class MatchTable {
     const options = { recordSteps: RECORD_SECONDS * game.stepsPerSecond };
     const goOn = ({ authority }: SavedTable) => {
       const bytes = fromBase64(authority);
-      return Authority.resume(game, bytes, run, onFault, options);
+      return Authority.resume(game, bytes, run, watcher, options);
     };
     const begin = () => {
       const match = new Match(game, {
@@ -94,7 +91,7 @@ export class MatchTable {
           .map((part) => part.toString(16).padStart(8, "0"))
           .join(""),
       });
-      return new Authority(match, run, onFault);
+      return new Authority(match, run, watcher);
     };
     let before = saved ? (JSON.parse(saved) as SavedTable) : null;
     let authority: Authority | null = null;

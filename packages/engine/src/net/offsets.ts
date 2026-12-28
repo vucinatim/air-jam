@@ -60,8 +60,16 @@ export class Offsets {
       after.now,
       after.earlier,
     ].map(glides);
+    const same = after.now.sameAs(before.now);
+    const sameEarlier = after.earlier.sameAs(before.earlier);
     for (const slot of after.now.living()) {
       const id = after.now.ids.array[slot];
+      if (
+        same[slot] === 1 &&
+        sameEarlier[slot] === 1 &&
+        after.earlier.ids.array[slot] === id
+      )
+        continue;
       const jumps = after.now.jumps.array[slot];
       const oldSlot = before.now.slotOf(id);
       if (oldSlot === undefined || before.now.jumps.array[oldSlot] !== jumps)

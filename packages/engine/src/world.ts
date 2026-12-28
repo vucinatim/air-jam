@@ -36,6 +36,8 @@ export interface Player {
    * page can tell that from a page that stands still, so it is what that says.
    */
   readonly slow: boolean;
+  /** Whether they asked for a pause; see `Session.pause`. */
+  readonly paused?: boolean;
   /** Whether they lead the room. */
   readonly leader: boolean;
 }
@@ -45,7 +47,10 @@ type Shared = Component<string, Fields, "shared">;
 /** The world to read. */
 export interface ReadWorld<Known extends Component = Shared> {
   readonly tick: number;
-  /** Seconds of game time since the match began, in a picture with the fraction of the step shown. */
+  /**
+   * Seconds of game time since the match began. In a picture, and in what a
+   * player saw, that of the moment the others are shown at.
+   */
   readonly time: number;
   readonly players: readonly Player[];
   player(id: PlayerId | null): Player | undefined;
@@ -104,7 +109,13 @@ export interface ChangeableWorld<Known extends Component> extends Omit<
 }
 
 export type SystemWorld = ChangeableWorld<Shared>;
-export type RuleWorld = ChangeableWorld<Component>;
+export interface RuleWorld extends ChangeableWorld<Component> {
+  /**
+   * Ends everything for another round: no entities, and all facts as they were
+   * declared. The players stay, and so does the time.
+   */
+  clear(): void;
+}
 
 const FIRST_CAPACITY = 64;
 const COUNTER_BITS = 24;
@@ -174,11 +185,17 @@ export class World implements RuleWorld {
   private readonly handles: Handle[] = [];
   private readonly Handle: typeof Handle;
   private bytes: Uint8Array = new Uint8Array(0);
+  /** The same memory once more, to compare whole columns bit by bit. */
+  private bits: readonly (Uint32Array | Uint8Array)[] = [];
   private count = 0;
   private slotsMade = 0;
 
   constructor(readonly game: Game) {
-    this.moments = new Moments(game.stepsPerSecond);
+    const { slowed } = game;
+    this.moments = new Moments(
+      game.stepsPerSecond,
+      slowed && ((moment) => slowed(this, moment)),
+    );
     this.stores = game.world.map(
       (declaration) => new RowStore(declaration, this.touches, this.moments),
     );
@@ -224,7 +241,18 @@ export class World implements RuleWorld {
   }
 
   get time(): number {
-    return this.moments.world / this.game.stepsPerSecond;
+    return this.moments.rest / this.game.stepsPerSecond;
+  }
+
+  /** Stands at a step, but shows its entities as they were at another moment. */
+  showsAt(tick: number, moment: number): void {
+    this.tick = tick;
+    this.moments.entitiesAt(moment);
+  }
+
+  /** Says at which moment one entity is shown. */
+  showEntityAt(slot: number, moment: number): void {
+    this.moments.set(slot, moment);
   }
 
   /** Lets a step's own code change the world, for as long as `run` runs. */
@@ -244,10 +272,9 @@ export class World implements RuleWorld {
       );
   }
 
-  /** Slots of the living entities in the order of their ids. */
-  *living(): Generator<number> {
-    for (let index = 0; index < this.count; index += 1)
-      yield this.order.array[index];
+  /** Slots of the living entities in the order of their ids. Lent until one comes or goes. */
+  living(): Uint32Array {
+    return (this.order.array as Uint32Array).subarray(0, this.count);
   }
 
   /** Where an entity is, one number per axis, or null when nothing says. */
@@ -355,6 +382,12 @@ export class World implements RuleWorld {
     this.jumps.array[this.requireSlot(entity)] += 1;
   }
 
+  clear(): void {
+    this.requireOpen();
+    for (const slot of this.living()) this.leaving.add(slot);
+    for (const store of this.stores) if (!store.has) store.start(0);
+  }
+
   /** Like `remove`, for what a snapshot says is gone. */
   removeId(id: EntityId): void {
     const slot = this.slotOf(id);
@@ -413,26 +446,63 @@ export class World implements RuleWorld {
   /** Becomes an exact copy of another world of the same game. */
   copy(from: World): void {
     if (this.capacity !== from.capacity) this.resize(from.capacity);
+    const { array } = this.ids;
+    const theirs = from.ids.array;
+    const changed: number[] = [];
     for (let slot = 0; slot < this.capacity; slot += 1) {
-      const { array } = this.ids;
-      if (array[slot] !== 0 && array[slot] !== from.ids.array[slot])
-        for (const store of this.stores) if (store.has) store.release(slot);
+      if (array[slot] === theirs[slot]) continue;
+      changed.push(slot);
+      if (array[slot] === 0) continue;
+      this.slots.delete(array[slot]);
+      for (const store of this.stores) if (store.has) store.release(slot);
     }
+    for (const slot of changed)
+      if (theirs[slot] !== 0) this.slots.set(theirs[slot], slot);
     this.bytes.set(from.bytes);
     this.counters.set(from.counters);
     this.tick = from.tick;
     this.players = from.players;
     this.count = from.count;
-    this.leaving.clear();
-    this.slots.clear();
-    for (const slot of this.living())
-      this.slots.set(this.ids.array[slot], slot);
+    if (this.leaving.size > 0) this.leaving.clear();
     this.stores.forEach((store, index) =>
       store.fields.forEach((field, position) => {
         if (field.spec.kind === "plain")
-          field.plain = [...from.stores[index].fields[position].plain];
+          field.plain = from.stores[index].fields[position].plain.slice();
       }),
     );
+  }
+
+  /**
+   * Which slots hold the same entity in exactly the same state in another
+   * world: 1 for each. Most of a world stands still, and this looks at whole
+   * columns, so whoever compares worlds asks here first.
+   */
+  sameAs(other: World): Uint8Array {
+    const { capacity } = this;
+    const same = new Uint8Array(capacity);
+    if (other.capacity !== capacity) return same;
+    same.fill(1);
+    const used =
+      1 + this.living().reduce((most, slot) => Math.max(most, slot), -1);
+    this.bits.forEach((mine, index) => {
+      if (mine.length !== capacity) return;
+      if (mine instanceof Uint32Array)
+        clearChanged(same, used, mine, other.bits[index] as Uint32Array);
+      else clearChanged(same, used, mine, other.bits[index] as Uint8Array);
+    });
+    this.stores.forEach((store, index) => {
+      if (store.has)
+        store.fields.forEach(({ spec, plain }, position) => {
+          if (spec.kind === "plain")
+            clearChanged(
+              same,
+              used,
+              plain,
+              other.stores[index].fields[position].plain,
+            );
+        });
+    });
+    return same;
   }
 
   /** Whether another world holds the entity just as this one does. */
@@ -459,8 +529,8 @@ export class World implements RuleWorld {
     );
   }
 
-  /** Takes over one entity from another world of the same game, whole. */
-  take(from: World, slotThere: number): void {
+  /** Takes over one entity from another world of the same game, whole, and says where it is now. */
+  take(from: World, slotThere: number): number {
     const id = from.ids.array[slotThere];
     const slot = this.slots.get(id) ?? this.place(id);
     this.leaving.delete(slot);
@@ -481,6 +551,7 @@ export class World implements RuleWorld {
           field.plain[slot] = otherField.plain[slotThere];
       });
     });
+    return slot;
   }
 
   /** Takes over the facts and players of another world. */
@@ -515,9 +586,14 @@ export class World implements RuleWorld {
    * Shows the world somewhere between two others: `amount` from 0 to 1 on the
    * way from `before` to `after`, or a little further when nothing newer is
    * known. What changes at once is as in `before` until `after` is reached;
-   * what appeared or jumped is as in `after`.
+   * what appeared or jumped is as in `after`. `same` is `after.sameAs(before)`.
    */
-  blend(before: World, after: World, amount: number): void {
+  blend(
+    before: World,
+    after: World,
+    amount: number,
+    same: Uint8Array = after.sameAs(before),
+  ): void {
     this.copy(after);
     if (amount === 1 || before === after) return;
     const moment = before.tick + (after.tick - before.tick) * amount;
@@ -526,7 +602,8 @@ export class World implements RuleWorld {
     this.stores.forEach((store, index) => {
       if (!store.has) this.mixRow(before, index, 0, 0, amount);
     });
-    for (const slot of this.living()) this.mixEntity(before, slot, amount);
+    for (const slot of this.living())
+      if (same[slot] === 0) this.mixEntity(before, slot, amount);
   }
 
   /** Takes over one entity from between two other worlds; see `blend`. */
@@ -693,6 +770,13 @@ export class World implements RuleWorld {
       const old = before[index];
       column.array.set(old.subarray(0, column.array.length));
     });
+    this.bits = this.columns
+      .filter((column) => column !== this.order)
+      .map(({ array: { buffer, byteOffset, length }, kind }) =>
+        kind === "u8"
+          ? new Uint8Array(buffer, byteOffset, length)
+          : new Uint32Array(buffer, byteOffset, length),
+      );
     this.slotsMade = capacity;
   }
 
@@ -724,6 +808,16 @@ export interface WorldDescription {
 
 const idOf = (entity: Entity | EntityId): EntityId =>
   typeof entity === "number" ? entity : entity.id;
+
+const clearChanged = <Cells extends ArrayLike<unknown>>(
+  same: Uint8Array,
+  used: number,
+  one: Cells,
+  other: Cells,
+): void => {
+  for (let slot = 0; slot < used; slot += 1)
+    if (one[slot] !== other[slot]) same[slot] = 0;
+};
 
 const floatScratch = new Float32Array(1);
 const floatScratchBits = new Uint32Array(floatScratch.buffer);

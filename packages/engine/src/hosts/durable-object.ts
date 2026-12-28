@@ -15,6 +15,8 @@ import { MatchTable, type TableOptions } from "./table";
  * before it stops an object, so a match can lose this and the time a save takes.
  */
 const SAVE_EVERY_MS = 2_000;
+/** Friends lose less by going on from a little earlier than by a match that stumbles at every save. */
+const AWAITED_SAVE_EVERY_MS = 10_000;
 const SAVED = "match";
 const CHOSEN = "chosen";
 /** Objects tried at once for each match, so that one of them is likely to be near, and how often. */
@@ -98,8 +100,11 @@ export const matchObject = <Env>(
   /** The binding of this very class, which `joinRoom` is given too. */
   objects: (env: Env) => DurableObjectNamespace,
   options: Omit<TableOptions, "saved"> = {},
-) =>
-  class MatchObject {
+) => {
+  const saveEveryMs = game.awaitsPlayers
+    ? AWAITED_SAVE_EVERY_MS
+    : SAVE_EVERY_MS;
+  return class MatchObject {
     table: MatchTable | null = null;
     timer: ReturnType<typeof setTimeout> | null = null;
     /** When the last save began, and whether it is still on its way to the disk. */
@@ -197,6 +202,8 @@ export const matchObject = <Env>(
         game,
         {
           onFault: (fault) => console.error(fault.message),
+          onLate: (late) =>
+            console.warn(`The match is late. ${JSON.stringify(late)}`),
           ...options,
           saved,
         },
@@ -236,7 +243,7 @@ export const matchObject = <Env>(
         if (
           left ||
           (!this.saving &&
-            (table.seatsChanged || now - this.savingSince >= SAVE_EVERY_MS))
+            (table.seatsChanged || now - this.savingSince >= saveEveryMs))
         )
           void this.save(table, now);
         if (left) {
@@ -251,6 +258,7 @@ export const matchObject = <Env>(
       step();
     }
   };
+};
 
 const TURN = "turn";
 

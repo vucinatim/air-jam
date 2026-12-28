@@ -38,6 +38,8 @@ export interface Look {
   readonly now: number;
   /** Steps of time passed since the last look. */
   readonly passed: number;
+  /** Whether the game's systems move it, so that it can be worked out here at all. */
+  readonly isMoved: (slot: number) => boolean;
 }
 
 /**
@@ -80,15 +82,15 @@ export class SharedEntities {
    * Moves every entity's moment on. Returns whether something has to be
    * worked out here that was not before.
    */
-  look({ drawn, me, speeds, view, own, now, passed }: Look): boolean {
+  look({ drawn, me, speeds, view, own, now, passed, isMoved }: Look): boolean {
     this.own = own;
     const mine: Mover[] = [];
     const rivals: Mover[] = [];
     let gained = false;
     for (const slot of drawn.living()) {
-      const place = drawn.placeOf(slot);
       const owner = drawn.owners.array[slot];
-      if (place && owner !== 0)
+      const place = owner === 0 ? null : drawn.placeOf(slot);
+      if (place)
         (owner === me ? mine : rivals).push({
           place,
           speed: speeds.of(drawn.ids.array[slot]),
@@ -96,15 +98,18 @@ export class SharedEntities {
     }
     const wanted = new Map<EntityId, number>();
     for (const slot of drawn.living()) {
-      const place = drawn.placeOf(slot);
-      if (!place || drawn.owners.array[slot] !== 0) continue;
+      if (drawn.owners.array[slot] !== 0) continue;
       const id = drawn.ids.array[slot];
+      const moves = isMoved(slot);
+      if (!moves && !this.entities.has(id)) continue;
+      const place = drawn.placeOf(slot);
+      if (!place) continue;
       const thing = { place, speed: speeds.of(id) };
       const toMe = soonest(thing, mine);
       const toRival = soonest(thing, rivals);
       // What moves is worked out here even far away, so that it goes on by the
       // game's own rules, along its walls, when nothing new comes.
-      if (thing.speed > 0 || toMe < FAR_STEPS) {
+      if (moves && (thing.speed > 0 || toMe < FAR_STEPS)) {
         gained ||= !this.entities.has(id);
         this.need(id, now, view);
       }

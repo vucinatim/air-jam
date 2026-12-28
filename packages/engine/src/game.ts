@@ -27,6 +27,26 @@ export interface GameDeclaration {
   /** How many it is for at most; whoever comes after them is turned away. */
   players?: number;
   /**
+   * For a game whose players are not each other's rivals. A step whose controls
+   * come late is not guessed at: the match goes on without that player and takes
+   * their steps when they come, just as they lived them, so a bad line never
+   * moves their own view. Up to a second late; between rivals that would be a
+   * way to cheat.
+   */
+  awaitsPlayers?: boolean;
+  /**
+   * Whether the match stands still once everybody connected has paused. No time
+   * passes then and nothing moves, but commands are still carried out.
+   */
+  pauses?: boolean;
+  /**
+   * For a game in which time can slow for some of what is in it: how many steps
+   * that slower clock has lost up to a moment, worked out from the world's
+   * facts alone. A `stopwatch({ slows: true })` runs on it. What is lost only
+   * grows, by at most a step in each.
+   */
+  slowed?: (world: Pick<ReadWorld, "facts">, moment: number) => number;
+  /**
    * Which entities a player is told about, such as those near them. Everything
    * when left out. A player always knows their own.
    */
@@ -37,7 +57,10 @@ export interface GameDeclaration {
   }) => boolean;
 }
 
-export interface Game extends Required<Omit<GameDeclaration, "sight">> {
+export interface Game extends Required<
+  Omit<GameDeclaration, "sight" | "slowed">
+> {
+  readonly slowed: GameDeclaration["slowed"];
   readonly sight: GameDeclaration["sight"];
   readonly components: readonly Component[];
   readonly facts: readonly Facts[];
@@ -72,7 +95,10 @@ export const defineGame = (declaration: GameDeclaration): Game => {
     events: [],
     stepsPerSecond: 60,
     players: 30,
+    awaitsPlayers: false,
+    pauses: false,
     sight: undefined,
+    slowed: undefined,
     ...declaration,
     components: declaration.world.filter((one) => one.type === "component"),
     facts: declaration.world.filter((one) => one.type === "facts"),

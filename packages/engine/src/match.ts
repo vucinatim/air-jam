@@ -14,7 +14,7 @@ import {
   runSystems,
   type Happening,
 } from "./step";
-import { paceOf, PastWorlds, type Sight } from "./view";
+import { KEPT_SNAPSHOTS, paceOf, PastWorlds, type Sight } from "./view";
 import { World, type Player, type ReadWorld } from "./world";
 
 /** A command as it arrived; `from` is stamped by the room, never by the sender. */
@@ -38,7 +38,22 @@ export interface StepArrivals {
    * left out.
    */
   readonly seen?: ReadonlyMap<PlayerId, Sight>;
+  /**
+   * In a game that awaits its players: the steps of each that are taken now,
+   * oldest first, up to this one. Who is named here has no other controls, and
+   * stands still when nothing came.
+   */
+  readonly own?: ReadonlyMap<PlayerId, readonly OwnStep[]>;
   readonly commands?: readonly SentCommand[];
+  /** The match stands still: only commands are carried out, and who is seated is noted. */
+  readonly still?: true;
+}
+
+/** One step of a player's own, as they lived it. */
+export interface OwnStep {
+  readonly tick: number;
+  readonly controls: StepControls;
+  readonly seen: Sight;
 }
 
 export type Answer =
@@ -178,7 +193,14 @@ export class Match {
       const answers = (arrivals.commands ?? []).map((sent, index) =>
         this.answer(sent, index, happenings, faults),
       );
+      if (arrivals.still) {
+        this.past.keep(world);
+        return { happenings, answers, faults };
+      }
       for (const view of this.views.values()) view.tick = -1;
+      const { own } = arrivals;
+      for (const [player, steps] of own ?? [])
+        for (const step of steps) this.takeOwn(player, step, happenings);
       runSystems(game, {
         world,
         seed: this.options.seed,
@@ -186,7 +208,15 @@ export class Match {
         controls: (player) =>
           (player === null ? undefined : arrivals.controls?.get(player)) ??
           this.atRest,
-        seen: (player) => this.seenBy(player, arrivals),
+        seen: (player) =>
+          this.seenBy(
+            player,
+            player === null ? undefined : arrivals.seen?.get(player),
+            world.tick,
+          ),
+        ...(own && {
+          moves: ({ owner }) => owner === null || !own.has(owner),
+        }),
         happenings,
       });
       if (world.tick % paceOf(world) === 0) this.past.keep(world);
@@ -199,6 +229,35 @@ export class Match {
     }
   }
 
+  /** Takes one step of a player's own entities, at the time it was theirs. */
+  private takeOwn(
+    player: PlayerId,
+    { tick, controls, seen }: OwnStep,
+    happenings: Happening[],
+  ): void {
+    const { world, game } = this;
+    const now = world.tick;
+    const reported: Happening[] = [];
+    world.tick = tick;
+    try {
+      runSystems(game, {
+        world,
+        seed: this.options.seed,
+        secret: null,
+        controls: () => controls,
+        seen: () => this.seenBy(player, seen, now),
+        moves: ({ owner }) => owner === player,
+        happenings: reported,
+      });
+    } finally {
+      world.tick = now;
+    }
+    for (const happening of reported)
+      happenings.push(
+        tick === now ? happening : { ...happening, tick: now, step: tick },
+      );
+  }
+
   /** What reached the match so far; `replay` plays it again exactly. */
   recording(): Recording {
     return this.recorder.recording(this.world);
@@ -208,32 +267,40 @@ export class Match {
    * The world as the player's screen showed it: everything at the moment of
    * the others but what it names a moment for, and their own as it is.
    */
-  private seenBy(player: PlayerId | null, { seen }: StepArrivals): ReadWorld {
+  private seenBy(
+    player: PlayerId | null,
+    sight: Sight | undefined,
+    tick: number,
+  ): ReadWorld {
     const { world, past } = this;
-    const sight = player === null ? undefined : seen?.get(player);
     if (player === null || !sight || past.newest === null) return world;
-    const oldest = world.tick - MAX_REWIND_STEPS;
+    // Friends hit what they saw, however long ago that was; it harms nobody.
+    const oldest =
+      tick - (this.game.awaitsPlayers ? KEPT_SNAPSHOTS - 2 : MAX_REWIND_STEPS);
     const view = this.views.get(player) ?? new World(this.game);
     this.views.set(player, view);
     if (view.tick !== world.tick) {
-      past.show(view, Math.max(sight.others, oldest));
+      const others = Math.max(sight.others, oldest);
+      past.show(view, others, sight.between);
+      if (sight.known !== undefined) past.dropGone(view, sight.known);
+      view.showsAt(world.tick, others);
       for (const [id, step] of sight.things)
         past.takeUnowned(view, id, Math.max(step, oldest));
-      view.tick = world.tick;
       view.takeFacts(world);
     }
     // What is shown now may have changed since the last look in this step.
     const now = new Set<EntityId>();
-    for (const [id, step] of sight.things) if (step >= world.tick) now.add(id);
+    for (const [id, step] of sight.things) if (step >= tick) now.add(id);
     const isNow = ({ owners, ids }: World, slot: number) =>
       owners.array[slot] === player ||
       // A page may name anything, but a moment only for what nobody owns.
       (owners.array[slot] === 0 && now.has(ids.array[slot]));
-    for (const slot of [...view.living()])
+    for (const slot of view.living())
       if (isNow(view, slot)) view.removeAt(slot);
     view.sweep();
     for (const slot of world.living())
-      if (isNow(world, slot)) view.take(world, slot);
+      if (isNow(world, slot))
+        view.showEntityAt(view.take(world, slot), world.tick);
     return view;
   }
 

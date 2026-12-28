@@ -7,9 +7,11 @@ import { everything, readSnapshot, writeSnapshot } from "./net/snapshot";
 import type { PastWorlds } from "./view";
 import type { World } from "./world";
 
-const SAVE_VERSION = 2;
+const SAVE_VERSION = 3;
 /** Reaches past the furthest an aim is judged back, with a snapshot to spare. */
 const REWIND_KEPT_STEPS = 50;
+/** Friends begin to look anew at whatever goes on from a save, so it holds hardly more than the moment. */
+const AWAITED_KEPT_STEPS = 2;
 
 const shapeOf = (schema: z.ZodType, io: "input" | "output"): unknown =>
   z.toJSONSchema(schema, { io, unrepresentable: "any" });
@@ -63,7 +65,8 @@ export const saveMatch = (
   writer.u32(fingerprintOf(game));
   writer.u32(seed);
   writer.json(secret);
-  const worlds = [...past.since(world.tick - REWIND_KEPT_STEPS), world];
+  const kept = game.awaitsPlayers ? AWAITED_KEPT_STEPS : REWIND_KEPT_STEPS;
+  const worlds = [...past.since(world.tick - kept), world];
   writer.u8(worlds.length);
   worlds.forEach((one, index) => {
     writer.u32(one.tick);

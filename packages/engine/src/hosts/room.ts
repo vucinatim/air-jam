@@ -47,24 +47,42 @@ const decidedByTab = (code: string): DecidedHere => {
   };
 };
 
-/** The room named in the page's own address, or a new one put there, so that the address is the invitation. */
-const codeInAddress = (
+const codeIn = (
+  link: string,
   parameter: string,
 ): { code: string; isNew: boolean; invitation: string } => {
-  const address = new URL(location.href);
+  const address = new URL(link);
   const given = address.searchParams.get(parameter);
   if (given && isRoomCode(given))
     return { code: given, isNew: false, invitation: address.href };
   const code = newRoomCode();
   address.searchParams.set(parameter, code);
-  history.replaceState(history.state, "", address);
   return { code, isNew: true, invitation: address.href };
 };
 
-const urlOf = (kind: RoomKind, code: string): string => {
-  const url = new URL(pathOfRoom(kind, code), location.origin);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+/** The room named in the page's own address, or a new one put there, so that the address is the invitation. */
+const codeInAddress = (
+  parameter: string,
+): { code: string; isNew: boolean; invitation: string } => {
+  const found = codeIn(location.href, parameter);
+  if (found.isNew) history.replaceState(history.state, "", found.invitation);
+  return found;
+};
+
+const urlOf = (kind: RoomKind, code: string, page: string): string => {
+  const url = new URL(pathOfRoom(kind, code), page);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
+};
+
+/** The room an invitation leads to, or a new one of its site, with a seat of its own: for whoever plays without a page, such as a bot. */
+export const roomAt = (link: string, parameter = "room"): Room => {
+  const { code, invitation } = codeIn(link, parameter);
+  return {
+    invitation,
+    seat: newSeatKey(),
+    reach: overWebSocket(urlOf("match", code, link)),
+  };
 };
 
 /**
@@ -76,7 +94,7 @@ export const roomInAddress = (parameter = "room"): Room => {
   return {
     invitation,
     seat: keptByTab(`air-jam-seat-${code}`),
-    reach: overWebSocket(urlOf("match", code)),
+    reach: overWebSocket(urlOf("match", code, location.href)),
   };
 };
 
@@ -94,7 +112,7 @@ export const directRoomInAddress = (
   }: { parameter?: string; fair?: boolean } = {},
 ): Room => {
   const { code, isNew, invitation } = codeInAddress(parameter);
-  const url = urlOf("meet", code);
+  const url = urlOf("meet", code, location.href);
   const kept = decidedByTab(code);
   return {
     invitation,

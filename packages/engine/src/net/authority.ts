@@ -6,8 +6,10 @@ import {
   Match,
   type Answer,
   type MatchOptions,
+  type OwnStep,
   type SentCommand,
 } from "../match";
+import { GOES_ON_AFTER_MS, type Standing } from "../play";
 import type { GameFault, Happening } from "../step";
 import { paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
@@ -25,6 +27,7 @@ import {
   type ClientMessage,
   type StampedControls,
 } from "./messages";
+import { Punctuality, type Late } from "./punctuality";
 import { knowledgeOf, writeSnapshot } from "./snapshot";
 
 /** How far ahead of the match a client's controls are kept. */
@@ -40,8 +43,12 @@ const LATE_MS = 250;
 const SILENT_MS = 4_000;
 /** One snapshot goes out as often as this, whatever the line looks like. */
 const LONELY_MS = 1_000;
+/** How often everybody hears that the match still stands. */
+const STANDING_EVERY_MS = 100;
 /** Steps a player's controls are held on when none arrive. */
 const HOLD_STEPS = 12;
+/** How late a step is still taken where the game awaits its players. */
+const MAX_AWAITED_STEPS = 60;
 /** Steps taken at once after a pause of the machine; the rest of the pause is dropped. */
 const MAX_STEPS_AT_ONCE = 15;
 
@@ -60,6 +67,8 @@ class Seat {
   /** Steps that came too late but pressed something, oldest first. */
   late: StampedControls[] = [];
   stepsReceived = 0;
+  /** The newest of their own steps that was taken, where the game awaits them. */
+  stepsTaken = 0;
   slack: number | null = null;
   confirmed = 0;
   echo = 0;
@@ -105,6 +114,14 @@ export interface Connection {
   closed(): boolean;
 }
 
+/** Whoever looks after a match hears what goes wrong with it. */
+export interface Watcher {
+  /** Hears of every mistake in the game's own code. */
+  readonly onFault?: (fault: GameFault) => void;
+  /** Hears, at most every ten seconds, that the match did not keep up. */
+  readonly onLate?: (late: Late) => void;
+}
+
 /** Who has a seat now, which the world only learns with its next step. */
 interface SavedSeat {
   readonly player: Player;
@@ -125,21 +142,21 @@ export class Authority {
   private readonly atRest: StepControls;
   private readonly writer = new ByteWriter();
   private readonly happenings: Happening[] = [];
-  /** The longest the host has let the match wait between two calls of `advance`. */
-  longestPauseMs = 0;
   /** The player whose own machine this runs on, when it is one's. */
   decidedBy: PlayerId | null = null;
   private seatsChanged = false;
   private lastPlayer = 0;
   private startedAt: number | null = null;
+  private readonly punctuality = new Punctuality();
   private now = 0;
+  /** Set while everybody pauses, and until when once somebody no longer does. */
+  private stands: { until: number | null; toldAt: number } | null = null;
 
   constructor(
     readonly match: Match,
     /** A random number of the host's, new for every run even of the same match. */
     private readonly run: number,
-    /** Hears of every mistake in the game's own code. */
-    private readonly onFault: (fault: GameFault) => void = () => {},
+    private readonly watcher: Watcher = {},
   ) {
     this.game = match.game;
     this.atRest = controlsAtRest(match.game);
@@ -155,7 +172,7 @@ export class Authority {
     game: Game,
     saved: Uint8Array,
     run: number,
-    onFault?: (fault: GameFault) => void,
+    watcher?: Watcher,
     options?: Pick<MatchOptions, "recordSteps">,
   ): Authority {
     const reader = new ByteReader(saved);
@@ -164,10 +181,15 @@ export class Authority {
       lastPlayer: number;
     };
     const match = Match.resume(game, reader.rest(), options);
-    const authority = new Authority(match, run, onFault);
+    const authority = new Authority(match, run, watcher);
     authority.lastPlayer = lastPlayer;
     for (const { player, played, page, commandsDone, answers } of seats) {
-      const away = { connected: false, ready: false, slow: false };
+      const away = {
+        connected: false,
+        ready: false,
+        slow: false,
+        paused: false,
+      };
       const seat = new Seat({ ...player, ...away }, played);
       Object.assign(seat, { page, commandsDone, answers });
       seat.commandsSeen = commandsDone;
@@ -265,6 +287,7 @@ export class Authority {
           connected: false,
           ready: false,
           slow: false,
+          paused: false,
         };
         this.seatsChanged = true;
         return true;
@@ -293,6 +316,11 @@ export class Authority {
    * platform that cuts off the fraction would otherwise wake again and again.
    */
   msToNextStep(now: number): number {
+    if (this.stands)
+      return Math.max(
+        1,
+        Math.min(STANDING_EVERY_MS, (this.stands.until ?? Infinity) - now),
+      );
     const steps = this.match.world.tick + 1 - this.exactTick(now);
     return Math.max(1, Math.ceil((steps * 1000) / this.game.stepsPerSecond));
   }
@@ -313,16 +341,17 @@ export class Authority {
 
   /** Takes every step due by `now`, in milliseconds of the host's clock. */
   advance(now: number): void {
-    if (this.startedAt !== null)
-      this.longestPauseMs = Math.max(this.longestPauseMs, now - this.now);
     this.now = now;
+    if (this.standsStill(now)) return;
     const stepMs = 1000 / this.game.stepsPerSecond;
     this.startedAt ??= now - this.match.world.tick * stepMs;
     if (this.match.broken) return;
     const due = this.exactTick(now);
-    if (due - this.match.world.tick > MAX_STEPS_AT_ONCE + 1)
-      this.startedAt +=
-        (due - this.match.world.tick - MAX_STEPS_AT_ONCE) * stepMs;
+    const waiting = due - this.match.world.tick;
+    const lost =
+      waiting > MAX_STEPS_AT_ONCE + 1 ? waiting - MAX_STEPS_AT_ONCE : 0;
+    this.startedAt += lost * stepMs;
+    this.notePunctuality(Math.max(0, waiting - 1) * stepMs, lost * stepMs);
     while (this.match.world.tick + 1 <= this.exactTick(now)) {
       this.step();
       if (this.match.broken) {
@@ -333,6 +362,50 @@ export class Authority {
       const { world } = this.match;
       if (world.tick % paceOf(world) === 0) this.sendSnapshots();
     }
+  }
+
+  private notePunctuality(lateMs: number, lostMs: number): void {
+    const late = this.punctuality.look(this.now, lateMs, lostMs);
+    if (!late) return;
+    const { world } = this.match;
+    const entities: Record<string, number> = {};
+    for (const { prefab } of world.each())
+      entities[prefab] = (entities[prefab] ?? 0) + 1;
+    this.watcher.onLate?.({ tick: world.tick, ...late, entities });
+  }
+
+  /**
+   * Whether the match stands because everybody who is connected pauses. Its
+   * clock stands with it. A step is taken only to carry out commands and to
+   * note who is there, and everybody keeps hearing that it stands.
+   */
+  private standsStill(now: number): boolean {
+    if (!this.game.pauses || this.match.broken) return false;
+    const here = this.players.filter(({ connected }) => connected);
+    const isPaused = here.length > 0 && here.every(({ paused }) => paused);
+    if (isPaused)
+      this.stands = { toldAt: -Infinity, ...this.stands, until: null };
+    if (!this.stands) return false;
+    if (!isPaused) this.stands.until ??= now + GOES_ON_AFTER_MS;
+    if (this.stands.until !== null && now >= this.stands.until) {
+      this.stands = null;
+      return false;
+    }
+    this.startedAt = null;
+    const isAsked = [...this.seats.values()].some(
+      ({ commands }) => commands.length > 0,
+    );
+    if (isAsked || this.seatsChanged) this.step(true);
+    else if (now - this.stands.toldAt < STANDING_EVERY_MS) return true;
+    this.stands.toldAt = now;
+    this.sendSnapshots();
+    return true;
+  }
+
+  private get standing(): Standing | null {
+    if (!this.stands) return null;
+    const { until } = this.stands;
+    return { goesOnInMs: until === null ? null : until - this.now };
   }
 
   /** The step the clock is at, with its fraction. */
@@ -350,16 +423,20 @@ export class Authority {
       seat.page = message.page;
       seat.confirmed = 0;
       seat.waiting.clear();
-      seat.stepsReceived = 0;
+      seat.stepsReceived = seat.stepsTaken = 0;
       seat.commandsSeen = seat.commandsDone = 0;
       seat.commands = [];
       seat.answers = [];
     }
     seat.echo = message.sentAt;
     seat.heardAt = now;
-    const { ready, slow } = message;
-    if (ready !== seat.player.ready || slow !== seat.player.slow) {
-      seat.player = { ...seat.player, ready, slow };
+    const { ready, slow, paused } = message;
+    if (
+      ready !== seat.player.ready ||
+      slow !== seat.player.slow ||
+      paused !== (seat.player.paused ?? false)
+    ) {
+      seat.player = { ...seat.player, ready, slow, paused };
       this.seatsChanged = true;
     }
     this.takeCommands(seat, message);
@@ -380,6 +457,11 @@ export class Authority {
         continue;
       const slack = step.tick - exact;
       if (seat.slack === null || slack < seat.slack) seat.slack = slack;
+      if (this.game.awaitsPlayers) {
+        seat.waiting.set(step.tick, step);
+        seat.stepsReceived = step.tick;
+        continue;
+      }
       if (step.tick > done) seat.waiting.set(step.tick, step);
       else if (
         step.tick > done - MAX_PRESS_LATE_STEPS &&
@@ -436,16 +518,49 @@ export class Authority {
     return late ? { ...late, tick } : base;
   }
 
-  private step(): void {
+  /** The steps of a player's own that are due, in their order; each is taken once or never. */
+  private takeOwnSteps(seat: Seat, now: number): readonly OwnStep[] {
+    const due = [...seat.waiting.keys()]
+      .filter((tick) => tick <= now)
+      .sort((one, other) => one - other);
+    const steps: OwnStep[] = [];
+    for (const tick of due) {
+      const isTooLate = tick <= now - MAX_AWAITED_STEPS;
+      // What a line lost is said again; on one that loses nothing it never was.
+      const isMissing =
+        !seat.link?.ordered &&
+        seat.stepsTaken > 0 &&
+        tick > seat.stepsTaken + 1 &&
+        tick > now - MAX_AWAITED_STEPS / 2;
+      if (isMissing) break;
+      if (!isTooLate) steps.push(seat.waiting.get(tick)!);
+      seat.waiting.delete(tick);
+      seat.stepsTaken = tick;
+    }
+    if (seat.stepsReceived > 0) {
+      seat.report.steps += 1;
+      if (steps.length === 0) seat.report.missed += 1;
+    }
+    return steps;
+  }
+
+  private step(still = false): void {
     const tick = this.match.world.tick + 1;
+    const { awaitsPlayers } = this.game;
     const controls = new Map<PlayerId, StepControls>();
     const seen = new Map<PlayerId, Sight>();
+    const own = new Map<PlayerId, readonly OwnStep[]>();
     const commands: { seat: Seat; number: number; sent: SentCommand }[] = [];
     for (const [id, seat] of this.seats) {
       if (!seat.player.connected) seat.last = null;
-      const taken = this.takeControls(seat, tick);
-      controls.set(id, taken.controls);
-      seen.set(id, taken.seen);
+      if (still) {
+        // What they did before it stood waits for when it goes on.
+      } else if (awaitsPlayers) own.set(id, this.takeOwnSteps(seat, tick));
+      else {
+        const taken = this.takeControls(seat, tick);
+        controls.set(id, taken.controls);
+        seen.set(id, taken.seen);
+      }
       for (const command of seat.commands.splice(0))
         commands.push({ seat, ...command });
     }
@@ -453,12 +568,15 @@ export class Authority {
       ...(this.seatsChanged && {
         players: [...this.seats.values()].map(({ player }) => player),
       }),
-      controls,
-      seen,
+      ...(still
+        ? { still: true as const }
+        : awaitsPlayers
+          ? { own }
+          : { controls, seen }),
       commands: commands.map(({ sent }) => sent),
     });
     this.seatsChanged = false;
-    result.faults.forEach(this.onFault);
+    result.faults.forEach((fault) => this.watcher.onFault?.(fault));
     commands.forEach(({ seat, number }, index) => {
       const answer = result.answers[index];
       if (!answer) return;
@@ -480,7 +598,8 @@ export class Authority {
       const waited =
         seat.flight.waitedMs(this.now) - (seat.flight.quickestMs ?? 0);
       const pace = paceOf(world) * easeOff(Math.max(seat.lateMs, waited));
-      if (seat.told > 0 && world.tick - seat.told < pace) continue;
+      if (!this.stands && seat.told > 0 && world.tick - seat.told < pace)
+        continue;
       const { ordered } = seat.link;
       // One picture is enough to answer. A page of another version could not
       // read what follows, and a new one misses nothing by it.
@@ -515,12 +634,18 @@ export class Authority {
         baseline,
         you: id,
         decidedBy: this.decidedBy,
+        standing: this.standing,
         run: this.run,
         seed: options.seed,
         language: this.language,
         echo: seat.echo,
         heldMs: this.now - seat.heardAt,
         stepsReceived: seat.stepsReceived,
+        // Before their first there is nothing of their own to be behind.
+        stepsTaken:
+          this.game.awaitsPlayers && seat.stepsTaken > 0
+            ? seat.stepsTaken
+            : world.tick,
         slack: seat.slack,
         made: world.counterOf(id),
         answers: seat.answers,
