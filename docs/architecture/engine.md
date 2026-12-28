@@ -115,10 +115,16 @@ second late, each at the time and with the sight it had for them. So a bad line 
 moves a player's own view, not even one that stalls all the time, which is what a game
 seen through their own eyes needs. `seen` is then exactly the picture they had, made from
 the same two snapshots, even where it went on by itself: a shot lands where they saw
-it land, and bumping into a creature comes out the same on both sides. Their steps are sent early enough for the worst
-of the last seconds, so the others see them walk evenly too, and only on a line that
-stalls beyond all measure stop and catch up. Everything else is shown later than between
+it land, and bumping into a creature comes out the same on both sides. Everything is shown a little later than between
 rivals, for an even walk, since nobody loses by it. Between rivals it would be a way to cheat.
+
+Each friend is shown in a time of their own. When their line stalls, their steps come in
+a bunch and the match takes them all at once; shown at the match's moment they would
+stand and then leap. Every snapshot therefore says whose steps are late and by how much,
+and a page draws that friend, and whatever is theirs, along their own steps: as much later
+as nineteen in twenty of their recent stalls need. When one is longer they stand, and then
+hurry after for a moment. So controls need not be sent ahead for the worst case, and what
+somebody did is answered sooner on a bad line. On a good one all this is nothing.
 
 Among friends, what nobody owns leaves the picture as soon as a page hears that it is
 gone, without waiting for the others' moment, and an event declared `atOnce` is heard
@@ -173,6 +179,14 @@ could reach soonest.
 
 **Mistakes** in the picture bend right rather than jump. A large one takes longer,
 so that nothing races across the screen much faster than it can move.
+
+**The past.** A match keeps its last 128 snapshots to judge what somebody saw. Only the
+newest are whole worlds; the older ones lie folded as bare bytes and are unfolded when
+somebody looks that far back. A platform that gives a match little memory depends on it.
+
+**Telling many.** What changed is worked out and written once for everybody who may know
+the same and has the same snapshot already, which among friends is nearly always all of
+them. Taking each player's own steps with their own sight is what grows with every player.
 
 ## Playing with a friend
 
@@ -301,6 +315,13 @@ The text holds the match's secret, so it belongs where players cannot read it.
 The recording of a served match reaches back between one and two minutes, from a
 save on the way, so a long match costs no more memory than a short one.
 
+**Who doesn't behave.** A page may send ninety messages a second and a burst of 180. One
+that sends more, or anything that is no message of the game, is shown out at once; its seat
+waits for it like any lost one, and nobody else notices. At most 64 sockets may stand at
+the door without saying who they are, and then the first of them has to go. A socket that
+breaks while something is sent takes only its own player with it. Should a step ever fall
+over, a Cloudflare object ends itself, and another goes on from the last save.
+
 Everything about the people around a match (greeting them, their seats, who is
 silent, when to stop) is `MatchTable`, a plain program. A platform's host only
 gives it sockets, time and random numbers. The match stands still while nobody is
@@ -308,7 +329,7 @@ connected.
 
 `matchObject(game, (env) => env.MATCHES)` from `@air-jam/engine/durable-object` makes the same server a
 Cloudflare Durable Object class. The platform stops an object without warning, so
-it saves every two seconds and whenever a seat changes hands: a crash sets the
+it saves every second and whenever a seat changes hands: a crash sets the
 match back to the last save that reached the disk. When everyone has been gone for as long as their seats
 wait, it forgets the match. `joinRoom(request, objects)` answers the pages: it sends them
 to the object that decides their room's match, and turns away any that are not of the
@@ -396,6 +417,12 @@ watcher given to `play` sees it. The match decides its steps in between.
 with a line that can be changed while they play.
 `pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
 line, worst moments included.
+
+`tools/evening.ts` breaks a match on purpose over pretend lines, with frozen and sleeping
+pages, cut lines, a server that stalls or is thrown out, and all of it at once, and tells
+what each screen would notice. `tools/crowd.ts` brings many light people to a real host over
+real sockets, one of whom may misbehave, and `tools/rogue.ts` turns bytes at random. A game
+brings itself and its bots.
 
 ## What a system holds
 

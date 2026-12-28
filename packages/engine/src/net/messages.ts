@@ -49,7 +49,7 @@ export interface ClientMessage {
 }
 
 /** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
-const WIRE_VERSION = 6;
+const WIRE_VERSION = 7;
 
 /** What a page and a match must agree on to understand each other: the game's data, and these messages. */
 export const languageOf = (game: Game): number =>
@@ -253,6 +253,8 @@ export interface SnapshotHeader {
   readonly stepsReceived: number;
   /** The newest of the player's own steps in this world: its own, unless the game awaits them. */
   readonly stepsTaken: number;
+  /** Where the game awaits its players: the newest own step of everybody whose steps are late, theirs taken in this world. */
+  readonly lateSteps: readonly (readonly [player: PlayerId, step: number])[];
   /**
    * How many steps early the controls came at their latest since the last
    * snapshot; below zero they missed their step. Null when none came.
@@ -302,6 +304,11 @@ export const writeSnapshotHeader = (
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
   writer.u32(header.stepsReceived);
   writer.count(header.tick - header.stepsTaken);
+  writer.u8(header.lateSteps.length);
+  for (const [player, step] of header.lateSteps) {
+    writer.u8(player);
+    writer.count(header.tick - step);
+  }
   writer.i16(
     header.slack === null
       ? NO_SLACK
@@ -372,6 +379,10 @@ export const readAuthorityMessage = (
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
     stepsTaken: tick - reader.count(),
+    lateSteps: Array.from(
+      { length: reader.u8() },
+      () => [reader.u8(), tick - reader.count()] as const,
+    ),
   };
   const slack = reader.i16();
   const decidedBy = reader.u8() || null;

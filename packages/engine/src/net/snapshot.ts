@@ -58,6 +58,17 @@ export const knowledgeOf = (world: World, player: PlayerId): Knowledge => {
   return { capacity, entities, data };
 };
 
+const sameBytes = (one: Uint8Array, other: Uint8Array): boolean =>
+  one.length === other.length &&
+  one.every((byte, index) => byte === other[index]);
+
+/** Whether two players may know the very same, and can be told in the same words. */
+export const sameKnowledge = (one: Knowledge, other: Knowledge): boolean =>
+  one === other ||
+  (one.capacity === other.capacity &&
+    sameBytes(one.entities, other.entities) &&
+    sameBytes(one.data, other.data));
+
 /** Knowing all there is, as the authority does and a saved match has to. */
 export const everything = (world: World): Knowledge => {
   const { capacity, stores } = world;
@@ -143,6 +154,8 @@ export const writeSnapshot = (
   writer: ByteWriter,
   now: Seen,
   before: Seen | null,
+  /** `now.world.sameAs(before.world)`, where somebody has worked it out already. */
+  same = before && now.world.sameAs(before.world),
 ): void => {
   const { world, knowledge } = now;
   const samePlayers = before?.world.players === world.players;
@@ -214,7 +227,6 @@ export const writeSnapshot = (
   writer.count(0);
   last = 0;
 
-  const same = before && world.sameAs(before.world);
   const knowsTheSame = (slot: number) =>
     before!.knowledge.entities[slot] === 1 &&
     world.stores.every((_, index) => knows(index, slot) === knew(index, slot));

@@ -17,6 +17,7 @@ import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
 import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
+import { FriendTimes } from "./friends";
 import { LineWatch } from "./line-watch";
 import type { Link } from "./link";
 import {
@@ -230,6 +231,7 @@ export class Client implements NetworkSession {
   /** What this picture may still spend on it. */
   private againMs = 0;
   private shared = new SharedEntities();
+  private friends: FriendTimes;
   /** Others' entities the player removed as a guess, with the step. */
   private guessedGone = new Map<
     EntityId,
@@ -274,9 +276,10 @@ export class Client implements NetworkSession {
   ) {
     this.language = languageOf(game);
     if (game.awaitsPlayers) {
-      // Nobody loses by seeing the rest a little later, nor by acting a little sooner.
+      // Nobody loses by seeing the rest a little later. Steps that come late are taken all
+      // the same, and each friend is shown in their own time, so nobody has to act sooner for it.
       this.covers.others = 0.9;
-      this.covers.own = 1;
+      this.covers.own = 0.8;
     }
     this.stepMs = 1000 / game.stepsPerSecond;
     this.movers = game.systems.flatMap((one) =>
@@ -292,6 +295,7 @@ export class Client implements NetworkSession {
     this.sampler = new ControlSampler(game.input);
     this.held = completeInputState(game.input, {});
     this.past = new PastWorlds(game);
+    this.friends = new FriendTimes(this.stepMs);
     this.offsets = new Offsets(game);
     this.ownClock = this.newOwnClock();
     this.viewClock = this.newViewClock();
@@ -342,6 +346,7 @@ export class Client implements NetworkSession {
     this.ownClock = this.newOwnClock();
     this.viewClock = this.newViewClock();
     this.shared = new SharedEntities();
+    this.friends = new FriendTimes(this.stepMs);
     this.guessedGone.clear();
     this.clearGuesses(Number.POSITIVE_INFINITY);
     this.stepsToSend = [];
@@ -483,6 +488,8 @@ export class Client implements NetworkSession {
     }
     const { newest: last } = this.past;
     this.past.add(world);
+    if (this.game.awaitsPlayers)
+      this.friends.heard(world, new Map(header.lateSteps), now);
     if (last) this.speeds.watch(last, world, this.past.same(last, world));
     this.header = header;
     this.isHeard = true;
@@ -536,6 +543,7 @@ export class Client implements NetworkSession {
       Math.min(newest.tick, this.view + elapsedMs / this.stepMs),
     );
     this.viewClock.rest(now, this.view);
+    this.friends.follow(this.othersAt(this.view), now);
     this.reachedAt = now;
     this.sampler.forget(this.held);
     if (this.isBehind(newest)) {
@@ -624,6 +632,7 @@ export class Client implements NetworkSession {
         // What waited for this page meanwhile is handed over right after.
         this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
       this.view = view;
+      this.friends.follow(this.othersAt(view), now);
       this.own = own;
       this.report.aheadSteps = this.tick - newest.tick;
       if (this.link) {
@@ -815,6 +824,7 @@ export class Client implements NetworkSession {
   }
 
   private bend(): void {
+    this.friends.settle(this.othersAt(this.view), this.now);
     this.composeMoving(this.pictureAfter);
     this.report.movedByCorrections += this.movedOwn();
     this.offsets.add(this.pictureBefore, this.pictureAfter, {
@@ -1198,6 +1208,7 @@ export class Client implements NetworkSession {
     const newest = past.newest!;
     const others = this.othersAt(this.view - back);
     past.show(target, others);
+    this.showFriends(target, back);
     if (this.game.awaitsPlayers) past.dropGone(target, newest.tick);
     for (const slot of target.living())
       if (
@@ -1220,6 +1231,24 @@ export class Client implements NetworkSession {
         at = apart === null ? others : Math.max(others, apart - back);
       }
       this.takeAt(target, id, Math.min(this.tick, at));
+    }
+  }
+
+  /** Puts each friend, and what is theirs, where they were in their own time. */
+  private showFriends(target: World, back: number): void {
+    if (!this.game.awaitsPlayers) return;
+    for (const { id } of target.players) {
+      const moment =
+        id === this.me ? null : this.friends.around(id, back, this.past);
+      if (!moment) continue;
+      const { earlier, later, amount } = moment;
+      // What they threw comes and goes in their time as well.
+      for (const slot of target.living())
+        if (target.owners.array[slot] === id) target.removeAt(slot);
+      for (const slot of later.living())
+        if (later.owners.array[slot] === id)
+          target.takeBlend(earlier, later, later.ids.array[slot], amount);
+      target.sweep();
     }
   }
 

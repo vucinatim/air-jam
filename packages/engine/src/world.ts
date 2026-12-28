@@ -22,6 +22,7 @@ import {
   Touches,
   type Column,
   type Gate,
+  type StoredField,
 } from "./rows";
 
 /** Someone with a seat in the match. */
@@ -188,6 +189,8 @@ export class World implements RuleWorld {
   }[];
   private readonly storeOf = new Map<Component | Facts, RowStore>();
   private readonly columns: readonly Column[];
+  /** The fields that hold plain data, which lies outside the block of memory. */
+  private readonly plains: readonly StoredField[];
   private readonly counters = new Uint32Array(256);
   private readonly leaving = new Set<number>();
   private readonly slots = new Map<EntityId, number>();
@@ -217,6 +220,9 @@ export class World implements RuleWorld {
       this.order,
       ...this.stores.flatMap((store) => store.columns),
     ];
+    this.plains = this.stores.flatMap(({ fields }) =>
+      fields.filter(({ spec }) => spec.kind === "plain"),
+    );
     this.places = this.stores.flatMap(({ has, fields }) =>
       fields.flatMap(({ spec, columns }) =>
         has && spec.kind === "vector" && spec.place ? [{ has, columns }] : [],
@@ -454,8 +460,45 @@ export class World implements RuleWorld {
 
   /** Becomes an exact copy of another world of the same game. */
   copy(from: World): void {
+    this.unfold(from.lent());
+  }
+
+  /** The world as bare memory, a small part of what a whole one takes; `unfold` makes a world of it again. */
+  fold(into?: FoldedWorld): FoldedWorld {
+    const lent = this.lent();
+    const fits = into?.bytes.byteLength === this.bytes.byteLength;
+    const bytes = fits ? into.bytes : new Uint8Array(this.bytes.byteLength);
+    bytes.set(this.bytes);
+    return {
+      ...lent,
+      bytes,
+      counters: lent.counters.slice(),
+      plain: lent.plain.map((values) => values.slice()),
+    };
+  }
+
+  private lent(): FoldedWorld {
+    return {
+      tick: this.tick,
+      revision: this.revision,
+      players: this.players,
+      capacity: this.capacity,
+      count: this.count,
+      bytes: this.bytes,
+      counters: this.counters,
+      plain: this.plains.map(({ plain }) => plain),
+    };
+  }
+
+  /** Becomes the world that was folded. */
+  unfold(from: FoldedWorld): void {
     const mine = this.ids.array;
-    const theirs = from.ids.array;
+    // Ids lie at the very start of the memory.
+    const theirs = new Uint32Array(
+      from.bytes.buffer,
+      from.bytes.byteOffset,
+      from.capacity,
+    );
     const changed: number[] = [];
     // One of them may have more slots than the other, and what is beyond it is empty.
     const most = Math.max(this.capacity, from.capacity);
@@ -477,12 +520,9 @@ export class World implements RuleWorld {
     this.players = from.players;
     this.count = from.count;
     if (this.leaving.size > 0) this.leaving.clear();
-    this.stores.forEach((store, index) =>
-      store.fields.forEach((field, position) => {
-        if (field.spec.kind === "plain")
-          field.plain = from.stores[index].fields[position].plain.slice();
-      }),
-    );
+    this.plains.forEach((field, index) => {
+      field.plain = from.plain[index].slice();
+    });
   }
 
   /**
@@ -797,6 +837,18 @@ export class World implements RuleWorld {
   get capacity(): number {
     return this.slotsMade;
   }
+}
+
+/** All a world holds, without anything to read it by. */
+export interface FoldedWorld {
+  readonly tick: number;
+  readonly revision: number;
+  readonly players: readonly Player[];
+  readonly capacity: number;
+  readonly count: number;
+  readonly bytes: Uint8Array;
+  readonly counters: Uint32Array;
+  readonly plain: readonly (readonly unknown[])[];
 }
 
 /** What one player may know of one world: a byte per slot, then per store and slot. */

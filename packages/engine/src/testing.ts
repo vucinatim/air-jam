@@ -26,10 +26,16 @@ export interface PretendMatch {
   network: NetworkProfile;
   /** The way from the players, when it differs. */
   upload: NetworkProfile | null;
+  /** Players whose line is not like the others', both ways. */
+  readonly lines: Map<PlayerId, NetworkProfile>;
   /** Bytes each second to and from one player. */
   traffic(player: PlayerId): { down: number; up: number };
   /** A player's page stands still, as while it loads, and its messages wait for it. */
   freeze(player: PlayerId, seconds: number): void;
+  /** A player looks at another tab: their page hears everything and draws nothing. */
+  hide(player: PlayerId, seconds: number): void;
+  /** The machine that decides stands still, and nobody else does. */
+  stall(seconds: number): void;
   /** Loses a player's connection, until `reconnect`. */
   disconnect(player: PlayerId): void;
   reconnect(player: PlayerId): void;
@@ -83,7 +89,6 @@ export const pretendMatch = (
   let authority = decide(
     new Authority(new Match(game, { seed, secret }), 1, { onFault }),
   );
-  const profileNow = () => match.network;
   let now = 0;
   const seats = bots.map((bot, index) => {
     const id = index + 1;
@@ -101,6 +106,7 @@ export const pretendMatch = (
         : Number.POSITIVE_INFINITY,
       connection: null as Connection | null,
       frozenUntil: 0,
+      hidden: false,
       waiting: [] as Uint8Array[],
     });
   });
@@ -131,7 +137,9 @@ export const pretendMatch = (
   };
   const connect = (seat: (typeof seats)[number]) => {
     const { id, bot, client, clock } = seat;
-    const down = lineOf(seat, profileNow, (message, at) => {
+    const own = () => match.lines.get(id);
+    const downNow = () => own() ?? match.network;
+    const down = lineOf(seat, downNow, (message, at) => {
       if (seat.connection !== connection) return;
       seat.down += message.byteLength;
       if (at < seat.frozenUntil) seat.waiting.push(message);
@@ -143,7 +151,7 @@ export const pretendMatch = (
     );
     const up = lineOf(
       seat,
-      () => match.upload ?? match.network,
+      () => own() ?? match.upload ?? match.network,
       (message, at) => {
         seat.up += message.byteLength;
         connection.receive(message, at);
@@ -169,6 +177,7 @@ export const pretendMatch = (
     clients: new Map(seats.map(({ id, client }) => [id, client])),
     network: profile,
     upload: null,
+    lines: new Map(),
     get now() {
       return now;
     },
@@ -181,6 +190,15 @@ export const pretendMatch = (
       const seat = seatOf(player);
       seat.frozenUntil = now + seconds * 1000;
       seat.nextFrame = seat.frozenUntil;
+    },
+    hide(player, seconds) {
+      const seat = seatOf(player);
+      seat.hidden = true;
+      seat.nextFrame = now + seconds * 1000;
+      seat.client.turnAway(true, seat.clock(now));
+    },
+    stall(seconds) {
+      nextStep = now + seconds * 1000;
     },
     disconnect: (player) => disconnect(seatOf(player)),
     reconnect: (player) => connect(seatOf(player)),
@@ -208,6 +226,8 @@ export const pretendMatch = (
         for (const seat of seats) {
           if (seat.nextFrame !== now) continue;
           const { client, bot, random } = seat;
+          if (seat.hidden) client.turnAway(false, seat.clock(now));
+          seat.hidden = false;
           client.control(bot!({ session: client, now, random }));
           client.frame(seat.clock(now));
           for (const message of seat.waiting.splice(0))

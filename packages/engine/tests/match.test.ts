@@ -241,8 +241,24 @@ it("says to its host when its steps come late, and with how much in the world", 
   expect(told).toEqual([]);
   play(21_000, 21, 400);
   expect(told.length).toBeGreaterThan(0);
-  expect(told.at(-1)).toMatchObject({ longestMs: 383, usualMs: 383 });
+  // It tries to catch up for a second at most, so it never falls far behind.
+  expect(told.at(-1)!.longestMs).toBeGreaterThan(380);
+  expect(told.at(-1)!.longestMs).toBeLessThan(1_000);
   expect(told.at(-1)!.lostMs).toBeGreaterThan(1000);
+});
+
+it("makes up for a pause of its machine instead of leaving every page ahead of it", () => {
+  const match = new Match(arena.arena, options);
+  const authority = new Authority(match, 1);
+  let now = 0;
+  const play = (seconds: number) => {
+    for (const end = now + seconds * 1000; now < end; now += 1000 / 60)
+      authority.advance(now);
+  };
+  play(2);
+  now += 1_000;
+  play(1);
+  expect(match.world.tick).toBeGreaterThan(4 * 60 - 3);
 });
 
 describe("playing on one machine", () => {
