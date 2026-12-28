@@ -6,6 +6,7 @@ import {
   defineAirJamInput,
   defineGame,
   event,
+  float,
   int,
   position2,
   prefab,
@@ -19,25 +20,54 @@ import {
 } from "../src/testing";
 
 const controls = defineAirJamInput({ run: axis(), tap: button("pressed") });
-const Body = component("body", { position: position2(), taps: int() });
+const Body = component("body", {
+  position: position2(),
+  taps: int(),
+  health: int(100),
+});
 const Tapped = event("tapped", { nth: int() });
 const Runner = prefab("runner", [Body]);
+const Ball = component("ball", { position: position2(), speed: float() });
+const BallBody = prefab("ball", [Ball]);
+const Struck = event("struck", {}, { atOnce: true });
 const SPEED = 9;
+/** What one picture may cost, however far behind the page is. */
+const MOST_AGAIN = 60;
 
-const field = (awaitsPlayers: boolean) =>
+/** When the match itself strikes the first runner, and whether a ball rolls from there, which the page then works out as well. */
+interface Strike {
+  at: number;
+  readonly rolls: boolean;
+}
+
+const field = (awaitsPlayers: boolean, struck?: Strike) =>
   defineGame({
     name: "field",
     players: 2,
     awaitsPlayers,
     input: controls,
-    world: [Body],
-    prefabs: [Runner],
-    events: [Tapped],
+    world: [Body, Ball],
+    prefabs: [Runner, BallBody],
+    events: [Tapped, Struck],
     systems: [
       rule("seat", ({ world }) => {
         for (const { id } of world.players)
           if (!world.each(Body).some(({ owner }) => owner === id))
             world.spawn(Runner, { owner: id });
+      }),
+      rule("strike", ({ world, tick, emit }) => {
+        if (!struck || tick !== struck.at) return;
+        for (const { body, owner } of world.each(Body)) {
+          if (owner !== 1) continue;
+          body.health = 0;
+          emit(Struck, {});
+          if (!struck.rolls) continue;
+          const { x, y } = body.position;
+          world.spawn(BallBody, { ball: { position: { x, y }, speed: 2 } });
+        }
+      }),
+      system("roll", [Ball], ({ self, dt }) => {
+        self.ball.position.x += self.ball.speed * dt;
       }),
       system("run", [Body], ({ self, input, emit, dt }) => {
         self.body.position.x += input(controls).run * SPEED * dt;
@@ -50,10 +80,14 @@ describe.each([
   ["friends who are awaited", true],
   ["rivals", false],
 ])("%s", (_, awaited) => {
-  const played = (network: NetworkProfile = networkProfiles.good, seed = 3) => {
+  const played = (
+    network: NetworkProfile = networkProfiles.good,
+    seed = 3,
+    struck?: Strike,
+  ) => {
     let isRunning = true;
     let isTapping = false;
-    const match = pretendMatch(field(awaited), {
+    const match = pretendMatch(field(awaited, struck), {
       bots: [() => ({ run: isRunning ? 1 : 0, tap: isTapping }), () => ({})],
       network,
       seed,
@@ -106,7 +140,7 @@ describe.each([
     cut(5);
     const { moved, steps } = watch(9);
     expect(moved).toBeLessThan(0.35);
-    expect(steps).toBeLessThan(150);
+    expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
     expect(page.report.poor).toBe(false);
     expect(apartAtRest()).toBeLessThan(0.01);
   });
@@ -117,7 +151,7 @@ describe.each([
     match.freeze(1, 3);
     const { moved, steps } = watch(9);
     expect(moved).toBeLessThan(0.35);
-    expect(steps).toBeLessThan(150);
+    expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
     expect(apartAtRest()).toBeLessThan(0.01);
   });
 
@@ -129,7 +163,7 @@ describe.each([
       match.freeze(1, seconds);
       const { moved, steps } = watch(seconds + 3);
       expect(moved).toBeLessThan(0.35);
-      expect(steps).toBeLessThan(150);
+      expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
       expect(told).toEqual([1]);
       expect(apartAtRest()).toBeLessThan(0.01);
     },
@@ -144,7 +178,7 @@ describe.each([
     match.reconnect(1);
     const { moved, steps } = watch(3);
     expect(moved).toBeLessThan(0.35);
-    expect(steps).toBeLessThan(150);
+    expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
     expect(told).toEqual([1]);
     expect(apartAtRest()).toBeLessThan(0.01);
   });
@@ -204,16 +238,56 @@ describe.each([
     };
     match.freeze(1, 3);
     match.play(3);
-    const { movedByCorrections, stepsRunAgain } = page.report;
-    expect(watch(9).moved).toBeLessThan(0.35);
-    // Worked out again with every bit of old news, it would be thousands.
-    expect(page.report.stepsRunAgain - stepsRunAgain).toBeLessThan(400);
+    const { movedByCorrections } = page.report;
+    const { moved, steps } = watch(9);
+    expect(moved).toBeLessThan(0.35);
+    expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
     if (awaited)
       expect(page.report.movedByCorrections - movedByCorrections).toBeLessThan(
         0.01,
       );
     expect(apartAtRest()).toBeLessThan(0.01);
   });
+
+  it.each([
+    ["got slower", false],
+    ["got slower", true],
+    ["is read late", false],
+    ["is read late", true],
+  ])(
+    "see at once what the match does to them, also when their news %s (with a ball: %s)",
+    (how, rolls) => {
+      const struck: Strike = { at: Number.POSITIVE_INFINITY, rolls };
+      const { match, page, watch } = played(networkProfiles.good, 3, struck);
+      const unread: (() => void)[] = [];
+      const { frame } = page;
+      let heardAt: number | null = null;
+      let seenAt: number | null = null;
+      page.on(Struck, () => (heardAt ??= match.now));
+      let drawn = 0;
+      page.frame = (now) => {
+        drawn += 1;
+        if (drawn % 5 !== 0) unread.shift()?.();
+        frame.call(page, now);
+        const mine = page.world.each(Body).find(({ owner }) => owner === 1);
+        if (mine?.body.health === 0) seenAt ??= match.now;
+      };
+      if (how === "got slower")
+        match.network = { ...networkProfiles.good, delayMs: 900, loss: 0 };
+      else {
+        const receive = page.receive.bind(page);
+        page.receive = (bytes, now) => unread.push(() => receive(bytes, now));
+        match.freeze(1, 3);
+      }
+      if (how === "is read late") match.play(3);
+      struck.at = match.authority.match.world.tick + 180;
+      const { steps } = watch(9);
+      expect(heardAt).not.toBeNull();
+      expect(seenAt).not.toBeNull();
+      expect(seenAt! - heardAt!).toBeLessThan(150);
+      expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
+    },
+  );
 
   it("play on in a match that came back from an earlier save", () => {
     const { match, page, at, watch, cut, apartAtRest } = played();
