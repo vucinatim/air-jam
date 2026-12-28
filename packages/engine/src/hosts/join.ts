@@ -45,7 +45,7 @@ export const joinMatch = (
   { name }: { name: string },
 ): OnlineSession => {
   const [page] = crypto.getRandomValues(new Uint32Array(1));
-  const client = new Client(game, page);
+  const client = new Client(game, page, () => performance.now());
   let line: Line | null = null;
   let retryMs = FIRST_RETRY_MS;
   let retry: ReturnType<typeof setTimeout> | undefined;

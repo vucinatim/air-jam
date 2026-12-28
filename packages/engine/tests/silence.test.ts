@@ -31,8 +31,9 @@ const Ball = component("ball", { position: position2(), speed: float() });
 const BallBody = prefab("ball", [Ball]);
 const Struck = event("struck", {}, { atOnce: true });
 const SPEED = 9;
-/** What one picture may cost, however far behind the page is. */
-const MOST_AGAIN = 60;
+/** How long a page takes for one step, and how many that lets it do again in a picture, however far behind it is. */
+const STEP_MS = 0.25;
+const MOST_AGAIN = 32;
 
 /** When the match itself strikes the first runner, and whether a ball rolls from there, which the page then works out as well. */
 interface Strike {
@@ -40,7 +41,10 @@ interface Strike {
   readonly rolls: boolean;
 }
 
-const field = (awaitsPlayers: boolean, struck?: Strike) =>
+const field = (
+  awaitsPlayers: boolean,
+  { struck, stepped }: { struck?: Strike; stepped?: () => void } = {},
+) =>
   defineGame({
     name: "field",
     players: 2,
@@ -70,6 +74,7 @@ const field = (awaitsPlayers: boolean, struck?: Strike) =>
         self.ball.position.x += self.ball.speed * dt;
       }),
       system("run", [Body], ({ self, input, emit, dt }) => {
+        if (self.owner === 1) stepped?.();
         self.body.position.x += input(controls).run * SPEED * dt;
         if (input(controls).tap) emit(Tapped, { nth: (self.body.taps += 1) });
       }),
@@ -83,11 +88,14 @@ describe.each([
   const played = (
     network: NetworkProfile = networkProfiles.good,
     seed = 3,
-    struck?: Strike,
+    { struck, stepMs = STEP_MS }: { struck?: Strike; stepMs?: number } = {},
   ) => {
+    let worked = 0;
+    const stepped = () => (worked += stepMs);
     let isRunning = true;
     let isTapping = false;
-    const match = pretendMatch(field(awaited, struck), {
+    const match = pretendMatch(field(awaited, { struck, stepped }), {
+      clock: () => worked,
       bots: [() => ({ run: isRunning ? 1 : 0, tap: isTapping }), () => ({})],
       network,
       seed,
@@ -132,7 +140,16 @@ describe.each([
       isTapping = false;
       return told;
     };
-    return { match, page, at, watch, cut, tap, apartAtRest };
+    return {
+      match,
+      page,
+      at,
+      watch,
+      cut,
+      tap,
+      apartAtRest,
+      worked: () => worked,
+    };
   };
 
   it("never see their own figure jump, however long nothing is heard, and come back to where it is", () => {
@@ -258,7 +275,9 @@ describe.each([
     "see at once what the match does to them, also when their news %s (with a ball: %s)",
     (how, rolls) => {
       const struck: Strike = { at: Number.POSITIVE_INFINITY, rolls };
-      const { match, page, watch } = played(networkProfiles.good, 3, struck);
+      const { match, page, watch } = played(networkProfiles.good, 3, {
+        struck,
+      });
       const unread: (() => void)[] = [];
       const { frame } = page;
       let heardAt: number | null = null;
@@ -286,6 +305,38 @@ describe.each([
       expect(seenAt).not.toBeNull();
       expect(seenAt! - heardAt!).toBeLessThan(150);
       expect(steps).toBeLessThanOrEqual(MOST_AGAIN);
+    },
+  );
+
+  it.each([4, 8])(
+    "see what the match does to them also on a page that takes %s ms for a step",
+    (stepMs) => {
+      const struck: Strike = { at: Number.POSITIVE_INFINITY, rolls: false };
+      const { match, page, worked } = played(networkProfiles.good, 3, {
+        struck,
+        stepMs,
+      });
+      // Its work takes the time of its pictures, and of reading what comes.
+      const unread: (() => void)[] = [];
+      const receive = page.receive.bind(page);
+      page.receive = (bytes, now) => unread.push(() => receive(bytes, now));
+      const { frame } = page;
+      let seenAt: number | null = null;
+      page.frame = (now) => {
+        unread.shift()?.();
+        const before = worked();
+        frame.call(page, now);
+        match.freeze(1, (worked() - before + 6) / 1000);
+        const mine = page.world.each(Body).find(({ owner }) => owner === 1);
+        if (mine?.body.health === 0) seenAt ??= match.now;
+      };
+      match.freeze(1, 2);
+      match.play(6);
+      struck.at = match.authority.match.world.tick + 2;
+      const struckAt = match.now;
+      match.play(5);
+      expect(seenAt).not.toBeNull();
+      expect(seenAt! - struckAt).toBeLessThan(3_000);
     },
   );
 

@@ -58,6 +58,7 @@ export const pretendMatch = (
     seed,
     framesPerSecond = 60,
     decides = null,
+    clock: worked = () => 0,
   }: {
     bots: readonly (Bot | null)[];
     network: NetworkProfile;
@@ -65,6 +66,8 @@ export const pretendMatch = (
     framesPerSecond?: number;
     /** Whose own machine decides the match, and whether their line is held back as the others' are. */
     decides?: { player: PlayerId; fair: boolean } | null;
+    /** How long the pages take to work things out; no time at all unless told, so that every run is alike. */
+    clock?: () => number;
   },
 ): PretendMatch => {
   requireSeats(game, bots.length);
@@ -89,7 +92,7 @@ export const pretendMatch = (
     const offset = bot ? Math.floor(random() * 1e6) : 0;
     const drift = bot ? 1 + (random() - 0.5) * 2e-4 : 1;
     const clock = (at: number) => offset + at * drift;
-    const client = new Client(game, id);
+    const client = new Client(game, id, worked);
     if (bot) client.ready();
     const seat = { id, bot, random, clock, client, down: 0, up: 0 };
     return Object.assign(seat, {
