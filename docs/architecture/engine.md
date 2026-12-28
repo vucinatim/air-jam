@@ -397,6 +397,12 @@ with a line that can be changed while they play.
 `pnpm --filter @air-jam/engine feel` compares the pretend networks with a perfect
 line, worst moments included.
 
+## What a system holds
+
+Entities and their components are lent: each field is read from the world's memory
+when it is asked for. A copy by `{ ...hero }` would hold none of them, so it is refused
+with a sentence that says what to write instead.
+
 ## Keeping up
 
 What stands still costs nearly nothing: worlds that are compared or blended ask

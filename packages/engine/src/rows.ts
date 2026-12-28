@@ -163,6 +163,21 @@ const NEVER = -0x80000000;
 
 const SLOT = Symbol("slot");
 
+const COPIED = Symbol("copied");
+const refusal: PropertyDescriptor = {
+  enumerable: true,
+  get() {
+    throw new Error(
+      "An entity and its components are lent, and a copy of one by { ...it } or Object.assign holds none of its fields. Name the fields you need: { health: it.health }.",
+    );
+  },
+};
+
+/** Has whoever copies something lent hear of it: its fields are read through its prototype, so a copy would be silently empty. */
+export const refuseCopies = (lent: object): void => {
+  Object.defineProperty(lent, COPIED, refusal);
+};
+
 /** In place of a slot once the entity a row was lent for is gone. */
 const NOWHERE = -1;
 
@@ -176,6 +191,7 @@ class Row {
 
   constructor(slot: number) {
     this[SLOT] = slot;
+    refuseCopies(this);
   }
 }
 
