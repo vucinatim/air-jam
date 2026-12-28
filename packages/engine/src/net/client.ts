@@ -56,6 +56,12 @@ const IN_REACH_MS = 300;
 const STALE_STEPS = 30;
 /** Where the match awaits them, they are worth saying for as long as it does. */
 const AWAITED_STEPS = 60;
+/**
+ * Own steps older than this without any news of them will not count any more.
+ * Without a limit a page that fell behind works them all out again with every
+ * bit of news, falls further behind meanwhile, and never comes back.
+ */
+const LOST_STEPS = 120;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
 /** Steps after catching up before a report speaks only of steps taken in time. */
@@ -186,6 +192,8 @@ export class Client implements NetworkSession {
   private tick = 0;
   /** The newest snapshot the guesses were compared with. */
   private compared = 0;
+  /** Own steps up to here came to nothing and are not worked out again. */
+  private givenUp = 0;
   private shared = new SharedEntities();
   /** Others' entities the player removed as a guess, with the step. */
   private guessedGone = new Map<
@@ -294,7 +302,7 @@ export class Client implements NetworkSession {
     this.upcoming = [];
     this.played = [];
     this.happeningsThrough = 0;
-    this.tick = this.compared = 0;
+    this.tick = this.compared = this.givenUp = 0;
     this.stands = null;
     this.hasNews = false;
     this.connect(this.link);
@@ -541,7 +549,10 @@ export class Client implements NetworkSession {
         });
         if (gained) this.correct(() => this.guessAgain(newest));
       }
+      if (Math.floor(own) - this.tick > LOST_STEPS)
+        this.skipTo(Math.floor(own) - 1);
       while (this.tick < Math.floor(own)) this.stepOnce(view);
+      this.giveUp(this.tick - LOST_STEPS);
       if (stoodStill)
         // What waited for this page meanwhile is handed over right after.
         this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
@@ -669,6 +680,26 @@ export class Client implements NetworkSession {
       world.owners.array[slot] === this.me ||
       this.shared.has(world.ids.array[slot])
     );
+  }
+
+  /** Goes straight to a step after this page stood still for long: what it missed would come to nothing. */
+  private skipTo(tick: number): void {
+    const last = this.guesses.get(this.tick);
+    this.guesses.delete(this.tick);
+    this.tick = tick;
+    this.giveUp(tick - 1);
+    if (!last) return;
+    last.world.tick = tick;
+    this.guesses.set(tick, { ...last, stamped: { ...last.stamped, tick } });
+  }
+
+  /** Lets go of the own steps up to one, however little was heard of them, but for what was agreed on. */
+  private giveUp(tick: number): void {
+    const { taken } = this;
+    if (tick <= Math.max(taken, this.givenUp)) return;
+    this.givenUp = tick;
+    for (const old of this.guesses.keys())
+      if (old <= tick && old !== taken) this.releaseGuess(old);
   }
 
   /** Takes one new step with the controls held now. */
@@ -915,7 +946,8 @@ export class Client implements NetworkSession {
       for (let tick = this.taken + 1; tick <= this.tick; tick += 1) {
         const known = this.guesses.get(tick)?.stamped;
         // Where steps are awaited, one that was never taken here is none there.
-        if (!known && this.game.awaitsPlayers) continue;
+        if (!known && (this.game.awaitsPlayers || tick <= this.givenUp))
+          continue;
         const stamped = known ?? {
           tick,
           controls: this.atRest,
