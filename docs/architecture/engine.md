@@ -124,7 +124,10 @@ stand and then leap. Every snapshot therefore says whose steps are late and by h
 and a page draws that friend, and whatever is theirs, along their own steps: as much later
 as nineteen in twenty of their recent stalls need. When one is longer they stand, and then
 hurry after for a moment. So controls need not be sent ahead for the worst case, and what
-somebody did is answered sooner on a bad line. On a good one all this is nothing.
+somebody did is answered sooner on a bad line. On a good one all this is nothing. Every
+step says between which two snapshots each such friend was shown, so an aim at them is
+judged by where they were drawn, on the page and by the match alike. The match takes a
+page's word for that only among friends, and never for what nobody owns.
 
 Among friends, what nobody owns leaves the picture as soon as a page hears that it is
 gone, without waiting for the others' moment, and an event declared `atOnce` is heard
@@ -206,8 +209,10 @@ the room's code, which is too long to be guessed.
 **The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the seat,
 so a lost connection or a reloaded page comes back to the same place, and a new tab
 gets another. Somebody who closed their tab and opens the link again finds their place too:
-the browser remembers the key its last tab had in this room, and that seat is theirs if
-nobody sits there now. A key is good for this one room only, because another player's computer
+the browser remembers the key with which it last had a seat in this room, and a tab that
+was turned away changes nothing about it. If the old page still seems to be there, the new
+one waits up to three seconds: once the old one says goodbye or falls silent, the seat is
+theirs, and if somebody still plays there it stays with them. A key is good for this one room only, because another player's computer
 may be what decides the match and reads it. A page connects again by itself and
 shows the last picture meanwhile. A page whose player turned to another tab draws
 nothing, but it goes on answering what it hears and keeps its seat. A seat waits a

@@ -222,6 +222,35 @@ describe("friends who are awaited", () => {
     replay(together, match.authority.match.recording());
   });
 
+  it("stands still for those who play, also while somebody is only just loading", () => {
+    const three = { ...together, players: 3 };
+    const match = pretendMatch(three, {
+      bots: [runner(), runner(), null],
+      network: networkProfiles.good,
+      seed: 4,
+    });
+    match.play(2);
+    const [one, two, loads] = match.clients.values();
+    one.pause(true);
+    match.play(0.5);
+    expect(one.standing).toBeNull();
+    two.pause(true);
+    match.play(0.5);
+    expect(match.authority.players.map(({ ready }) => ready)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(one.standing).toEqual({ goesOnInMs: null });
+    // Once they can see the game they play, and nobody stands still for long against their will.
+    loads.ready();
+    for (let picture = 0; picture < 60; picture += 1) {
+      loads.frame(match.now);
+      match.play(1 / 60);
+    }
+    expect(one.standing?.goesOnInMs).toBeGreaterThan(0);
+  });
+
   it("tells each page once of what is done in a pause, also one that was away", () => {
     for (const network of [networkProfiles.good, networkProfiles.badPackets]) {
       const match = pretendMatch(together, {

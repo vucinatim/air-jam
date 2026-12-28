@@ -6,7 +6,7 @@ import type { Answer } from "../match";
 import type { Standing } from "../play";
 import { fingerprintOf } from "../saved";
 import type { Happening } from "../step";
-import type { Sight } from "../view";
+import type { FriendSeen, Sight } from "../view";
 import { ByteReader, type ByteWriter } from "./bytes";
 import { readControls, writeControls } from "./controls";
 import { readValues, writeValues } from "./values";
@@ -76,6 +76,11 @@ const CONTROLS_CHANGED = 1;
 const THINGS_SEEN = 2;
 const SEEN_BETWEEN = 4;
 const SEEN_KNOWN = 8;
+const FRIENDS_SEEN = 16;
+/** Friends in a time of their own that one step tells of. */
+const MAX_FRIENDS_SEEN = 32;
+/** Further than this past the second of two snapshots nobody is shown. */
+const MOST_SHARE = 16;
 /** Things nobody owns that a page shows at another moment than the others, all told with every step. */
 export const MAX_THINGS_SEEN = 16;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
@@ -83,6 +88,19 @@ export const roundSeen = (tick: number, seen: number): number =>
   tick -
   Math.max(0, Math.min(0xffff, Math.round((tick - seen) * SEEN_PARTS))) /
     SEEN_PARTS;
+
+/** How a friend was shown, as it travels. */
+export const roundFriend = ([
+  player,
+  earlier,
+  later,
+  share,
+]: FriendSeen): FriendSeen => [
+  player,
+  earlier,
+  later,
+  Math.round(Math.min(MOST_SHARE, share) * SEEN_PARTS) / SEEN_PARTS,
+];
 
 export const writeClientMessage = (
   writer: ByteWriter,
@@ -109,7 +127,8 @@ export const writeClientMessage = (
       (now === previous ? 0 : CONTROLS_CHANGED) |
         (seen.things.length > 0 ? THINGS_SEEN : 0) |
         (seen.between ? SEEN_BETWEEN : 0) |
-        (seen.known === undefined ? 0 : SEEN_KNOWN),
+        (seen.known === undefined ? 0 : SEEN_KNOWN) |
+        (seen.friends?.length ? FRIENDS_SEEN : 0),
     );
     if (now !== previous) writeControls(writer, game.input, controls);
     previous = now;
@@ -119,6 +138,16 @@ export const writeClientMessage = (
       const [earlier, later] = seen.between;
       writer.count(tick - later);
       writer.count(later - earlier);
+    }
+    if (seen.friends?.length) {
+      const friends = seen.friends.slice(0, MAX_FRIENDS_SEEN);
+      writer.u8(friends.length);
+      for (const [player, earlier, later, share] of friends) {
+        writer.u8(player);
+        writer.count(tick - later);
+        writer.count(later - earlier);
+        writer.u16(Math.round(share * SEEN_PARTS));
+      }
     }
     if (seen.things.length === 0) return;
     writer.u8(seen.things.length);
@@ -176,6 +205,16 @@ export const readClientMessage = (
       const later = tick - reader.count();
       between = [later - reader.count(), later];
     }
+    const friendCount = (flags & FRIENDS_SEEN) === 0 ? 0 : reader.u8();
+    if (friendCount > MAX_FRIENDS_SEEN)
+      throw new RangeError("Too many friends seen in one step.");
+    const friends = Array.from({ length: friendCount }, (): FriendSeen => {
+      const player = reader.u8();
+      const later = tick - reader.count();
+      const earlier = later - reader.count();
+      const share = Math.min(MOST_SHARE, reader.u16() / SEEN_PARTS);
+      return [player, earlier, later, share];
+    });
     const thingCount = (flags & THINGS_SEEN) === 0 ? 0 : reader.u8();
     if (thingCount > MAX_THINGS_SEEN)
       throw new RangeError("Too many things seen in one step.");
@@ -186,7 +225,13 @@ export const readClientMessage = (
     steps.push({
       tick,
       controls,
-      seen: { others, ...known, ...(between && { between }), things },
+      seen: {
+        others,
+        ...known,
+        ...(between && { between }),
+        ...(friendCount > 0 && { friends }),
+        things,
+      },
     });
   }
   const answered = reader.count();

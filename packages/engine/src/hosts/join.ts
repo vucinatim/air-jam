@@ -25,6 +25,8 @@ export interface Place {
   readonly seat: string;
   /** The secret of the page before this one, whose player may have closed it and come back. */
   readonly before?: string;
+  /** Hears that this page has its seat, so that only now its secret counts instead of the one before. */
+  readonly seated?: () => void;
 }
 
 export interface OnlineSession extends Session {
@@ -43,7 +45,7 @@ export const newSeatKey = newKey;
  */
 export const joinMatch = (
   game: Game,
-  { reach, seat, before }: Place,
+  { reach, seat, before, seated }: Place,
   { name }: { name: string },
 ): OnlineSession => {
   const [page] = crypto.getRandomValues(new Uint32Array(1));
@@ -68,6 +70,8 @@ export const joinMatch = (
       {
         received: (message) => {
           retryMs = FIRST_RETRY_MS;
+          // Nobody is told anything before they sit.
+          seated?.();
           client.receive(message, performance.now());
           // A page that can only be reloaded would keep a seat from somebody.
           if (client.hasEnded) finish();

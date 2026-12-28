@@ -27,6 +27,7 @@ import {
   MAX_PAYLOAD_LENGTH,
   MAX_STEPS_PER_MESSAGE,
   readAuthorityMessage,
+  roundFriend,
   roundSeen,
   writeClientMessage,
   type NumberedCommand,
@@ -627,12 +628,13 @@ export class Client implements NetworkSession {
         });
         if (gained) this.correct(() => this.putRight(newest));
       }
+      // Before the steps, which say how the friends were shown.
+      this.friends.follow(this.othersAt(view), now);
       while (this.tick < Math.floor(own)) this.stepOnce(view);
       if (stoodStill)
         // What waited for this page meanwhile is handed over right after.
         this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
       this.view = view;
-      this.friends.follow(this.othersAt(view), now);
       this.own = own;
       this.report.aheadSteps = this.tick - newest.tick;
       if (this.link) {
@@ -812,8 +814,17 @@ export class Client implements NetworkSession {
       later.tick - earlier.tick === 1 &&
       others >= earlier.tick &&
       others <= later.tick;
-    if (isPlain || later.tick >= tick) return { others, known };
-    return { others, known, between: [earlier.tick, later.tick] };
+    const friends = this.friends
+      .shown(this.past, this.me)
+      .filter(([, , to]) => to <= tick)
+      .map(roundFriend);
+    return {
+      others,
+      known,
+      ...(!isPlain &&
+        later.tick < tick && { between: [earlier.tick, later.tick] as const }),
+      ...(friends.length > 0 && { friends }),
+    };
   }
 
   /** Changes what is known, and bends the picture from what it showed to what is right. */
@@ -935,6 +946,8 @@ export class Client implements NetworkSession {
     const newest = this.past.newest!;
     this.past.show(target, seen.others, seen.between);
     if (seen.known !== undefined) this.past.dropGone(target, seen.known);
+    for (const friend of seen.friends ?? [])
+      this.past.showFriend(target, friend);
     target.takeFacts(newest);
     const own = before ?? newest;
     // Nobody's things are known from the snapshots up to the newest one, and
@@ -1208,7 +1221,8 @@ export class Client implements NetworkSession {
     const newest = past.newest!;
     const others = this.othersAt(this.view - back);
     past.show(target, others);
-    this.showFriends(target, back);
+    for (const seen of this.friends.shown(past, this.me, back))
+      past.showFriend(target, seen);
     if (this.game.awaitsPlayers) past.dropGone(target, newest.tick);
     for (const slot of target.living())
       if (
@@ -1231,24 +1245,6 @@ export class Client implements NetworkSession {
         at = apart === null ? others : Math.max(others, apart - back);
       }
       this.takeAt(target, id, Math.min(this.tick, at));
-    }
-  }
-
-  /** Puts each friend, and what is theirs, where they were in their own time. */
-  private showFriends(target: World, back: number): void {
-    if (!this.game.awaitsPlayers) return;
-    for (const { id } of target.players) {
-      const moment =
-        id === this.me ? null : this.friends.around(id, back, this.past);
-      if (!moment) continue;
-      const { earlier, later, amount } = moment;
-      // What they threw comes and goes in their time as well.
-      for (const slot of target.living())
-        if (target.owners.array[slot] === id) target.removeAt(slot);
-      for (const slot of later.living())
-        if (later.owners.array[slot] === id)
-          target.takeBlend(earlier, later, later.ids.array[slot], amount);
-      target.sweep();
     }
   }
 

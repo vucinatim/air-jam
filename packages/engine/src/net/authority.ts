@@ -411,14 +411,19 @@ export class Authority {
   }
 
   /**
-   * Whether the match stands because everybody who is connected pauses. Its
+   * Whether the match stands because everybody who plays pauses. Its
    * clock stands with it. A step is taken only to carry out commands and to
    * note who is there, and everybody keeps hearing that it stands.
    */
   private standsStill(now: number): boolean {
     if (!this.game.pauses || this.match.broken) return false;
     const here = this.players.filter(({ connected }) => connected);
-    const isPaused = here.length > 0 && here.every(({ paused }) => paused);
+    // Whoever still loads cannot ask for a pause, and does not stand in the way
+    // of one. In a game that never says who is ready, all of them play.
+    const ready = here.filter((player) => player.ready);
+    const playing = ready.length > 0 ? ready : here;
+    const isPaused =
+      playing.length > 0 && playing.every(({ paused }) => paused);
     if (isPaused)
       this.stands = { toldAt: -Infinity, ...this.stands, until: null };
     if (!this.stands) return false;

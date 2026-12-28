@@ -285,6 +285,12 @@ export class Match {
       past.show(view, others, sight.between);
       if (sight.known !== undefined) past.dropGone(view, sight.known);
       view.showsAt(world.tick, others);
+      // Between rivals a page could choose by this when one of them is judged,
+      // and what nobody owns is nobody's friend.
+      if (this.game.awaitsPlayers)
+        for (const friend of sight.friends ?? [])
+          if (friend[0] !== 0 && friend[1] >= oldest)
+            past.showFriend(view, friend);
       for (const [id, step] of sight.things)
         past.takeUnowned(view, id, Math.max(step, oldest));
       view.takeFacts(world);

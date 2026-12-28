@@ -1,5 +1,5 @@
 import type { PlayerId } from "../fields";
-import { KEPT_SNAPSHOTS, type PastWorlds } from "../view";
+import { KEPT_SNAPSHOTS, type FriendSeen, type PastWorlds } from "../view";
 import type { World } from "../world";
 import { GentleClock, RecentSamples } from "./clock";
 
@@ -86,14 +86,21 @@ export class FriendTimes {
   }
 
   /**
-   * The two worlds between which a friend is shown, and how far between them;
-   * null where they stand in the same moment as everything else.
+   * Everybody who is not shown in the same moment as everything else, and
+   * between which snapshots; `back` so many steps before the picture.
    */
-  around(
+  shown(past: PastWorlds, me: PlayerId, back = 0): readonly FriendSeen[] {
+    return [...this.friends.keys()].flatMap((player) => {
+      const seen = player === me ? null : this.around(player, back, past);
+      return seen ? [seen] : [];
+    });
+  }
+
+  private around(
     player: PlayerId,
     back: number,
     past: PastWorlds,
-  ): { earlier: World; later: World; amount: number } | null {
+  ): FriendSeen | null {
     const friend = this.friends.get(player);
     const at = friend?.clock?.steps;
     if (!friend || at === undefined || at === null) return null;
@@ -110,11 +117,12 @@ export class FriendTimes {
     const from = this.stepOf(moments[last], player);
     const span = this.stepOf(next, player) - from;
     const share = span > 0 ? Math.max(0, (time - from) / span) : 1;
-    return {
-      earlier: past.atRevision(moments[last].revision)!,
-      later: past.atRevision(next.revision)!,
-      amount: goesOn ? share : Math.min(1, share),
-    };
+    return [
+      player,
+      moments[last].tick,
+      next.tick,
+      goesOn ? share : Math.min(1, share),
+    ];
   }
 
   private stepOf(

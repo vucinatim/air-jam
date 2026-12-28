@@ -4,17 +4,26 @@ import { Match } from "../match";
 import { Authority, type Connection, type Watcher } from "../net/authority";
 import { fromBase64, OtherVersion, toBase64 } from "../saved";
 import { Allowance } from "./allowance";
-import { closeCodes, helloSchema } from "./hello";
+import { closeCodes, helloSchema, type Hello } from "./hello";
 
 /** Long enough for a good connection's 30 messages a second and its bursts. */
 const MESSAGES_A_SECOND = 90;
 const MESSAGES_AT_ONCE = 180;
 const HELLO_WITHIN_MS = 5_000;
+/**
+ * How long somebody who comes back waits while their old page seems to be
+ * there still, and how lately that has to have spoken to count as played on.
+ * A page says something at least every second, and one that was closed may
+ * have its last words still on the way.
+ */
+const COMES_BACK_WITHIN_MS = 3_000;
+const SPOKE_LATELY_MS = 2_000;
 /** So many may stand at the door and not say who they are; then the first of them has to go. */
 const MOST_AT_THE_DOOR = 64;
 /** A connection that says nothing for this long is gone, whatever TCP believes. */
 const SILENT_FOR_MS = 10_000;
 const LOOK_ROUND_EVERY_MS = 1_000;
+const PLAYS_ELSEWHERE = "Another page plays from this seat.";
 const NOT_OURS = "That was not a message of this game.";
 /** The recording reaches back at least this far when the game breaks. */
 const RECORD_SECONDS = 60;
@@ -48,6 +57,13 @@ interface Guest {
   connection: Connection | null;
   player: PlayerId | null;
   heardAt: number;
+  /** Who they say they are, while it is not clear yet whether their old page still plays. */
+  hello: {
+    readonly said: Hello;
+    readonly at: number;
+    /** The last of what they said since, to answer as soon as they sit. */
+    then: Uint8Array | null;
+  } | null;
   readonly allowance: Allowance;
   readonly gone: (now: number) => void;
 }
@@ -138,6 +154,7 @@ export class MatchTable {
       connection: null,
       player: null,
       heardAt: now,
+      hello: null,
       allowance: new Allowance(MESSAGES_A_SECOND, MESSAGES_AT_ONCE, now),
     };
     this.clearTheDoor();
@@ -146,26 +163,31 @@ export class MatchTable {
       get player() {
         return guest.player;
       },
-      receive: (message, at) => {
-        // Whoever was shown the door may go on talking for a while.
-        if (!this.guests.has(guest)) return;
-        guest.heardAt = at;
-        try {
-          if (!guest.allowance.take(at)) throw new Error("Too many messages.");
-          if (typeof message === "string") this.greet(guest, message);
-          else if (guest.connection) guest.connection.receive(message, at);
-          else throw new Error("A greeting comes first.");
-        } catch {
-          this.showOut(guest, at, closeCodes.misbehaved, NOT_OURS);
-        }
-      },
+      receive: (message, at) => this.hear(guest, message, at),
       closed: guest.gone,
     };
+  }
+
+  private hear(guest: Guest, message: string | Uint8Array, now: number): void {
+    // Whoever was shown the door may go on talking for a while.
+    if (!this.guests.has(guest)) return;
+    guest.heardAt = now;
+    try {
+      if (!guest.allowance.take(now)) throw new Error("Too many messages.");
+      if (typeof message === "string") this.greet(guest, message);
+      else if (guest.connection) guest.connection.receive(message, now);
+      else if (guest.hello) guest.hello.then = message;
+      else throw new Error("A greeting comes first.");
+    } catch {
+      this.showOut(guest, now, closeCodes.misbehaved, NOT_OURS);
+    }
   }
 
   /** Takes the steps due and lets go of those who are gone. */
   advance(now: number): void {
     if (now - this.lookedRoundAt >= LOOK_ROUND_EVERY_MS) this.lookRound(now);
+    for (const guest of this.guests)
+      if (guest.hello) this.seatAgain(guest, now);
     if (this.attended) this.authority.advance(now);
     else this.authority.rest();
   }
@@ -180,10 +202,34 @@ export class MatchTable {
   }
 
   private greet(guest: Guest, text: string): void {
-    if (guest.connection) throw new Error("One greeting is enough.");
-    const { seat, before, name } = helloSchema.parse(JSON.parse(text));
-    const player =
-      this.seats.get(seat) ?? this.leftSeat(before) ?? this.newSeat();
+    if (guest.connection || guest.hello)
+      throw new Error("One greeting is enough.");
+    const said = helloSchema.parse(JSON.parse(text));
+    const player = this.seats.get(said.seat) ?? this.leftSeat(said.before);
+    if (player !== undefined) this.seat(guest, said, player);
+    else if (this.sitterOf(said.before))
+      guest.hello = { said, at: guest.heardAt, then: null };
+    else this.seat(guest, said, this.newSeat());
+  }
+
+  /** Somebody comes back while their old page is still there, or seems to be. */
+  private seatAgain(guest: Guest, now: number): void {
+    const { said, at, then } = guest.hello!;
+    const sitter = this.sitterOf(said.before);
+    if (sitter && now - at < COMES_BACK_WITHIN_MS) return;
+    guest.hello = null;
+    guest.heardAt = now;
+    if (sitter && now - sitter.heardAt >= SPOKE_LATELY_MS)
+      this.showOut(sitter, now, closeCodes.moved, PLAYS_ELSEWHERE);
+    this.seat(guest, said, this.leftSeat(said.before) ?? this.newSeat());
+    if (then && guest.connection) this.hear(guest, then, now);
+  }
+
+  private seat(
+    guest: Guest,
+    { seat, name }: Hello,
+    player: PlayerId | null,
+  ): void {
     if (player === null) {
       const why = "Every seat is taken.";
       this.showOut(guest, guest.heardAt, closeCodes.full, why);
@@ -210,8 +256,7 @@ export class MatchTable {
     );
     for (const other of this.guests) {
       if (other === guest || other.player !== player) continue;
-      const why = "Another page plays from this seat.";
-      this.showOut(other, guest.heardAt, closeCodes.moved, why);
+      this.showOut(other, guest.heardAt, closeCodes.moved, PLAYS_ELSEWHERE);
     }
   }
 
@@ -226,6 +271,13 @@ export class MatchTable {
     const [first] = waiting;
     if (waiting.length >= MOST_AT_THE_DOOR)
       this.showOut(first, first.heardAt, closeCodes.silent, "Too many wait.");
+  }
+
+  /** Whoever is connected to the seat a key belongs to. */
+  private sitterOf(key: string | undefined): Guest | undefined {
+    const player = key === undefined ? undefined : this.seats.get(key);
+    if (player === undefined) return undefined;
+    return [...this.guests].find((guest) => guest.player === player);
   }
 
   /** The seat somebody left by closing their page, for when they come back with another. */

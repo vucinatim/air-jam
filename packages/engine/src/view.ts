@@ -1,4 +1,4 @@
-import type { EntityId } from "./fields";
+import type { EntityId, PlayerId } from "./fields";
 import type { Game } from "./game";
 import { World, type FoldedWorld, type ReadWorld } from "./world";
 
@@ -15,6 +15,13 @@ export const paceOf = ({ players }: ReadWorld): number =>
 /** Snapshots kept: two seconds of them in a small match. */
 export const KEPT_SNAPSHOTS = 128;
 
+export type FriendSeen = readonly [
+  player: PlayerId,
+  earlier: number,
+  later: number,
+  share: number,
+];
+
 /** Which moments a player's screen showed when they acted. */
 export interface Sight {
   /** The step everything but the player's own stood at, with its fraction. */
@@ -30,6 +37,11 @@ export interface Sight {
    * had not come to its end.
    */
   readonly known?: number;
+  /**
+   * Friends who were shown in their own time: between which two snapshots, and
+   * how far from the first to the second. See `FriendTimes`.
+   */
+  readonly friends?: readonly FriendSeen[];
   /** What nobody owns and was shown at another step; the step taken itself means now. */
   readonly things: readonly (readonly [id: EntityId, step: number])[];
 }
@@ -165,6 +177,19 @@ export class PastWorlds {
       )
         target.removeAt(slot);
     }
+    target.sweep();
+  }
+
+  /** Shows a friend, and all that is theirs, as they were between two other snapshots. What they threw comes and goes with them. */
+  showFriend(target: World, [player, from, to, share]: FriendSeen): void {
+    const earlier = this.at(from);
+    const later = this.at(to);
+    if (!earlier || !later) return;
+    for (const slot of target.living())
+      if (target.owners.array[slot] === player) target.removeAt(slot);
+    for (const slot of later.living())
+      if (later.owners.array[slot] === player)
+        target.takeBlend(earlier, later, later.ids.array[slot], share);
     target.sweep();
   }
 

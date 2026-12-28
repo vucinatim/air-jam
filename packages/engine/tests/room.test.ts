@@ -44,12 +44,21 @@ it("puts a new room in the address, which leads a friend there and a reloaded pa
   expect(another.seat).not.toBe(made.seat);
 });
 
-it("remembers in a new tab whose seat this browser had, and only in that room", () => {
+it("remembers in a new tab whose seat this browser had, until that tab has one itself", () => {
   const browser = storage();
   const made = newTab(browser)("https://arena.example/play?friend");
+  made.seated!();
+
+  // One that was turned away is not the last one that sat there, also not when it is loaded again.
+  const refused = newTab(browser);
+  expect(refused(made.invitation).before).toBe(made.seat);
+  expect(refused(made.invitation).before).toBe(made.seat);
+
   const again = newTab(browser)(made.invitation);
-  expect(again.seat).not.toBe(made.seat);
   expect(again.before).toBe(made.seat);
+  again.seated!();
+  expect(newTab(browser)(made.invitation).before).toBe(again.seat);
+
   expect(newTab()(made.invitation).before).toBeUndefined();
   const elsewhere = newTab(browser)("https://arena.example/play?friend");
   expect(elsewhere.before).toBeUndefined();

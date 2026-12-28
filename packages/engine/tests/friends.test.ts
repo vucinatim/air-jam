@@ -4,6 +4,8 @@ import {
   component,
   defineAirJamInput,
   defineGame,
+  float,
+  int,
   Match,
   position2,
   prefab,
@@ -11,7 +13,11 @@ import {
   stopwatch,
   system,
 } from "../src/index";
-import { pretendMatch, type NetworkProfile } from "../src/testing";
+import {
+  networkProfiles,
+  pretendMatch,
+  type NetworkProfile,
+} from "../src/testing";
 import type { World } from "../src/world";
 
 const controls = defineAirJamInput({ run: axis() });
@@ -94,6 +100,61 @@ describe("friends on lines that stall", () => {
     expect(most.thrown).toBeLessThan((THROWN / 60) * 2);
     expect(waits.sort((one, other) => one - other)[600]).toBeLessThan(15);
   });
+});
+
+it("judge an aim at a friend by where their screen drew them, however late that friend's line is", () => {
+  const Eye = component("eye", { at: int(), sees: float() });
+  const Seer = prefab("seer", [Body, Eye]);
+  const looked = defineGame({
+    name: "looked",
+    players: 3,
+    awaitsPlayers: true,
+    input: controls,
+    world: [Body, Eye],
+    prefabs: [Seer],
+    systems: [
+      rule("seat", ({ world }) => {
+        for (const { id } of world.players)
+          if (!world.each(Body).some(({ owner }) => owner === id))
+            world.spawn(Seer, { owner: id });
+      }),
+      system("run", [Body, Eye], ({ self, input, seen, tick, dt }) => {
+        self.body.position.x += input(controls).run * SPEED * dt;
+        const friend = seen.each(Body).find(({ owner }) => owner === 2);
+        self.eye.at = tick;
+        self.eye.sees = friend?.body.position.x ?? 0;
+      }),
+    ],
+  });
+  const match = pretendMatch(looked, {
+    bots: Array.from({ length: 3 }, () => () => ({ run: 1 })),
+    network: networkProfiles.good,
+    seed: 5,
+  });
+  match.lines.set(2, hotspot);
+  match.play(5);
+  const judged = new Map<number, number>();
+  const step = match.authority.match.step.bind(match.authority.match);
+  match.authority.match.step = (arrivals) => {
+    const result = step(arrivals);
+    const { world } = match.authority.match;
+    const { eye } = world.each(Eye).find(({ owner }) => owner === 1)!;
+    judged.set(eye.at, eye.sees);
+    return result;
+  };
+  const drawn = new Map<number, number>();
+  match.play(15, ({ player, client }) => {
+    if (player !== 1) return;
+    const { eye } = client.world.each(Eye).find(({ owner }) => owner === 1)!;
+    const friend = client.world.each(Body).find(({ owner }) => owner === 2)!;
+    drawn.set(eye.at, friend.body.position.x);
+  });
+  const apart = [...drawn].flatMap(([at, x]) =>
+    judged.has(at) ? [Math.abs(judged.get(at)! - x)] : [],
+  );
+  expect(apart.length).toBeGreaterThan(500);
+  // A picture lies between two steps, and a mistake may still be bending right.
+  expect(Math.max(...apart)).toBeLessThan((SPEED / 60) * 3);
 });
 
 it("remembers the world of two seconds ago exactly as it was", () => {

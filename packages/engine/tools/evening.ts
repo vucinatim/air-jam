@@ -1,3 +1,5 @@
+import type { GameEvent } from "../src/declarations";
+import type { PlayerId } from "../src/fields";
 import type { Game } from "../src/game";
 import {
   networkProfiles,
@@ -52,8 +54,17 @@ class Screen {
   ownSum = 0;
   /** The longest the world stood on this screen while the page itself drew. */
   stoodMs = 0;
-  /** How long after a step of theirs the match's word on it was here. */
+  /** When each step of their own was taken here, by step. */
+  readonly takenAt = new Map<number, number>();
+  taken = 0;
+  answered = 0;
+  /** How long after a step of theirs the match's word on that very step was here. */
   readonly answers: number[] = [];
+  /** Steps in which they hit something, whose news is still on its way, and how long it took to come. */
+  readonly hits: number[] = [];
+  readonly hitsTold: number[] = [];
+  /** How far their own steps are ahead of the newest news: a gap between clocks, not a wait. */
+  readonly ahead: number[] = [];
   apartMs = 0;
   backAt = Number.NEGATIVE_INFINITY;
   pictures = 0;
@@ -79,12 +90,18 @@ export const playEvening = (
     seconds,
     fastest,
     seed = 5,
+    hit,
   }: {
     bot: () => Bot;
     seconds: number;
     /** Faster than this nobody moves by themselves, in the game's unit a second. */
     fastest: number;
     seed?: number;
+    /** An event only the match decides, such as a kill, and whose doing it was. */
+    hit?: {
+      readonly event: GameEvent;
+      readonly by: (values: never, world: World) => PlayerId | null;
+    };
   },
 ) => {
   const match = pretendMatch(
@@ -103,9 +120,38 @@ export const playEvening = (
       return [player, [down * match.now, up * match.now] as const];
     }),
   );
+  for (const [player, client] of match.clients) {
+    const screen = screens.get(player)!;
+    const { tick, taken } = client as unknown as Record<string, number>;
+    screen.taken = tick;
+    screen.answered = taken;
+    if (hit)
+      client.on(hit.event, (values) => {
+        if (hit.by(values as never, client.world as World) !== player) return;
+        const from = screen.takenAt.get(screen.hits.shift() ?? 0);
+        if (from !== undefined) screen.hitsTold.push(match.now - from);
+      });
+  }
+  /** Notes in which of their steps somebody hit, as the match counts it. */
+  const listen = () => {
+    const { authority } = match;
+    const step = authority.match.step.bind(authority.match);
+    authority.match.step = (arrivals) => {
+      const result = step(arrivals);
+      for (const { event, values, step: own, tick } of result.happenings) {
+        if (event !== hit?.event) continue;
+        const player = hit.by(values as never, authority.match.world);
+        if (player !== null) screens.get(player)?.hits.push(own ?? tick);
+      }
+      return result;
+    };
+    return authority;
+  };
+  let heardOf = listen();
   const from = match.now;
   for (let second = 0; second < seconds; second += 1) {
     trouble?.(match, second);
+    if (match.authority !== heardOf) heardOf = listen();
     match.play(1, ({ player, client, now }) => {
       const screen = screens.get(player)!;
       const world = client.world as World;
@@ -130,7 +176,15 @@ export const playEvening = (
       screen.corrected = movedByCorrections;
       screen.ownFarthest = Math.max(screen.ownFarthest, put);
       screen.ownSum += put;
-      screen.answers.push((report.aheadSteps * 1000) / game.stepsPerSecond);
+      screen.ahead.push((report.aheadSteps * 1000) / game.stepsPerSecond);
+      // Looked up inside the page, for nothing outside needs to know it.
+      const { tick, taken } = client as unknown as Record<string, number>;
+      for (; screen.taken < tick; screen.taken += 1)
+        screen.takenAt.set(screen.taken + 1, now);
+      for (; screen.answered < taken; screen.answered += 1) {
+        const from = screen.takenAt.get(screen.answered + 1);
+        if (from !== undefined) screen.answers.push(now - from);
+      }
       screen.behind.push(report.behindMs);
       for (const slot of world.living()) {
         const owner = world.owners.array[slot];
@@ -170,8 +224,12 @@ export const playEvening = (
         ownLeap: screen.ownFarthest,
         ownMetresAMinute: (screen.ownSum / seconds) * 60,
         stoodMs: screen.stoodMs,
-        toldMs: at(screen.answers, 0.5),
-        toldLateMs: at(screen.answers, 0.99),
+        answeredMs: at(screen.answers, 0.5),
+        answeredLateMs: at(screen.answers, 0.99),
+        hits: screen.hitsTold.length,
+        hitToldMs: at(screen.hitsTold, 0.5),
+        hitToldLateMs: at(screen.hitsTold, 0.95),
+        aheadMs: at(screen.ahead, 0.5),
         behindMs: at(screen.behind, 0.5),
         apartMs: screen.apartMs,
         downKb: rate(down, downBefore),

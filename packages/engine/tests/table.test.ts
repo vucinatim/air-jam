@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
+import type { Game } from "../src/game";
 import { closeCodes } from "../src/hosts/hello";
 import { MatchTable, type SeatedSocket } from "../src/hosts/table";
 import { Client } from "../src/net/client";
 import { ballArena } from "./ball-arena";
 
 /** A table and sockets that behave as Cloudflare's do: once closed, they throw at whoever sends. */
-const lay = () => {
+const lay = (game: Game = ballArena) => {
   let now = 0;
   const table = new MatchTable(
-    ballArena,
+    game,
     {},
     (numbers) => numbers.map((_, index) => index + 1),
     now,
   );
   const come = (name: string) => {
-    const client = new Client(ballArena, name.length);
+    const client = new Client(game, name.length);
     const closed: number[] = [];
     const guest: SeatedSocket = table.accept(
       {
@@ -82,22 +83,45 @@ describe("somebody who doesn't behave", () => {
   });
 });
 
-it("gives whoever closed their page their seat again in a new one, but nobody who still sits there", () => {
-  const { come, play, now } = lay();
-  const ana = come("Ana");
-  const bor = come("Borut");
-  ana.greet();
-  bor.greet();
-  play(1, [ana.client, bor.client]);
-  const second = come("Second tab");
-  second.greet(ana.seat);
-  play(1, [ana.client, bor.client, second.client]);
-  expect(ana.closed).toEqual([]);
-  expect(second.client.me).not.toBe(ana.client.me);
+describe("whoever closed their page and opens the link again", () => {
+  /** A table for two, both of whom play. */
+  const full = () => {
+    const { come, play, now } = lay({ ...ballArena, players: 2 });
+    const ana = come("Ana");
+    const bor = come("Borut");
+    ana.greet();
+    bor.greet();
+    play(1, [ana.client, bor.client]);
+    return { come, play, now, ana, bor };
+  };
 
-  bor.guest.closed(now());
-  const back = come("Borut again");
-  back.greet(bor.seat);
-  play(1, [ana.client, back.client]);
-  expect(back.client.me).toBe(bor.client.me);
+  it("has their seat back, also when the old page's goodbye comes only after them", () => {
+    const { come, play, now, ana, bor } = full();
+    const back = come("Borut again");
+    back.greet(bor.seat);
+    play(0.5, [ana.client, back.client]);
+    expect(back.client.status.phase).toBe("joining");
+    expect(back.closed).toEqual([]);
+    bor.guest.closed(now());
+    play(0.5, [ana.client, back.client]);
+    expect(back.client.me).toBe(bor.client.me);
+  });
+
+  it("has it back when the old page falls silent without a goodbye", () => {
+    const { come, play, ana, bor } = full();
+    const back = come("Borut again");
+    back.greet(bor.seat);
+    play(4, [ana.client, back.client]);
+    expect(back.client.me).toBe(bor.client.me);
+    expect(bor.closed).toEqual([closeCodes.moved]);
+  });
+
+  it("takes it from nobody who still plays there", () => {
+    const { come, play, ana, bor } = full();
+    const second = come("Second tab");
+    second.greet(ana.seat);
+    play(4, [ana.client, bor.client, second.client]);
+    expect(ana.closed).toEqual([]);
+    expect(second.closed).toEqual([closeCodes.full]);
+  });
 });
