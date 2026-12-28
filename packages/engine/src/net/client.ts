@@ -62,6 +62,13 @@ const AWAITED_STEPS = 60;
  * bit of news, falls further behind meanwhile, and never comes back.
  */
 const LOST_STEPS = 120;
+/**
+ * More own steps than this due at once, and the page was away: it froze, or its
+ * line was cut. Nobody played them, and a match holds controls no longer either.
+ */
+const MISSED_STEPS = 12;
+/** A page that always draws so seldom is not away: only so many times its usual pause is. */
+const MISSED_PAUSES = 3;
 /** A frame this late means that this page stood still, not the line. */
 const STOOD_STILL_MS = 100;
 /** Steps after catching up before a report speaks only of steps taken in time. */
@@ -98,7 +105,8 @@ export interface ClientReport {
 
 interface GuessedStep {
   readonly world: World;
-  stamped: StampedControls;
+  /** What was held and seen; null where the page only stands since it came back, and nothing was done. */
+  stamped: StampedControls | null;
 }
 
 export interface NetworkSession extends Session {
@@ -282,11 +290,20 @@ export class Client implements NetworkSession {
   }
 
   private newOwnClock(): GentleClock {
-    return new GentleClock(this.stepMs, { faster: 0.3, slower: 0.12 }, 30);
+    // Nobody's own figure goes back in time, however wrong the line was judged at first.
+    return new GentleClock(
+      this.stepMs,
+      { faster: 0.3, slower: 0.12 },
+      { on: 30, back: Number.POSITIVE_INFINITY },
+    );
   }
 
   private newViewClock(): GentleClock {
-    return new GentleClock(this.stepMs, { faster: 0.25, slower: 0.15 }, 30);
+    return new GentleClock(
+      this.stepMs,
+      { faster: 0.25, slower: 0.15 },
+      { on: 30, back: 30 },
+    );
   }
 
   /** Forgets a run of the match that is over; what comes next is another. */
@@ -509,6 +526,7 @@ export class Client implements NetworkSession {
     this.lastFrameAt = now;
     this.now = now;
     const stoodStill = elapsedMs > STOOD_STILL_MS;
+    const usualMs = this.gaps.within(0.5) ?? 0;
     this.gaps.add(elapsedMs, now);
     const { newest } = this.past;
     if (newest && !this.ended && this.stands && this.tick > 0)
@@ -527,11 +545,24 @@ export class Client implements NetworkSession {
       const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
       this.lead = own - serverNow;
 
+      // What was bending when the page froze goes on bending, not all at once.
+      let drawnMs = elapsedMs;
       if (this.tick === 0) {
         this.compared = newest.revision;
         this.tick = Math.max(newest.tick, Math.floor(own));
         this.guessAgain(newest);
       } else {
+        const missed = Math.max(
+          MISSED_STEPS,
+          (MISSED_PAUSES * usualMs) / this.stepMs,
+        );
+        const wasAway =
+          Math.floor(own) - this.tick > missed ||
+          (this.hasNews && this.isLeftBehind(newest));
+        if (wasAway) {
+          this.comeBack(newest, own);
+          drawnMs = Math.min(elapsedMs, usualMs);
+        }
         if (this.hasNews) {
           this.takeNews(newest);
           this.bend();
@@ -549,8 +580,6 @@ export class Client implements NetworkSession {
         });
         if (gained) this.correct(() => this.guessAgain(newest));
       }
-      if (Math.floor(own) - this.tick > LOST_STEPS)
-        this.skipTo(Math.floor(own) - 1);
       while (this.tick < Math.floor(own)) this.stepOnce(view);
       this.giveUp(this.tick - LOST_STEPS);
       if (stoodStill)
@@ -568,7 +597,7 @@ export class Client implements NetworkSession {
         // Whoever decides the match has no line to it that could be slow.
         this.report.slow = this.lineWatch.slow && this.me !== this.decidedBy;
       }
-      this.draw(elapsedMs);
+      this.draw(drawnMs);
       this.playUpcoming(view);
     } else this.sampler.forget(this.held);
     this.sendDue(now);
@@ -682,15 +711,25 @@ export class Client implements NetworkSession {
     );
   }
 
-  /** Goes straight to a step after this page stood still for long: what it missed would come to nothing. */
-  private skipTo(tick: number): void {
+  /**
+   * The page was away and is here again. The own figure goes on from where the
+   * screen last showed it, in the present: what was missed is not played, and
+   * what is held now begins now.
+   */
+  private comeBack(newest: World, own: number): void {
+    if (!this.hasNews) this.composeMoving(this.pictureBefore);
     const last = this.guesses.get(this.tick);
-    this.guesses.delete(this.tick);
-    this.tick = tick;
-    this.giveUp(tick - 1);
-    if (!last) return;
-    last.world.tick = tick;
-    this.guesses.set(tick, { ...last, stamped: { ...last.stamped, tick } });
+    this.tick = Math.max(newest.tick, Math.floor(own) - 1);
+    if (last) {
+      const world = this.blankWorld();
+      world.copy(last.world);
+      world.tick = this.tick;
+      this.guesses.set(this.tick, { world, stamped: null });
+    }
+    this.own = own;
+    if (this.hasNews) this.takeNews(newest);
+    this.hasNews = false;
+    this.bend();
   }
 
   /** Lets go of the own steps up to one, however little was heard of them, but for what was agreed on. */
@@ -881,6 +920,12 @@ export class Client implements NetworkSession {
     target.takeCounter(own, this.me);
   }
 
+  /** Whether the match is past every step taken here. Awaited steps that are only late are still taken, here as there. */
+  private isLeftBehind(newest: World): boolean {
+    const mayLag = this.game.awaitsPlayers ? AWAITED_STEPS : 0;
+    return this.tick <= newest.tick - mayLag;
+  }
+
   /** Holds the guesses against a new snapshot, and guesses again where they differ. */
   private takeNews(newest: World): void {
     if (newest.revision === this.compared) return;
@@ -892,9 +937,7 @@ export class Client implements NetworkSession {
       else if (this.view >= (gone.agreedAt ??= newest.tick))
         this.guessedGone.delete(id);
     }
-    // Awaited steps that are only late are still taken, here as there.
-    const mayLag = this.game.awaitsPlayers ? AWAITED_STEPS : 0;
-    if (this.tick <= newest.tick - mayLag) {
+    if (this.isLeftBehind(newest)) {
       // The match went on without us, as after a pause of this page.
       this.tick = newest.tick;
       this.clearGuesses(Number.POSITIVE_INFINITY);
@@ -943,12 +986,18 @@ export class Client implements NetworkSession {
       let before: World | null = null;
       // The first step stands on the confirmed world, not on an older guess.
       this.confirm(newest);
-      for (let tick = this.taken + 1; tick <= this.tick; tick += 1) {
-        const known = this.guesses.get(tick)?.stamped;
-        // Where steps are awaited, one that was never taken here is none there.
-        if (!known && (this.game.awaitsPlayers || tick <= this.givenUp))
+      const from = Math.max(this.taken, this.givenUp) + 1;
+      for (let tick = from; tick <= this.tick; tick += 1) {
+        const guess = this.guesses.get(tick);
+        if (!guess?.stamped && this.game.awaitsPlayers) {
+          // One that was never taken here is none there, and changes nothing.
+          if (guess) {
+            guess.world.copy(before ?? newest);
+            guess.world.tick = tick;
+          }
           continue;
-        const stamped = known ?? {
+        }
+        const stamped = guess?.stamped ?? {
           tick,
           controls: this.atRest,
           seen: { others: newest.tick, things: [] },
@@ -1033,9 +1082,11 @@ export class Client implements NetworkSession {
     const earlier = after - 1 <= newest.tick && !isMine ? newest : guessed;
     if (later && earlier)
       target.takeBlend(earlier, later, id, tick - (after - 1));
-    else if (newest.get(id)?.owner === this.me)
+    else if (newest.get(id)?.owner === this.me) {
       // Between two stretches of steps, as after a pause, it stands where it is known to be.
-      target.takeBlend(later ?? newest, later ?? newest, id, 1);
+      const stands = later ?? this.guesses.get(this.tick)?.world ?? newest;
+      target.takeBlend(stands, stands, id, 1);
+    }
   }
 
   private draw(elapsedMs: number): void {
@@ -1074,11 +1125,6 @@ export class Client implements NetworkSession {
       this.played.push({ happening, key });
       this.tell(happening);
     }
-    while (
-      this.played.length > 0 &&
-      this.played[0].happening.tick < this.tick - REMEMBERED_STEPS
-    )
-      this.played.shift();
   }
 
   private playUpcoming(view: number): void {
@@ -1096,6 +1142,10 @@ export class Client implements NetworkSession {
       this.tell(happening);
       return false;
     });
+    // Kept until news has gone past them, or after a silence the match's own word would come as a second one.
+    const past = Math.min(view, this.past.newest!.tick) - REMEMBERED_STEPS;
+    while (this.played.length > 0 && this.played[0].happening.tick < past)
+      this.played.shift();
   }
 
   private tell(happening: Happening): void {

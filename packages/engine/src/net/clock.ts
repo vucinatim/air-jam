@@ -120,8 +120,8 @@ export class GentleClock {
     private readonly stepMs: number,
     /** The largest share of its speed it gains or loses. */
     private readonly most: { faster: number; slower: number },
-    /** Further away than this many steps it gives up being gentle. */
-    private readonly jumpBeyond: number,
+    /** Further away than this many steps it gives up being gentle, and jumps there: on, or back. */
+    private readonly jumps: { on: number; back: number },
   ) {}
 
   get steps(): number | null {
@@ -139,7 +139,8 @@ export class GentleClock {
     this.lastNow = now;
     if (
       this.at === null ||
-      Math.abs(target - this.at - passed) > this.jumpBeyond
+      target - this.at - passed > this.jumps.on ||
+      this.at + passed - target > this.jumps.back
     )
       return (this.at = target);
     const behind = target - (this.at + passed);

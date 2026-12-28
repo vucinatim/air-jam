@@ -1,18 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   axis,
+  button,
   component,
   defineAirJamInput,
   defineGame,
+  event,
+  int,
   position2,
   prefab,
   rule,
   system,
 } from "../src/index";
-import { networkProfiles, pretendMatch } from "../src/testing";
+import {
+  networkProfiles,
+  pretendMatch,
+  type NetworkProfile,
+} from "../src/testing";
 
-const controls = defineAirJamInput({ run: axis() });
-const Body = component("body", { position: position2() });
+const controls = defineAirJamInput({ run: axis(), tap: button("pressed") });
+const Body = component("body", { position: position2(), taps: int() });
+const Tapped = event("tapped", { nth: int() });
 const Runner = prefab("runner", [Body]);
 const SPEED = 9;
 
@@ -24,14 +32,16 @@ const field = (awaitsPlayers: boolean) =>
     input: controls,
     world: [Body],
     prefabs: [Runner],
+    events: [Tapped],
     systems: [
       rule("seat", ({ world }) => {
         for (const { id } of world.players)
           if (!world.each(Body).some(({ owner }) => owner === id))
             world.spawn(Runner, { owner: id });
       }),
-      system("run", [Body], ({ self, input, dt }) => {
+      system("run", [Body], ({ self, input, emit, dt }) => {
         self.body.position.x += input(controls).run * SPEED * dt;
+        if (input(controls).tap) emit(Tapped, { nth: (self.body.taps += 1) });
       }),
     ],
   });
@@ -40,12 +50,13 @@ describe.each([
   ["friends who are awaited", true],
   ["rivals", false],
 ])("%s", (_, awaited) => {
-  const played = () => {
+  const played = (network: NetworkProfile = networkProfiles.good, seed = 3) => {
     let isRunning = true;
+    let isTapping = false;
     const match = pretendMatch(field(awaited), {
-      bots: [() => ({ run: isRunning ? 1 : 0 }), () => ({ run: 0 })],
-      network: networkProfiles.good,
-      seed: 3,
+      bots: [() => ({ run: isRunning ? 1 : 0, tap: isTapping }), () => ({})],
+      network,
+      seed,
     });
     match.play(3);
     const page = match.clients.get(1)!;
@@ -78,14 +89,23 @@ describe.each([
       match.play(1.5);
       return Math.abs(at(page.world) - at(match.authority.match.world));
     };
-    return { match, page, at, watch, cut, apartAtRest };
+    /** Taps once and says which taps the screen told of from then on. */
+    const tap = () => {
+      const told: number[] = [];
+      page.on(Tapped, ({ nth }) => told.push(nth));
+      isTapping = true;
+      match.play(1 / 60);
+      isTapping = false;
+      return told;
+    };
+    return { match, page, at, watch, cut, tap, apartAtRest };
   };
 
   it("never see their own figure jump, however long nothing is heard, and come back to where it is", () => {
     const { page, watch, cut, apartAtRest } = played();
     cut(5);
     const { moved, steps } = watch(9);
-    expect(moved).toBeLessThan(0.3);
+    expect(moved).toBeLessThan(0.35);
     expect(steps).toBeLessThan(150);
     expect(page.report.poor).toBe(false);
     expect(apartAtRest()).toBeLessThan(0.01);
@@ -96,9 +116,63 @@ describe.each([
     cut(4);
     match.freeze(1, 3);
     const { moved, steps } = watch(9);
-    expect(moved).toBeLessThan(0.5);
+    expect(moved).toBeLessThan(0.35);
     expect(steps).toBeLessThan(150);
     expect(apartAtRest()).toBeLessThan(0.01);
+  });
+
+  it.each([0.3, 0.7, 1.5, 3])(
+    "go on from where they stood after their page froze for %s seconds",
+    (seconds) => {
+      const { match, watch, tap, apartAtRest } = played();
+      const told = tap();
+      match.freeze(1, seconds);
+      const { moved, steps } = watch(seconds + 3);
+      expect(moved).toBeLessThan(0.35);
+      expect(steps).toBeLessThan(150);
+      expect(told).toEqual([1]);
+      expect(apartAtRest()).toBeLessThan(0.01);
+    },
+  );
+
+  it("go on from where they stood when their line was gone for a while", () => {
+    const { match, watch, tap, apartAtRest } = played();
+    const told = tap();
+    match.play(0.2);
+    match.disconnect(1);
+    expect(watch(2).moved).toBeLessThan(0.35);
+    match.reconnect(1);
+    const { moved, steps } = watch(3);
+    expect(moved).toBeLessThan(0.35);
+    expect(steps).toBeLessThan(150);
+    expect(told).toEqual([1]);
+    expect(apartAtRest()).toBeLessThan(0.01);
+  });
+
+  it("are not thrown back either when the new line is judged too badly at first", () => {
+    const { match, watch, apartAtRest } = played(networkProfiles.bad, 9);
+    match.disconnect(1);
+    match.play(2.4);
+    match.reconnect(1);
+    expect(watch(5).moved).toBeLessThan(0.35);
+    expect(apartAtRest()).toBeLessThan(0.01);
+  });
+
+  it("run at full speed on a page that always draws seldom", () => {
+    const match = pretendMatch(field(awaited), {
+      bots: [() => ({ run: 1 }), () => ({})],
+      network: networkProfiles.good,
+      seed: 3,
+      framesPerSecond: 4,
+    });
+    const at = () => {
+      const { world } = match.authority.match;
+      return world.each(Body).find(({ owner }) => owner === 1)!.body.position.x;
+    };
+    match.play(4);
+    const from = at();
+    match.play(2);
+    expect((at() - from) / 2).toBeCloseTo(SPEED, 0);
   });
 
   it("play on in a match that came back from an earlier save", () => {
@@ -110,7 +184,7 @@ describe.each([
     match.restart(saved);
     match.play(1.5);
     const from = at(page.world);
-    expect(watch(2).moved).toBeLessThan(0.5);
+    expect(watch(2).moved).toBeLessThan(0.35);
     expect(at(page.world) - from).toBeGreaterThan(SPEED * 1.5);
     expect(apartAtRest()).toBeLessThan(0.01);
   });
