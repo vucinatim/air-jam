@@ -24,29 +24,29 @@ const layoutOf = (fields: Fields): unknown =>
       : spec,
   ]);
 
+const fingerprints = new WeakMap<Game, number>();
+
 /**
  * A number that changes when a game declares its data, controls, commands or
  * events differently: a save or a page of one version does not fit another.
+ * Worked out once, for describing a whole game takes longer than many steps.
  */
-export const fingerprintOf = (game: Game): number =>
-  new Hash().text(
-    JSON.stringify([
-      game.name,
-      game.stepsPerSecond,
-      game.input,
-      game.world.map(({ type, name, fields }) => [
-        type,
-        name,
-        layoutOf(fields),
-      ]),
-      game.prefabs.map(({ name }) => name),
-      game.commands.map(({ name, accepts }) => [
-        name,
-        shapeOf(accepts, "input"),
-      ]),
-      game.events.map(({ name, fields }) => [name, layoutOf(fields)]),
-    ]),
-  ).value;
+export const fingerprintOf = (game: Game): number => {
+  const known = fingerprints.get(game);
+  if (known !== undefined) return known;
+  const description = JSON.stringify([
+    game.name,
+    game.stepsPerSecond,
+    game.input,
+    game.world.map(({ type, name, fields }) => [type, name, layoutOf(fields)]),
+    game.prefabs.map(({ name }) => name),
+    game.commands.map(({ name, accepts }) => [name, shapeOf(accepts, "input")]),
+    game.events.map(({ name, fields }) => [name, layoutOf(fields)]),
+  ]);
+  const { value } = new Hash().text(description);
+  fingerprints.set(game, value);
+  return value;
+};
 
 export interface SavedMatch {
   readonly seed: number;

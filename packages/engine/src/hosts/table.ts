@@ -10,9 +10,12 @@ import { closeCodes, helloSchema } from "./hello";
 const MESSAGES_A_SECOND = 90;
 const MESSAGES_AT_ONCE = 180;
 const HELLO_WITHIN_MS = 5_000;
+/** So many may stand at the door and not say who they are; then the first of them has to go. */
+const MOST_AT_THE_DOOR = 64;
 /** A connection that says nothing for this long is gone, whatever TCP believes. */
 const SILENT_FOR_MS = 10_000;
 const LOOK_ROUND_EVERY_MS = 1_000;
+const NOT_OURS = "That was not a message of this game.";
 /** The recording reaches back at least this far when the game breaks. */
 const RECORD_SECONDS = 60;
 
@@ -137,12 +140,15 @@ export class MatchTable {
       heardAt: now,
       allowance: new Allowance(MESSAGES_A_SECOND, MESSAGES_AT_ONCE, now),
     };
+    this.clearTheDoor();
     this.guests.add(guest);
     return {
       get player() {
         return guest.player;
       },
       receive: (message, at) => {
+        // Whoever was shown the door may go on talking for a while.
+        if (!this.guests.has(guest)) return;
         guest.heardAt = at;
         try {
           if (!guest.allowance.take(at)) throw new Error("Too many messages.");
@@ -150,10 +156,7 @@ export class MatchTable {
           else if (guest.connection) guest.connection.receive(message, at);
           else throw new Error("A greeting comes first.");
         } catch {
-          socket.close(
-            closeCodes.misbehaved,
-            "That was not a message of this game.",
-          );
+          this.showOut(guest, at, closeCodes.misbehaved, NOT_OURS);
         }
       },
       closed: guest.gone,
@@ -181,7 +184,8 @@ export class MatchTable {
     const { seat, name } = helloSchema.parse(JSON.parse(text));
     const player = this.seats.get(seat) ?? this.newSeat();
     if (player === null) {
-      guest.socket.close(closeCodes.full, "Every seat is taken.");
+      const why = "Every seat is taken.";
+      this.showOut(guest, guest.heardAt, closeCodes.full, why);
       return;
     }
     this.seatsChanged ||= !this.seats.has(seat);
@@ -192,18 +196,35 @@ export class MatchTable {
       { id: player, name },
       {
         ordered: true,
-        send: (message) => guest.socket.send(message),
+        send: (message) => {
+          // A socket that breaks is one player's trouble, never the match's.
+          try {
+            guest.socket.send(message);
+          } catch {
+            guest.gone(guest.heardAt);
+          }
+        },
         congested: () => guest.socket.congested(),
       },
     );
     for (const other of this.guests) {
       if (other === guest || other.player !== player) continue;
-      other.socket.close(
-        closeCodes.moved,
-        "Another page plays from this seat.",
-      );
-      other.gone(guest.heardAt);
+      const why = "Another page plays from this seat.";
+      this.showOut(other, guest.heardAt, closeCodes.moved, why);
     }
+  }
+
+  /** Closes a guest's socket and lets go of them. The other end may never answer the close, so nobody waits for it. */
+  private showOut(guest: Guest, now: number, code: number, why: string): void {
+    guest.gone(now);
+    guest.socket.close(code, why);
+  }
+
+  private clearTheDoor(): void {
+    const waiting = [...this.guests].filter(({ connection }) => !connection);
+    const [first] = waiting;
+    if (waiting.length >= MOST_AT_THE_DOOR)
+      this.showOut(first, first.heardAt, closeCodes.silent, "Too many wait.");
   }
 
   private newSeat(): PlayerId | null {
@@ -228,12 +249,10 @@ export class MatchTable {
 
   private lookRound(now: number): void {
     this.lookedRoundAt = now;
-    for (const { socket, connection, heardAt, gone } of this.guests) {
-      if (now - heardAt <= (connection ? SILENT_FOR_MS : HELLO_WITHIN_MS))
-        continue;
-      socket.close(closeCodes.silent, "Nothing was heard.");
-      // The other end may never answer the close, so nobody waits for it.
-      gone(now);
+    for (const guest of this.guests) {
+      const { connection, heardAt } = guest;
+      if (now - heardAt > (connection ? SILENT_FOR_MS : HELLO_WITHIN_MS))
+        this.showOut(guest, now, closeCodes.silent, "Nothing was heard.");
     }
     for (const [player, lostAt] of this.lostAt)
       if (now - lostAt >= this.keepSeatMs) this.free(player);
