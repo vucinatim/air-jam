@@ -198,6 +198,21 @@ describe("a match", () => {
   });
 });
 
+it("says so when an entity or its fields are copied, which would leave nothing of them", () => {
+  const match = new Match(arena.arena, options);
+  match.step({ players: seated("Ana") });
+  const [ana] = match.world.each(arena.Body, arena.Fighter);
+  for (const copy of [
+    () => ({ ...ana }),
+    () => ({ ...ana.fighter, health: 1 }),
+    () => Object.assign({}, ana.body.position),
+  ])
+    expect(copy).toThrow(/Name the fields/);
+  // Writing into one is another thing, and works.
+  match.world.change(() => Object.assign(ana.fighter, { health: 1 }));
+  expect(ana.fighter.health).toBe(1);
+});
+
 describe("a recording that keeps only the latest steps", () => {
   it("still leads to the end, from a save on the way", () => {
     const match = new Match(arena.arena, { ...options, recordSteps: 30 });

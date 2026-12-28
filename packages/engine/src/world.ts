@@ -17,6 +17,7 @@ import {
   fieldDiffers,
   layColumns,
   Moments,
+  refuseCopies,
   RowStore,
   Touches,
   type Column,
@@ -137,6 +138,7 @@ class Handle implements Entity {
     this[WORLD] = world;
     this[SLOT] = slot;
     this.id = world.ids.array[slot];
+    refuseCopies(this);
   }
   get owner(): PlayerId | null {
     const { ids, owners } = this[WORLD];
