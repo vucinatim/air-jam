@@ -189,6 +189,32 @@ describe.each([
     );
   });
 
+  it("are not pushed about by old news, which a busy page reads late", () => {
+    const { match, page, watch, apartAtRest } = played();
+    const unread: (() => void)[] = [];
+    const receive = page.receive.bind(page);
+    page.receive = (bytes, now) => unread.push(() => receive(bytes, now));
+    // It reads hardly more than comes, and is behind for some seconds.
+    let drawn = 0;
+    const { frame } = page;
+    page.frame = (now) => {
+      drawn += 1;
+      if (drawn % 5 !== 0) unread.shift()?.();
+      frame.call(page, now);
+    };
+    match.freeze(1, 3);
+    match.play(3);
+    const { movedByCorrections, stepsRunAgain } = page.report;
+    expect(watch(9).moved).toBeLessThan(0.35);
+    // Worked out again with every bit of old news, it would be thousands.
+    expect(page.report.stepsRunAgain - stepsRunAgain).toBeLessThan(400);
+    if (awaited)
+      expect(page.report.movedByCorrections - movedByCorrections).toBeLessThan(
+        0.01,
+      );
+    expect(apartAtRest()).toBeLessThan(0.01);
+  });
+
   it("play on in a match that came back from an earlier save", () => {
     const { match, page, at, watch, cut, apartAtRest } = played();
     const saved = match.authority.save();

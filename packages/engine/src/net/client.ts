@@ -57,11 +57,11 @@ const STALE_STEPS = 30;
 /** Where the match awaits them, they are worth saying for as long as it does. */
 const AWAITED_STEPS = 60;
 /**
- * Own steps this much older than an answer takes will not count any more.
- * Without a limit a page that fell behind works them all out again with every
- * bit of news, falls further behind meanwhile, and never comes back.
+ * News this much older than an answer takes puts nobody right. A page that fell
+ * behind reads it late, and would work out all its steps since then again with
+ * every bit of it, fall further behind meanwhile, and never come back.
  */
-const LOST_STEPS = 120;
+const OLD_NEWS_STEPS = 60;
 /**
  * More own steps than this due at once, and the page was away: it froze, or its
  * line was cut. Nobody played them, and a match holds controls no longer either.
@@ -564,7 +564,7 @@ export class Client implements NetworkSession {
           drawnMs = Math.min(elapsedMs, usualMs);
         }
         if (this.hasNews) {
-          this.takeNews(newest);
+          if (!this.isOld(newest)) this.takeNews(newest);
           this.bend();
           this.hasNews = false;
         }
@@ -581,8 +581,8 @@ export class Client implements NetworkSession {
         if (gained) this.correct(() => this.guessAgain(newest));
       }
       while (this.tick < Math.floor(own)) this.stepOnce(view);
-      const answered = (this.flight.quickestMs ?? 0) / this.stepMs;
-      this.giveUp(this.tick - LOST_STEPS - Math.ceil(answered));
+      // Awaited steps count for so long at most, and older ones than news that counts are never asked for.
+      this.giveUp(this.tick - this.oldAfter - AWAITED_STEPS);
       if (stoodStill)
         // What waited for this page meanwhile is handed over right after.
         this.stoodStill = { until: now + STOOD_STILL_MS, step: this.tick };
@@ -728,7 +728,7 @@ export class Client implements NetworkSession {
       this.guesses.set(this.tick, { world, stamped: null });
     }
     this.own = own;
-    if (this.hasNews) this.takeNews(newest);
+    if (this.hasNews && !this.isOld(newest)) this.takeNews(newest);
     this.hasNews = false;
     this.bend();
   }
@@ -919,6 +919,16 @@ export class Client implements NetworkSession {
         if (isMine ? from === own : from === known) target.take(from, slot);
       }
     target.takeCounter(own, this.me);
+  }
+
+  /** Steps after which news is too old to put anybody right. */
+  private get oldAfter(): number {
+    const answerMs = this.flight.quickestMs ?? 0;
+    return OLD_NEWS_STEPS + Math.ceil(answerMs / this.stepMs);
+  }
+
+  private isOld(newest: World): boolean {
+    return this.tick - newest.tick > this.oldAfter;
   }
 
   /** Whether the match is past every step taken here. Awaited steps that are only late are still taken, here as there. */
