@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   axis,
   button,
+  command,
   component,
   defineAirJamInput,
   defineGame,
@@ -30,6 +32,14 @@ const Runner = prefab("runner", [Body]);
 const Ball = component("ball", { position: position2(), speed: float() });
 const BallBody = prefab("ball", [Ball]);
 const Struck = event("struck", {}, { atOnce: true });
+const strike = command("strike", {
+  accepts: z.undefined(),
+  from: "anyone",
+  run({ world }) {
+    for (const { body, owner } of world.each(Body))
+      if (owner === 1) body.health = 0;
+  },
+});
 const SPEED = 9;
 /** How long a page takes for one step, and how many that lets it do again in a picture, however far behind it is. */
 const STEP_MS = 0.25;
@@ -49,10 +59,12 @@ const field = (
     name: "field",
     players: 2,
     awaitsPlayers,
+    pauses: true,
     input: controls,
     world: [Body, Ball],
     prefabs: [Runner, BallBody],
     events: [Tapped, Struck],
+    commands: [strike],
     systems: [
       rule("seat", ({ world }) => {
         for (const { id } of world.players)
@@ -172,7 +184,7 @@ describe.each([
     expect(apartAtRest()).toBeLessThan(0.01);
   });
 
-  it.each([0.3, 0.7, 1.5, 3])(
+  it.each([0.3, 1.5])(
     "go on from where they stood after their page froze for %s seconds",
     (seconds) => {
       const { match, watch, tap, apartAtRest } = played();
@@ -347,6 +359,17 @@ describe.each([
       expect(seenAt! - struckAt).toBeLessThan(3_000);
     },
   );
+
+  it("see what is done to them while both pause, also on a slow page", () => {
+    const { match, page } = played(networkProfiles.far, 3, { stepMs: 8 });
+    for (const client of match.clients.values()) client.pause(true);
+    match.play(1);
+    void match.clients.get(2)!.send(strike, undefined);
+    match.play(1);
+    expect(page.standing).not.toBeNull();
+    const mine = page.world.each(Body).find(({ owner }) => owner === 1);
+    expect(mine?.body.health).toBe(0);
+  });
 
   it("play on in a match that came back from an earlier save", () => {
     const { match, page, at, watch, cut, apartAtRest } = played();

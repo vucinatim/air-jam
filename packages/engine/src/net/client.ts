@@ -58,7 +58,7 @@ const STALE_STEPS = 30;
 /** Where the match awaits them, they are worth saying for as long as it does. */
 const AWAITED_STEPS = 60;
 /**
- * What a picture may spend on working steps out again. A page that fell behind
+ * Once a picture has spent this on working steps out again, it begins no other. A page that fell behind
  * has hundreds of them, and doing them all at once would keep it behind; so it
  * goes on in the next picture, and shows what it had until they are done.
  */
@@ -538,11 +538,12 @@ export class Client implements NetworkSession {
     this.viewClock.rest(now, this.view);
     this.reachedAt = now;
     this.sampler.forget(this.held);
-    if (this.hasNews) {
-      this.takeNews(newest);
+    if (this.isBehind(newest)) {
+      if (!this.hasNews) this.composeMoving(this.pictureBefore);
+      this.takeIn(newest);
       this.bend();
-      this.hasNews = false;
     }
+    this.hasNews = false;
     this.draw(elapsedMs);
     this.playUpcoming(this.view);
     const { link } = this;
@@ -600,12 +601,9 @@ export class Client implements NetworkSession {
           this.comeBack(newest, own);
           drawnMs = Math.min(elapsedMs, usualMs);
         }
-        if (this.remaking) {
+        if (this.isBehind(newest)) {
           shownBefore();
-          this.workOn(newest);
-        } else if (newest.revision !== this.compared) {
-          shownBefore();
-          this.takeNews(newest);
+          this.takeIn(newest);
         }
         if (isMoving) this.bend();
         this.hasNews = false;
@@ -955,9 +953,19 @@ export class Client implements NetworkSession {
     return this.tick <= newest.tick - mayLag;
   }
 
+  /** Whether the authority's word is not all taken in yet, also when nothing new comes any more. */
+  private isBehind(newest: World): boolean {
+    return this.remaking !== null || newest.revision !== this.compared;
+  }
+
+  /** Goes on with what older news left to do, or else takes the newest. */
+  private takeIn(newest: World): void {
+    if (this.remaking) this.workOn(newest);
+    else this.takeNews(newest);
+  }
+
   /** Holds the guesses against a new snapshot, and guesses again where they differ. */
   private takeNews(newest: World): void {
-    if (newest.revision === this.compared) return;
     this.compared = newest.revision;
     for (const [id, gone] of this.guessedGone) {
       if (gone.tick > newest.tick) continue;

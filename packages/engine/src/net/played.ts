@@ -16,6 +16,8 @@ const APART = 30;
 export class Played {
   /** Those with one key, in the order of their steps. */
   private readonly steps = new Map<string, number[]>();
+  /** All of them in the order of their steps, so that what is over stands at the front. */
+  private readonly inOrder: { step: number; key: string }[] = [];
 
   /** Notes an event unless it was played: at this very step, or near it when a step is worked out again. */
   add({ happening, key }: Known, isFirst: boolean): boolean {
@@ -29,6 +31,10 @@ export class Played {
     if (after > 0 && steps[after - 1] >= step - apart) return false;
     while (after > 0 && steps[after - 1] > step) after -= 1;
     steps.splice(after, 0, step);
+    const { inOrder } = this;
+    let last = inOrder.length;
+    while (last > 0 && inOrder[last - 1].step > step) last -= 1;
+    inOrder.splice(last, 0, { step, key });
     return true;
   }
 
@@ -47,11 +53,14 @@ export class Played {
 
   /** Forgets what nothing will claim any more. */
   forget(before: number): void {
-    for (const [key, steps] of this.steps) {
-      let old = 0;
-      while (old < steps.length && steps[old] < before) old += 1;
-      if (old === steps.length) this.steps.delete(key);
-      else if (old > 0) steps.splice(0, old);
+    const { inOrder } = this;
+    let over = 0;
+    for (; over < inOrder.length && inOrder[over].step < before; over += 1) {
+      const { key } = inOrder[over];
+      const left = this.steps.get(key)?.filter((step) => step >= before);
+      if (left?.length) this.steps.set(key, left);
+      else this.steps.delete(key);
     }
+    if (over > 0) inOrder.splice(0, over);
   }
 }
