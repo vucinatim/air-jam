@@ -9,6 +9,9 @@ const toCount = (value: number): number =>
 const fromCount = (count: number): number =>
   count % 2 === 1 ? -(count + 1) / 2 : count / 2;
 
+/** In place of a count, before a number that is told as it is. */
+const AS_IT_IS = 0xffffffff;
+
 const writeCell = (
   writer: ByteWriter,
   column: Column,
@@ -16,12 +19,27 @@ const writeCell = (
   before: number,
 ): void => {
   const value = column.array[slot];
-  if (column.grain)
-    writer.count(toCount(Math.round((value - before) / column.grain)));
-  else if (column.kind === "f32") writer.f32(value);
+  if (column.grain) {
+    const grains = Math.round((value - before) / column.grain);
+    const count = toCount(grains);
+    // Too far for a count, or so far that the other side would come out beside it.
+    const isTold =
+      count < AS_IT_IS && Math.fround(before + grains * column.grain) === value;
+    writer.count(isTold ? count : AS_IT_IS);
+    if (!isTold) writer.f32(value);
+  } else if (column.kind === "f32") writer.f32(value);
   else if (column.kind === "i32") writer.i32(value);
   else if (column.kind === "u32") writer.count(value);
   else writer.u8(value);
+};
+
+const readGrains = (
+  reader: ByteReader,
+  before: number,
+  grain: number,
+): number => {
+  const count = reader.count();
+  return count === AS_IT_IS ? reader.f32() : before + fromCount(count) * grain;
 };
 
 const readCell = (
@@ -31,7 +49,7 @@ const readCell = (
   before: number,
 ): void => {
   column.array[slot] = column.grain
-    ? before + fromCount(reader.count()) * column.grain
+    ? readGrains(reader, before, column.grain)
     : column.kind === "f32"
       ? reader.f32()
       : column.kind === "i32"

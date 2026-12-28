@@ -39,14 +39,16 @@ const Beast = component("beast", {});
 const WalkerBody = prefab("walker", [Body, Walker]);
 const BeastBody = prefab("beast", [Body, Beast]);
 const Ended = event("ended", { at: int() }, { atOnce: true });
+const Renamed = event("renamed", { to: float() });
 const Leapt = event("leapt", { who: player(), nth: int() });
 
 const rename = command("rename", {
   accepts: z.object({ yaw: z.number() }),
   from: "anyone",
-  run({ world, from, payload }) {
+  run({ world, from, payload, emit }) {
     for (const { owner, walker } of world.each(Walker))
       if (owner === from) walker.named = payload.yaw;
+    emit(Renamed, { to: payload.yaw });
   },
 });
 
@@ -60,7 +62,7 @@ const together = defineGame({
   input: controls,
   world: [Body, Walker, Beast],
   prefabs: [WalkerBody, BeastBody],
-  events: [Leapt, Ended],
+  events: [Leapt, Ended, Renamed],
   systems: [
     rule("seat", ({ world, tick }) => {
       if (tick === 1)
@@ -145,7 +147,9 @@ describe("friends who are awaited", () => {
       ended += 1;
       expect(page.report.behindMs).toBeGreaterThan(50);
     });
-    while (ended === 0) match.play(1 / 60);
+    for (let frame = 0; frame < 240 && ended === 0; frame += 1)
+      match.play(1 / 60);
+    expect(ended).toBe(1);
     // It went at the match's step 420, and one way takes at most a tenth of a second here.
     expect(match.authority.match.world.tick - 420).toBeLessThan(12);
     match.play(1 / 60);
@@ -173,6 +177,17 @@ describe("friends who are awaited", () => {
     match.play(1);
     expect(one.standing).toEqual({ goesOnInMs: null });
     const stood = tick();
+    const decided = () => {
+      const { world } = match.authority.match;
+      return world.each(Walker).map(({ walker }) => walker.leapt);
+    };
+    const clocks = decided();
+    const heard: number[] = [];
+    one.on(Renamed, ({ to }) => heard.push(to));
+    for (const yaw of [1, 2, 3, 4, 5, 6]) {
+      void two.send(rename, { yaw });
+      match.play(0.3);
+    }
     const { x } = mine().body.position;
     const since = mine().walker.leapt;
     const answer = two.send(rename, { yaw: 7 });
@@ -182,7 +197,10 @@ describe("friends who are awaited", () => {
     match.reconnect(2);
     match.play(30);
     expect((await answer).accepted).toBe(true);
-    expect(tick() - stood).toBeLessThan(8);
+    // Everything that was asked is done and heard once, and no time went by for it.
+    expect(heard).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(tick()).toBe(stood);
+    expect(decided()).toEqual(clocks);
     expect(mine().body.position.x).toBeCloseTo(x, 3);
     expect(mine().walker.leapt).toBeCloseTo(since, 1);
 
@@ -200,6 +218,29 @@ describe("friends who are awaited", () => {
     expect(one.standing).toBeNull();
     expect(tick() - stood).toBeGreaterThan(90);
     expect(one.report.movedByCorrections).toBe(movedByCorrections);
+    replay(together, match.authority.match.recording());
+  });
+
+  it("begins at its first step, however long somebody pauses before it", () => {
+    const session = playLocally(together, { seed: 1 });
+    session.pause(true);
+    session.frame(0);
+    void session.send(rename, { yaw: 7 });
+    session.frame(50);
+    session.pause(false);
+    for (let now = 100; now < 3_000; now += 16) session.frame(now);
+    expect(session.world.each(Beast)).toHaveLength(20);
+
+    const match = pretendMatch(together, {
+      bots: [runner(), runner()],
+      network: networkProfiles.good,
+      seed: 4,
+    });
+    for (const page of match.clients.values()) page.pause(true);
+    match.play(1);
+    for (const page of match.clients.values()) page.pause(false);
+    match.play(4);
+    expect(match.clients.get(1)!.world.each(Beast)).toHaveLength(20);
     replay(together, match.authority.match.recording());
   });
 
@@ -249,8 +290,14 @@ describe("friends who are awaited", () => {
     frames(10);
     session.pause(true);
     frames(2);
+    const { time } = session.world;
     void session.send(rename, { yaw: 7 });
     frames(1);
+    expect(session.world.time).toBeCloseTo(time, 1);
+    const { leapt } = session.world.each(Walker)[0].walker;
+    void session.send(rename, { yaw: 7 });
+    frames(2);
+    expect(session.world.each(Walker)[0].walker.leapt).toBe(leapt);
     expect(session.standing).toEqual({ goesOnInMs: null });
     expect(session.world.each(Walker)[0].walker.named).toBe(7);
   });

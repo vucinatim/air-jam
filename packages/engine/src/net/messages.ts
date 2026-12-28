@@ -227,10 +227,15 @@ export const runMeant = (bytes: Uint8Array): number | null => {
   return reader.u32();
 };
 
+/** An event with the revision it came with, so nobody hears it twice or misses it while the match stands. */
+export type RevisedHappening = Happening & { readonly revision: number };
+
 /** What comes with every snapshot besides the world. */
 export interface SnapshotHeader {
   readonly tick: number;
-  /** The snapshot this one is the difference from; 0 for none. */
+  /** Which snapshot this is; see `World.revision`. */
+  readonly revision: number;
+  /** The revision of the snapshot this one is the difference from; 0 for none. */
   readonly baseline: number;
   readonly you: PlayerId;
   /** See `Session.decidedBy`. */
@@ -260,7 +265,7 @@ export interface SnapshotHeader {
   /** Answers the client has not yet said it has. */
   readonly answers: readonly { number: number; answer: Answer }[];
   /** What happened since the baseline. */
-  readonly happenings: readonly Happening[];
+  readonly happenings: readonly RevisedHappening[];
 }
 
 const RUNS = 0;
@@ -284,6 +289,7 @@ export const writeSnapshotHeader = (
 ): void => {
   writer.u8(SNAPSHOT_MESSAGE);
   writer.u32(header.tick);
+  writer.count(header.revision - header.tick);
   writer.u32(header.baseline);
   writer.u8(header.you);
   writer.u32(header.run);
@@ -312,7 +318,9 @@ export const writeSnapshotHeader = (
     writer.json(answer.accepted ? null : answer.reason);
   }
   writer.count(header.happenings.length);
-  for (const { tick, step, event, values, source } of header.happenings) {
+  for (const happening of header.happenings) {
+    const { tick, step, revision, event, values, source } = happening;
+    writer.count(header.revision - revision);
     writer.count(header.tick - tick);
     writer.u8(tick - (step ?? tick));
     writer.u8(game.events.indexOf(event));
@@ -345,6 +353,7 @@ export const readAuthorityMessage = (
   if (kind !== SNAPSHOT_MESSAGE)
     throw new RangeError("Not an authority's message.");
   const tick = reader.u32();
+  const revision = tick + reader.count();
   const baseline = reader.u32();
   const you = reader.u8();
   const run = reader.u32();
@@ -352,6 +361,7 @@ export const readAuthorityMessage = (
   if (baseline === 0 && reader.u32() !== language) return { type: "outdated" };
   const start = {
     tick,
+    revision,
     baseline,
     you,
     run,
@@ -373,22 +383,27 @@ export const readAuthorityMessage = (
       reason === null ? { accepted: true } : { accepted: false, reason };
     return { number, answer };
   });
-  const happenings = Array.from({ length: reader.count() }, (): Happening => {
-    const at = tick - reader.count();
-    const late = reader.u8();
-    const event = game.events[reader.u8()];
-    if (!event) throw new RangeError("There is no such event.");
-    const system = reader.u8();
-    const entity: EntityId = reader.count();
-    return {
-      tick: at,
-      ...(late > 0 && { step: at - late }),
-      event,
-      to: null,
-      source: { system, entity },
-      values: readValues(reader, event.fields),
-    };
-  });
+  const happenings = Array.from(
+    { length: reader.count() },
+    (): RevisedHappening => {
+      const since = reader.count();
+      const at = tick - reader.count();
+      const late = reader.u8();
+      const event = game.events[reader.u8()];
+      if (!event) throw new RangeError("There is no such event.");
+      const system = reader.u8();
+      const entity: EntityId = reader.count();
+      return {
+        revision: revision - since,
+        tick: at,
+        ...(late > 0 && { step: at - late }),
+        event,
+        to: null,
+        source: { system, entity },
+        values: readValues(reader, event.fields),
+      };
+    },
+  );
   return {
     type: "snapshot",
     reader,

@@ -171,6 +171,13 @@ export class World implements RuleWorld {
   readonly jumps = createColumn("u8");
   readonly stores: readonly RowStore[];
 
+  /**
+   * Goes up with every step, and with what commands and players change while
+   * the match stands and no time passes. It names a snapshot; the tick only
+   * says what time it is.
+   */
+  revision = 0;
+
   private step = 0;
   private readonly order = createColumn("u32");
   private readonly places: readonly {
@@ -445,22 +452,26 @@ export class World implements RuleWorld {
 
   /** Becomes an exact copy of another world of the same game. */
   copy(from: World): void {
-    if (this.capacity !== from.capacity) this.resize(from.capacity);
-    const { array } = this.ids;
+    const mine = this.ids.array;
     const theirs = from.ids.array;
     const changed: number[] = [];
-    for (let slot = 0; slot < this.capacity; slot += 1) {
-      if (array[slot] === theirs[slot]) continue;
+    // One of them may have more slots than the other, and what is beyond it is empty.
+    const most = Math.max(this.capacity, from.capacity);
+    for (let slot = 0; slot < most; slot += 1) {
+      const id = mine[slot] ?? 0;
+      if (id === (theirs[slot] ?? 0)) continue;
       changed.push(slot);
-      if (array[slot] === 0) continue;
-      this.slots.delete(array[slot]);
+      if (id === 0) continue;
+      this.slots.delete(id);
       for (const store of this.stores) if (store.has) store.release(slot);
     }
+    if (this.capacity !== from.capacity) this.resize(from.capacity);
     for (const slot of changed)
-      if (theirs[slot] !== 0) this.slots.set(theirs[slot], slot);
+      if (theirs[slot]) this.slots.set(theirs[slot], slot);
     this.bytes.set(from.bytes);
     this.counters.set(from.counters);
     this.tick = from.tick;
+    this.revision = from.revision;
     this.players = from.players;
     this.count = from.count;
     if (this.leaving.size > 0) this.leaving.clear();
@@ -669,7 +680,7 @@ export class World implements RuleWorld {
           hash.text(JSON.stringify(field.plain[slot]));
       }
     };
-    hash.add(this.tick).text(JSON.stringify(this.players));
+    hash.add(this.tick).add(this.revision).text(JSON.stringify(this.players));
     for (const made of this.counters) hash.add(made);
     for (const store of this.stores) if (!store.has) addRow(store, 0);
     for (const slot of this.living()) {

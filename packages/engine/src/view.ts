@@ -58,6 +58,11 @@ export class PastWorlds {
     return this.worlds.find((world) => world.tick === tick) ?? null;
   }
 
+  /** The very snapshot a revision names, unless something was changed since at the same step. */
+  atRevision(revision: number): World | null {
+    return this.worlds.find((world) => world.revision === revision) ?? null;
+  }
+
   /** The worlds kept from a step on, oldest first. */
   since(tick: number): readonly World[] {
     return this.worlds.filter((world) => world.tick >= tick);
@@ -75,7 +80,9 @@ export class PastWorlds {
     this.add(copy);
   }
 
+  /** Each step is there once: what was changed while the match stood takes its place. */
   add(world: World): void {
+    if (this.newest?.tick === world.tick) this.spare.push(this.worlds.pop()!);
     this.worlds.push(world);
     if (this.worlds.length > KEPT_SNAPSHOTS)
       this.spare.push(this.worlds.shift()!);

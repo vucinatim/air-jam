@@ -15,10 +15,11 @@ import type { Sight } from "./view";
 import type { Player, World } from "./world";
 
 /** Goes up when an older recording can no longer be replayed. */
-const VERSION = 2;
+const VERSION = 3;
 
 interface RecordedStep {
-  readonly tick: number;
+  /** See `World.revision`: what is done while the match stands has a place of its own. */
+  readonly revision: number;
   readonly players?: readonly Player[];
   /** Controls that differ from the step before; null when a player's are at rest again. */
   readonly controls?: Readonly<Record<PlayerId, StepControls | null>>;
@@ -39,8 +40,8 @@ export interface Recording {
   readonly secret: string;
   /** The saved match the steps begin from, in base64; null from the very start. */
   readonly start: string | null;
-  /** The last step taken, counting one that broke the match. */
-  readonly ticks: number;
+  /** The last revision, counting a step that broke the match. */
+  readonly revisions: number;
   /** The hash of the world the recording ended with. */
   readonly hash: number;
   /** A sum over every step of what it answered and reported. */
@@ -68,7 +69,7 @@ export class Recorder {
     { start: null, from: 0, outcome: 0, steps: [] },
   ];
   private readonly held = new Map<PlayerId, StepControls>();
-  private ticks = 0;
+  private revisions = 0;
 
   constructor(
     private readonly game: Game,
@@ -76,11 +77,11 @@ export class Recorder {
   ) {}
 
   /** Whether the stretch being filled is as long as the recording has to reach back. */
-  isFull(tick: number): boolean {
+  isFull(revision: number): boolean {
     const { recordSteps } = this.options;
     return (
       recordSteps !== undefined &&
-      tick - this.stretches.at(-1)!.from >= recordSteps
+      revision - this.stretches.at(-1)!.from >= recordSteps
     );
   }
 
@@ -88,7 +89,7 @@ export class Recorder {
   startFrom(start: Uint8Array, from: number): void {
     const last = this.stretches.at(-1)!;
     this.stretches = [
-      ...(last.from < this.ticks ? [last] : []),
+      ...(last.from < this.revisions ? [last] : []),
       { start, from, outcome: 0, steps: [] },
     ];
     this.held.clear();
@@ -98,7 +99,7 @@ export class Recorder {
   note({ happenings, answers, faults }: StepResult): void {
     if (happenings.length + answers.length + faults.length === 0) return;
     const text = JSON.stringify([
-      this.ticks,
+      this.revisions,
       happenings.map(({ event, values, to }) => [event.name, values, to]),
       answers,
       faults.map(({ message }) => message),
@@ -108,10 +109,10 @@ export class Recorder {
   }
 
   record(
-    tick: number,
+    revision: number,
     { players, controls, seen, own, commands, still }: StepArrivals,
   ): void {
-    this.ticks = tick;
+    this.revisions = revision;
     const changed: Record<PlayerId, StepControls | null> = {};
     for (const [player, values] of controls ?? []) {
       const before = this.held.get(player);
@@ -126,7 +127,7 @@ export class Recorder {
         this.held.delete(player);
       }
     const step = {
-      tick,
+      revision,
       ...(players && { players }),
       ...(Object.keys(changed).length > 0 && { controls: changed }),
       ...(seen?.size && {
@@ -150,7 +151,7 @@ export class Recorder {
       seed: this.options.seed,
       secret: this.options.secret,
       start: start && toBase64(start),
-      ticks: this.ticks,
+      revisions: this.revisions,
       hash: world.hash(),
       outcome: this.stretches.reduce(
         (sum, { outcome }) => (sum + outcome) >>> 0,
@@ -186,9 +187,15 @@ export const replay = (game: Game, recording: Recording): Match => {
       : Match.resume(game, fromBase64(start));
   const controls = new Map<PlayerId, StepControls>();
   let next = 0;
-  for (let tick = match.world.tick + 1; tick <= recording.ticks; tick += 1) {
+  for (
+    let revision = match.world.revision + 1;
+    revision <= recording.revisions;
+    revision += 1
+  ) {
     const recorded =
-      recording.steps[next]?.tick === tick ? recording.steps[next] : null;
+      recording.steps[next]?.revision === revision
+        ? recording.steps[next]
+        : null;
     if (recorded) next += 1;
     for (const [player, values] of Object.entries(recorded?.controls ?? {}))
       if (values) controls.set(Number(player), values);

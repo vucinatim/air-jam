@@ -205,7 +205,7 @@ describe("a recording that keeps only the latest steps", () => {
     steps(match, 100, { controls: new Map([[1, right]]) });
     const recording = match.recording();
     expect(recording.start).not.toBeNull();
-    expect(recording.steps[0].tick).toBeGreaterThan(40);
+    expect(recording.steps[0].revision).toBeGreaterThan(40);
     expect(replay(arena.arena, recording).world.toJSON()).toEqual(
       match.world.toJSON(),
     );

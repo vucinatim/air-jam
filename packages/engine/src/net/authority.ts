@@ -10,7 +10,7 @@ import {
   type SentCommand,
 } from "../match";
 import { GOES_ON_AFTER_MS, type Standing } from "../play";
-import type { GameFault, Happening } from "../step";
+import type { GameFault } from "../step";
 import { paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
 import { ByteReader, ByteWriter } from "./bytes";
@@ -25,6 +25,7 @@ import {
   writeBroken,
   writeSnapshotHeader,
   type ClientMessage,
+  type RevisedHappening,
   type StampedControls,
 } from "./messages";
 import { Punctuality, type Late } from "./punctuality";
@@ -141,7 +142,7 @@ export class Authority {
   private readonly seats = new Map<PlayerId, Seat>();
   private readonly atRest: StepControls;
   private readonly writer = new ByteWriter();
-  private readonly happenings: Happening[] = [];
+  private readonly happenings: RevisedHappening[] = [];
   /** The player whose own machine this runs on, when it is one's. */
   decidedBy: PlayerId | null = null;
   private seatsChanged = false;
@@ -448,7 +449,7 @@ export class Authority {
     // It could not follow, so it is told everything from the start.
     if (message.confirmed === 0 && seat.confirmed > 0)
       seat.told = seat.confirmed = 0;
-    if (message.confirmed <= done) {
+    if (message.confirmed <= this.match.world.revision) {
       seat.confirmed = Math.max(seat.confirmed, message.confirmed);
       seat.flight.arrived(message.confirmed, now);
     }
@@ -583,13 +584,16 @@ export class Authority {
       seat.answers.push({ number, answer });
       seat.commandsDone = number;
     });
-    this.happenings.push(...result.happenings);
+    const { revision } = this.match.world;
+    this.happenings.push(
+      ...result.happenings.map((happening) => ({ ...happening, revision })),
+    );
   }
 
   private sendSnapshots(): void {
     const { world, past, options } = this.match;
-    const oldest = (past.oldest?.tick ?? 0) - 1;
-    while (this.happenings.length > 0 && this.happenings[0].tick <= oldest)
+    const oldest = (past.oldest?.revision ?? 0) - 1;
+    while (this.happenings.length > 0 && this.happenings[0].revision <= oldest)
       this.happenings.shift();
     for (const [id, seat] of this.seats) {
       if (!seat.link || seat.heardAt === null || seat.link.congested())
@@ -598,7 +602,7 @@ export class Authority {
       const waited =
         seat.flight.waitedMs(this.now) - (seat.flight.quickestMs ?? 0);
       const pace = paceOf(world) * easeOff(Math.max(seat.lateMs, waited));
-      if (!this.stands && seat.told > 0 && world.tick - seat.told < pace)
+      if (!this.stands && seat.told > 0 && world.revision - seat.told < pace)
         continue;
       const { ordered } = seat.link;
       // One picture is enough to answer. A page of another version could not
@@ -608,29 +612,30 @@ export class Authority {
       // snapshot is then a whole one.
       if (
         !ordered &&
-        world.tick - seat.confirmed > UNHEARD_STEPS &&
-        world.tick - seat.told < UNHEARD_EVERY_STEPS
+        world.revision - seat.confirmed > UNHEARD_STEPS &&
+        world.revision - seat.told < UNHEARD_EVERY_STEPS
       )
         continue;
       const knowledge = knowledgeOf(world, id);
       const basis = ordered ? seat.told : seat.confirmed;
-      for (const tick of seat.known.keys())
-        if (tick <= oldest || tick < Math.min(basis, seat.confirmed))
-          seat.known.delete(tick);
-      const beforeWorld = past.at(basis);
+      for (const revision of seat.known.keys())
+        if (revision <= oldest || revision < Math.min(basis, seat.confirmed))
+          seat.known.delete(revision);
+      const beforeWorld = past.atRevision(basis);
       const beforeKnowledge = seat.known.get(basis);
       const before =
         beforeWorld && beforeKnowledge
           ? { world: beforeWorld, knowledge: beforeKnowledge }
           : null;
       const baseline = before ? basis : 0;
-      seat.known.set(world.tick, knowledge);
-      seat.told = world.tick;
+      seat.known.set(world.revision, knowledge);
+      seat.told = world.revision;
       seat.toldAt = this.now;
-      seat.flight.sends(world.tick, this.now);
+      seat.flight.sends(world.revision, this.now);
       const writer = this.writer.start();
       writeSnapshotHeader(writer, this.game, {
         tick: world.tick,
+        revision: world.revision,
         baseline,
         you: id,
         decidedBy: this.decidedBy,
@@ -653,8 +658,8 @@ export class Authority {
         // it could not read as far as being told so.
         happenings: seat.follows
           ? this.happenings.filter(
-              ({ tick, to }) =>
-                tick > baseline && (to === null || to.includes(id)),
+              ({ revision, to }) =>
+                revision > baseline && (to === null || to.includes(id)),
             )
           : [],
       });

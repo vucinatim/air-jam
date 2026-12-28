@@ -403,19 +403,22 @@ export class Client implements NetworkSession {
     const { header, reader } = message;
     if (header.baseline === 0) this.seed = header.seed;
     if (this.header && header.run !== this.header.run) this.startOver();
-    const newest = this.past.newest?.tick ?? 0;
-    if (header.tick === newest && header.standing && this.header) {
+    const newest = this.past.newest?.revision ?? 0;
+    if (header.revision === newest && header.standing && this.header) {
       this.hearStanding(header, now);
       return;
     }
-    if (header.tick <= newest) return;
-    const baseline = header.baseline ? this.past.at(header.baseline) : null;
+    if (header.revision <= newest) return;
+    const baseline = header.baseline
+      ? this.past.atRevision(header.baseline)
+      : null;
     this.lostTrack = header.baseline !== 0 && !baseline;
     if (this.lostTrack) return;
 
     const world = this.past.blank();
     world.copy(baseline ?? new World(this.game));
     world.tick = header.tick;
+    world.revision = header.revision;
     readSnapshot(reader, world, this.game);
     world.setCounter(header.you, header.made);
     if (this.tick > 0 && !this.hasNews) {
@@ -451,10 +454,12 @@ export class Client implements NetworkSession {
     else
       this.upcoming.push(
         ...recognize(
-          header.happenings.filter(({ tick }) => tick > this.happeningsThrough),
+          header.happenings.filter(
+            ({ revision }) => revision > this.happeningsThrough,
+          ),
         ),
       );
-    this.happeningsThrough = header.tick;
+    this.happeningsThrough = header.revision;
     if (this.away && this.link && now - this.lastSentAt >= AWAY_ANSWERS_MS)
       this.say(this.link, now);
   }
@@ -515,7 +520,7 @@ export class Client implements NetworkSession {
       this.lead = own - serverNow;
 
       if (this.tick === 0) {
-        this.compared = newest.tick;
+        this.compared = newest.revision;
         this.tick = Math.max(newest.tick, Math.floor(own));
         this.guessAgain(newest);
       } else {
@@ -847,8 +852,8 @@ export class Client implements NetworkSession {
 
   /** Holds the guesses against a new snapshot, and guesses again where they differ. */
   private takeNews(newest: World): void {
-    if (newest.tick === this.compared) return;
-    this.compared = newest.tick;
+    if (newest.revision === this.compared) return;
+    this.compared = newest.revision;
     for (const [id, gone] of this.guessedGone) {
       if (gone.tick > newest.tick) continue;
       if (newest.slotOf(id) !== undefined) this.guessedGone.delete(id);
@@ -1128,7 +1133,7 @@ export class Client implements NetworkSession {
       slow: this.report.slow && !this.away,
       ready: this.isReady,
       paused: this.isPaused,
-      confirmed: this.lostTrack ? 0 : (this.past.newest?.tick ?? 0),
+      confirmed: this.lostTrack ? 0 : (this.past.newest?.revision ?? 0),
       steps,
       commands,
       answered,

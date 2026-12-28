@@ -36,7 +36,7 @@ export const knowledgeOf = (world: World, player: PlayerId): Knowledge => {
     isOpen(store) ? [] : [{ store, index }],
   );
   for (const slot of world.living()) {
-    if (others.length === 0) {
+    if (!game.sight && others.length === 0) {
       entities[slot] = 1;
       continue;
     }
