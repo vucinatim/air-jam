@@ -367,29 +367,29 @@ describe("playing on one machine", () => {
 });
 
 describe("a clock that slows", () => {
-  const Lull = facts("lull", { from: float(), until: float() });
-  const Bell = component("bell", {
-    rung: stopwatch({ slows: true }),
-    struck: stopwatch(),
+  const Breeze = facts("breeze", { from: float(), until: float() });
+  const Leaf = component("leaf", {
+    fell: stopwatch({ slows: true }),
+    grew: stopwatch(),
   });
-  const BellBody = prefab("bell", [Bell]);
+  const LeafBody = prefab("leaf", [Leaf]);
   /** Between two steps it runs at a quarter of its speed. */
   const game = defineGame({
-    name: "lull",
+    name: "breeze",
     input: arena.arena.input,
-    world: [Lull, Bell],
-    prefabs: [BellBody],
+    world: [Breeze, Leaf],
+    prefabs: [LeafBody],
     slowed: (world, moment) => {
-      const { from, until } = world.facts(Lull);
+      const { from, until } = world.facts(Breeze);
       return Math.max(0, Math.min(moment, until) - from) * 0.75;
     },
     systems: [
       rule("ring", ({ world, tick }) => {
         if (tick === 1) {
-          Object.assign(world.facts(Lull), { from: 11, until: 51 });
-          world.spawn(BellBody, { bell: { rung: 0, struck: 0 } });
+          Object.assign(world.facts(Breeze), { from: 11, until: 51 });
+          world.spawn(LeafBody, { leaf: { fell: 0, grew: 0 } });
         }
-        if (tick === 31) world.spawn(BellBody, { bell: { rung: 2 / 60 } });
+        if (tick === 31) world.spawn(LeafBody, { leaf: { fell: 2 / 60 } });
       }),
     ],
   });
@@ -397,16 +397,16 @@ describe("a clock that slows", () => {
   it("is read slower while it lasts, smoothly and without being written", () => {
     const match = new Match(game, options);
     steps(match, 31);
-    const [first, second] = match.world.each(Bell);
-    expect(first.bell.struck * 60).toBeCloseTo(30);
-    expect(first.bell.rung * 60).toBeCloseTo(15);
-    expect(second.bell.rung * 60).toBeCloseTo(2, 0);
+    const [first, second] = match.world.each(Leaf);
+    expect(first.leaf.grew * 60).toBeCloseTo(30);
+    expect(first.leaf.fell * 60).toBeCloseTo(15);
+    expect(second.leaf.fell * 60).toBeCloseTo(2, 0);
 
     const between = match.past.blank();
     match.past.show(between, 30.5);
-    expect(between.each(Bell)[0].bell.rung * 60).toBeCloseTo(14.875);
+    expect(between.each(Leaf)[0].leaf.fell * 60).toBeCloseTo(14.875);
 
     steps(match, 30);
-    expect(first.bell.rung * 60).toBeCloseTo(30);
+    expect(first.leaf.fell * 60).toBeCloseTo(30);
   });
 });

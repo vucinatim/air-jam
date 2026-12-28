@@ -40,7 +40,7 @@ const Beast = component("beast", {
 const Thing = component("thing", {
   position: position3(),
   worth: int(1),
-  kind: oneOf("gold", "relic", "gun"),
+  kind: oneOf("stone", "stick", "leaf"),
   since: stopwatch(),
 });
 const HeroBody = prefab("hero", [Body, Hero]);

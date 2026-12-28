@@ -115,7 +115,7 @@ second late, each at the time and with the sight it had for them. So a bad line 
 moves a player's own view, not even one that stalls all the time, which is what a game
 seen through their own eyes needs. `seen` is then exactly the picture they had, made from
 the same two snapshots, even where it went on by itself: a shot lands where they saw
-it land, and bumping into a monster comes out the same on both sides. Their steps are sent early enough for the worst
+it land, and bumping into a creature comes out the same on both sides. Their steps are sent early enough for the worst
 of the last seconds, so the others see them walk evenly too, and only on a line that
 stalls beyond all measure stop and catch up. Everything else is shown later than between
 rivals, for an even walk, since nobody loses by it. Between rivals it would be a way to cheat.
@@ -166,7 +166,7 @@ works it out by the game's own systems, it also keeps to its walls when nothing
 new comes. This needs to know where entities are, which is what `position2` and
 `position3` say. An entity without one joins the player's moment when their
 systems change it.
-What only rules move, such as monsters, cannot be worked out on a page. It stands
+What only rules move, such as creatures, cannot be worked out on a page. It stands
 with the others however near it is, and costs the page nothing but the drawing.
 At most 16 things are shown apart from the others' moment at once, those the player
 could reach soonest.
