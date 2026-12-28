@@ -235,6 +235,11 @@ export class Person {
     else this.socket!.send(bytes);
   }
 
+  /** Loses the line, and comes back like any page. */
+  drop(): void {
+    this.socket?.terminate();
+  }
+
   leave(): void {
     this.isGone = true;
     this.socket?.close();
@@ -262,6 +267,10 @@ export class Person {
     };
   }
 }
+
+/** Every second another one loses the line. */
+export const comeAndGo = (second: number, all: Person[]): void =>
+  all[second % all.length].drop();
 
 /** Fills rooms and keeps everybody moving. `during` is told every second which second it is. */
 export const gather = async (

@@ -27,14 +27,15 @@ const lay = () => {
       },
       now,
     );
-    const greet = () =>
-      guest.receive(JSON.stringify({ seat: name.padEnd(22, "-"), name }), now);
+    const seat = name.padEnd(22, "-");
+    const greet = (before?: string) =>
+      guest.receive(JSON.stringify({ seat, before, name }), now);
     client.connect({
       ordered: true,
       congested: () => false,
       send: (bytes) => guest.receive(bytes, now),
     });
-    return { client, closed, guest, greet };
+    return { client, closed, guest, seat, greet };
   };
   const play = (seconds: number, clients: readonly Client[]) => {
     for (let frame = 0; frame < seconds * 60; frame += 1) {
@@ -79,4 +80,24 @@ describe("somebody who doesn't behave", () => {
       crowd.filter(({ closed }) => closed.length === 0).length,
     ).toBeLessThan(65);
   });
+});
+
+it("gives whoever closed their page their seat again in a new one, but nobody who still sits there", () => {
+  const { come, play, now } = lay();
+  const ana = come("Ana");
+  const bor = come("Borut");
+  ana.greet();
+  bor.greet();
+  play(1, [ana.client, bor.client]);
+  const second = come("Second tab");
+  second.greet(ana.seat);
+  play(1, [ana.client, bor.client, second.client]);
+  expect(ana.closed).toEqual([]);
+  expect(second.client.me).not.toBe(ana.client.me);
+
+  bor.guest.closed(now());
+  const back = come("Borut again");
+  back.greet(bor.seat);
+  play(1, [ana.client, back.client]);
+  expect(back.client.me).toBe(bor.client.me);
 });

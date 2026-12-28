@@ -5,6 +5,8 @@ export const helloSchema = z
   .object({
     /** A secret of this page's own; whoever has it has the seat. */
     seat: z.string().min(22).max(100),
+    /** The key this browser's last page here had: its seat is theirs again if nobody sits there now. */
+    before: z.string().min(22).max(100).optional(),
     name: z.string().trim().min(1).max(40),
   })
   .strict();

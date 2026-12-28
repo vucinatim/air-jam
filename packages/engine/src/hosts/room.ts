@@ -24,6 +24,20 @@ const keptByTab = (place: string): string => {
   return made;
 };
 
+/**
+ * This tab's key to its seat, and the one the last tab of this browser had
+ * there. A tab that was closed is opened anew from the link, and its player
+ * should not find a stranger's place, or none.
+ */
+const seatOf = (code: string): Pick<Place, "seat" | "before"> => {
+  const place = `air-jam-seat-${code}`;
+  const isKnown = sessionStorage.getItem(place) !== null;
+  const before = isKnown ? null : localStorage.getItem(place);
+  const seat = keptByTab(place);
+  localStorage.setItem(place, seat);
+  return { seat, ...(before && { before }) };
+};
+
 const turnsSchema = z.array(z.string());
 
 const decidedByTab = (code: string): DecidedHere => {
@@ -93,7 +107,7 @@ export const roomInAddress = (parameter = "room"): Room => {
   const { code, invitation } = codeInAddress(parameter);
   return {
     invitation,
-    seat: keptByTab(`air-jam-seat-${code}`),
+    ...seatOf(code),
     reach: overWebSocket(urlOf("match", code, location.href)),
   };
 };
@@ -116,7 +130,7 @@ export const directRoomInAddress = (
   const kept = decidedByTab(code);
   return {
     invitation,
-    seat: keptByTab(`air-jam-seat-${code}`),
+    ...seatOf(code),
     reach:
       isNew || kept.turns.length > 0
         ? decideHere(startWorker(), { url, fair, kept })

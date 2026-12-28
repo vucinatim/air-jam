@@ -23,6 +23,8 @@ export interface Place {
    * this one place: another player's computer may be what reads it.
    */
   readonly seat: string;
+  /** The secret of the page before this one, whose player may have closed it and come back. */
+  readonly before?: string;
 }
 
 export interface OnlineSession extends Session {
@@ -41,7 +43,7 @@ export const newSeatKey = newKey;
  */
 export const joinMatch = (
   game: Game,
-  { reach, seat }: Place,
+  { reach, seat, before }: Place,
   { name }: { name: string },
 ): OnlineSession => {
   const [page] = crypto.getRandomValues(new Uint32Array(1));
@@ -83,7 +85,7 @@ export const joinMatch = (
     ).then((opened) => {
       if (client.hasEnded) return opened.close();
       line = opened;
-      opened.send(JSON.stringify({ seat, name } satisfies Hello));
+      opened.send(JSON.stringify({ seat, before, name } satisfies Hello));
       client.connect(opened);
       noticeLooks();
     }, comeAgain);

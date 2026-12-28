@@ -181,8 +181,9 @@ export class MatchTable {
 
   private greet(guest: Guest, text: string): void {
     if (guest.connection) throw new Error("One greeting is enough.");
-    const { seat, name } = helloSchema.parse(JSON.parse(text));
-    const player = this.seats.get(seat) ?? this.newSeat();
+    const { seat, before, name } = helloSchema.parse(JSON.parse(text));
+    const player =
+      this.seats.get(seat) ?? this.leftSeat(before) ?? this.newSeat();
     if (player === null) {
       const why = "Every seat is taken.";
       this.showOut(guest, guest.heardAt, closeCodes.full, why);
@@ -225,6 +226,14 @@ export class MatchTable {
     const [first] = waiting;
     if (waiting.length >= MOST_AT_THE_DOOR)
       this.showOut(first, first.heardAt, closeCodes.silent, "Too many wait.");
+  }
+
+  /** The seat somebody left by closing their page, for when they come back with another. */
+  private leftSeat(before: string | undefined): PlayerId | undefined {
+    const player = before === undefined ? undefined : this.seats.get(before);
+    if (player === undefined || !this.lostAt.has(player)) return undefined;
+    this.seats.delete(before!);
+    return player;
   }
 
   private newSeat(): PlayerId | null {

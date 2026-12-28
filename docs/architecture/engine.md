@@ -205,7 +205,9 @@ the room's code, which is too long to be guessed.
 
 **The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the seat,
 so a lost connection or a reloaded page comes back to the same place, and a new tab
-gets another. It is good for this one room only, because another player's computer
+gets another. Somebody who closed their tab and opens the link again finds their place too:
+the browser remembers the key its last tab had in this room, and that seat is theirs if
+nobody sits there now. A key is good for this one room only, because another player's computer
 may be what decides the match and reads it. A page connects again by itself and
 shows the last picture meanwhile. A page whose player turned to another tab draws
 nothing, but it goes on answering what it hears and keeps its seat. A seat waits a
