@@ -19,6 +19,7 @@ import {
   stopwatch,
   system,
 } from "../src/index";
+import { languageOf, readAuthorityMessage } from "../src/net/messages";
 import { playLocally } from "../src/play";
 import { networkProfiles, pretendMatch, type Bot } from "../src/testing";
 
@@ -219,6 +220,45 @@ describe("friends who are awaited", () => {
     expect(tick() - stood).toBeGreaterThan(90);
     expect(one.report.movedByCorrections).toBe(movedByCorrections);
     replay(together, match.authority.match.recording());
+  });
+
+  it("tells each page once of what is done in a pause, also one that was away", () => {
+    for (const network of [networkProfiles.good, networkProfiles.badPackets]) {
+      const match = pretendMatch(together, {
+        bots: [runner(), runner()],
+        network,
+        seed: 4,
+      });
+      const [one, two] = [match.clients.get(1)!, match.clients.get(2)!];
+      match.play(2);
+      one.pause(true);
+      two.pause(true);
+      match.play(1);
+      const told: number[] = [];
+      const receive = one.receive.bind(one);
+      one.receive = (bytes, now) => {
+        const read = readAuthorityMessage(
+          bytes,
+          together,
+          languageOf(together),
+        );
+        if (read.type === "snapshot") told.push(read.header.happenings.length);
+        receive(bytes, now);
+      };
+      const heard: Record<"one" | "two", number[]> = { one: [], two: [] };
+      one.on(Renamed, ({ to }) => heard.one.push(to));
+      two.on(Renamed, ({ to }) => heard.two.push(to));
+      const all = Array.from({ length: 20 }, (_, index) => index);
+      for (const yaw of all) {
+        if (yaw === 8) match.disconnect(2);
+        if (yaw === 12) match.reconnect(2);
+        void one.send(rename, { yaw });
+        match.play(0.5);
+      }
+      match.play(2);
+      expect(heard).toEqual({ one: all, two: all });
+      expect(Math.max(...told)).toBeLessThan(3);
+    }
   });
 
   it("begins at its first step, however long somebody pauses before it", () => {

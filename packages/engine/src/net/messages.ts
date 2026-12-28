@@ -49,7 +49,7 @@ export interface ClientMessage {
 }
 
 /** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
-const WIRE_VERSION = 5;
+const WIRE_VERSION = 6;
 
 /** What a page and a match must agree on to understand each other: the game's data, and these messages. */
 export const languageOf = (game: Game): number =>
@@ -264,7 +264,7 @@ export interface SnapshotHeader {
   readonly made: number;
   /** Answers the client has not yet said it has. */
   readonly answers: readonly { number: number; answer: Answer }[];
-  /** What happened since the baseline. */
+  /** What happened since the page last had news of it, whatever the baseline is. */
   readonly happenings: readonly RevisedHappening[];
 }
 
@@ -289,7 +289,6 @@ export const writeSnapshotHeader = (
 ): void => {
   writer.u8(SNAPSHOT_MESSAGE);
   writer.u32(header.tick);
-  writer.count(header.revision - header.tick);
   writer.u32(header.baseline);
   writer.u8(header.you);
   writer.u32(header.run);
@@ -297,6 +296,8 @@ export const writeSnapshotHeader = (
     writer.u32(header.seed);
     writer.u32(header.language);
   }
+  // Up to here every version writes the same, or none could tell another from itself.
+  writer.count(header.revision - header.tick);
   writer.u32(header.echo);
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
   writer.u32(header.stepsReceived);
@@ -353,12 +354,12 @@ export const readAuthorityMessage = (
   if (kind !== SNAPSHOT_MESSAGE)
     throw new RangeError("Not an authority's message.");
   const tick = reader.u32();
-  const revision = tick + reader.count();
   const baseline = reader.u32();
   const you = reader.u8();
   const run = reader.u32();
   const seed = baseline === 0 ? reader.u32() : 0;
   if (baseline === 0 && reader.u32() !== language) return { type: "outdated" };
+  const revision = tick + reader.count();
   const start = {
     tick,
     revision,

@@ -11,7 +11,7 @@ import {
 } from "../match";
 import { GOES_ON_AFTER_MS, type Standing } from "../play";
 import type { GameFault } from "../step";
-import { paceOf, type Sight } from "../view";
+import { KEPT_SNAPSHOTS, paceOf, type Sight } from "../view";
 import type { Knowledge, Player } from "../world";
 import { ByteReader, ByteWriter } from "./bytes";
 import { easeOff, Flight } from "./clock";
@@ -72,6 +72,10 @@ class Seat {
   stepsTaken = 0;
   slack: number | null = null;
   confirmed = 0;
+  /** The page has all events up to this revision, on whichever connection they came. */
+  heard = 0;
+  /** Those sent on this connection, which are as good as heard where nothing is lost. */
+  toldEvents = 0;
   echo = 0;
   heardAt: number | null = null;
   /** The newest command taken in, and the newest whose effect is in the match. */
@@ -258,7 +262,7 @@ export class Authority {
     seat.player = { ...seat.player, name, connected: true };
     seat.link = link;
     seat.heardAt = null;
-    seat.told = 0;
+    seat.told = seat.toldEvents = 0;
     seat.flight = new Flight();
     seat.lateMs = 0;
     this.seatsChanged = true;
@@ -422,7 +426,7 @@ export class Authority {
     if (seat.page !== message.page) {
       // A page that has nothing yet, and counts its commands from the start.
       seat.page = message.page;
-      seat.confirmed = 0;
+      seat.confirmed = seat.heard = 0;
       seat.waiting.clear();
       seat.stepsReceived = seat.stepsTaken = 0;
       seat.commandsSeen = seat.commandsDone = 0;
@@ -448,9 +452,10 @@ export class Authority {
     seat.lateMs = message.lateMs;
     // It could not follow, so it is told everything from the start.
     if (message.confirmed === 0 && seat.confirmed > 0)
-      seat.told = seat.confirmed = 0;
+      seat.told = seat.toldEvents = seat.confirmed = 0;
     if (message.confirmed <= this.match.world.revision) {
       seat.confirmed = Math.max(seat.confirmed, message.confirmed);
+      seat.heard = Math.max(seat.heard, message.confirmed);
       seat.flight.arrived(message.confirmed, now);
     }
     for (const step of message.steps) {
@@ -593,7 +598,9 @@ export class Authority {
   private sendSnapshots(): void {
     const { world, past, options } = this.match;
     const oldest = (past.oldest?.revision ?? 0) - 1;
-    while (this.happenings.length > 0 && this.happenings[0].revision <= oldest)
+    // While the match stands no snapshot gets old, but what happened does.
+    const forgets = world.revision - KEPT_SNAPSHOTS * paceOf(world);
+    while (this.happenings.length > 0 && this.happenings[0].revision <= forgets)
       this.happenings.shift();
     for (const [id, seat] of this.seats) {
       if (!seat.link || seat.heardAt === null || seat.link.congested())
@@ -628,8 +635,9 @@ export class Authority {
           ? { world: beforeWorld, knowledge: beforeKnowledge }
           : null;
       const baseline = before ? basis : 0;
+      const heard = Math.max(seat.heard, ordered ? seat.toldEvents : 0);
       seat.known.set(world.revision, knowledge);
-      seat.told = world.revision;
+      seat.told = seat.toldEvents = world.revision;
       seat.toldAt = this.now;
       seat.flight.sends(world.revision, this.now);
       const writer = this.writer.start();
@@ -659,7 +667,7 @@ export class Authority {
         happenings: seat.follows
           ? this.happenings.filter(
               ({ revision, to }) =>
-                revision > baseline && (to === null || to.includes(id)),
+                revision > heard && (to === null || to.includes(id)),
             )
           : [],
       });
