@@ -2,6 +2,7 @@ import type { PlayerId } from "../fields";
 import type { Game } from "../game";
 import { Match } from "../match";
 import { Authority, type Connection, type Watcher } from "../net/authority";
+import { MAX_CLIENT_MESSAGE_BYTES } from "../net/messages";
 import { fromBase64, OtherVersion, toBase64 } from "../saved";
 import { Allowance } from "./allowance";
 import { closeCodes, helloSchema, type Hello } from "./hello";
@@ -71,6 +72,7 @@ interface Guest {
 interface SavedTable {
   authority: string;
   seats: [key: string, player: PlayerId][];
+  formerly?: [key: string, player: PlayerId][];
 }
 
 /**
@@ -82,6 +84,12 @@ export class MatchTable {
   readonly authority: Authority;
   readonly keepSeatMs: number;
   private readonly seats = new Map<string, PlayerId>();
+  /**
+   * The key each seat had before its player came back with another. It leads
+   * back there and no more: their browser may never have heard that the new
+   * one counts, and a forgotten old page must not push them out.
+   */
+  private readonly formerly = new Map<string, PlayerId>();
   /** When each player without a connection was lost. */
   private readonly lostAt = new Map<PlayerId, number>();
   private readonly guests = new Set<Guest>();
@@ -126,6 +134,9 @@ export class MatchTable {
       this.seats.set(key, player);
       this.wait(player, now);
     }
+    for (const [key, player] of before?.formerly ?? [])
+      if ([...this.seats.values()].includes(player))
+        this.formerly.set(key, player);
   }
 
   /** Whether nobody is there, not even someone still at the door. */
@@ -174,6 +185,8 @@ export class MatchTable {
     guest.heardAt = now;
     try {
       if (!guest.allowance.take(now)) throw new Error("Too many messages.");
+      if (message.length > MAX_CLIENT_MESSAGE_BYTES)
+        throw new Error("That is too much at once.");
       if (typeof message === "string") this.greet(guest, message);
       else if (guest.connection) guest.connection.receive(message, now);
       else if (guest.hello) guest.hello.then = message;
@@ -198,6 +211,7 @@ export class MatchTable {
     return JSON.stringify({
       authority: toBase64(this.authority.save()),
       seats: [...this.seats],
+      formerly: [...this.formerly],
     } satisfies SavedTable);
   }
 
@@ -275,17 +289,28 @@ export class MatchTable {
 
   /** Whoever is connected to the seat a key belongs to. */
   private sitterOf(key: string | undefined): Guest | undefined {
-    const player = key === undefined ? undefined : this.seats.get(key);
+    const player = this.ownerOf(key);
     if (player === undefined) return undefined;
     return [...this.guests].find((guest) => guest.player === player);
   }
 
   /** The seat somebody left by closing their page, for when they come back with another. */
   private leftSeat(before: string | undefined): PlayerId | undefined {
-    const player = before === undefined ? undefined : this.seats.get(before);
+    const player = this.ownerOf(before);
     if (player === undefined || !this.lostAt.has(player)) return undefined;
-    this.seats.delete(before!);
+    this.forgetKeys(player);
+    this.formerly.set(before!, player);
     return player;
+  }
+
+  private ownerOf(before: string | undefined): PlayerId | undefined {
+    if (before === undefined) return undefined;
+    return this.seats.get(before) ?? this.formerly.get(before);
+  }
+
+  private forgetKeys(player: PlayerId): void {
+    for (const keys of [this.seats, this.formerly])
+      for (const [key, owner] of keys) if (owner === player) keys.delete(key);
   }
 
   private newSeat(): PlayerId | null {
@@ -301,8 +326,7 @@ export class MatchTable {
   }
 
   private free(player: PlayerId): void {
-    for (const [key, seated] of this.seats)
-      if (seated === player) this.seats.delete(key);
+    this.forgetKeys(player);
     this.seatsChanged = true;
     this.lostAt.delete(player);
     this.authority.leave(player);

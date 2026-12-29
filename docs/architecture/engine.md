@@ -212,7 +212,8 @@ gets another. Somebody who closed their tab and opens the link again finds their
 the browser remembers the key with which it last had a seat in this room, and a tab that
 was turned away changes nothing about it. If the old page still seems to be there, the new
 one waits up to three seconds: once the old one says goodbye or falls silent, the seat is
-theirs, and if somebody still plays there it stays with them. A key is good for this one room only, because another player's computer
+theirs, and if somebody still plays there it stays with them. The key from before goes on leading back to it, for the browser
+may have missed that the new one counts, but nobody takes a seat from whoever sits there with it. A key is good for this one room only, because another player's computer
 may be what decides the match and reads it. A page connects again by itself and
 shows the last picture meanwhile. A page whose player turned to another tab draws
 nothing, but it goes on answering what it hears and keeps its seat. A seat waits a

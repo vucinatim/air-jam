@@ -107,6 +107,27 @@ describe("whoever closed their page and opens the link again", () => {
     expect(back.client.me).toBe(bor.client.me);
   });
 
+  it("has it back also when the new page's line breaks before it heard that it sits", () => {
+    const { come, play, now, ana, bor } = full();
+    const cut = come("Cut off");
+    cut.greet(bor.seat);
+    bor.guest.closed(now());
+    // The seat is theirs at the table, and nothing of that reaches the browser.
+    play(1 / 60, [ana.client]);
+    cut.guest.closed(now());
+    const back = come("Borut again");
+    back.greet(bor.seat);
+    play(0.5, [ana.client, back.client]);
+    expect(back.client.me).toBe(bor.client.me);
+
+    // The page that was closed first is no way to push them out.
+    const old = come("Borut");
+    old.greet();
+    play(4, [ana.client, back.client, old.client]);
+    expect(back.closed).toEqual([]);
+    expect(old.closed).toEqual([closeCodes.full]);
+  });
+
   it("has it back when the old page falls silent without a goodbye", () => {
     const { come, play, ana, bor } = full();
     const back = come("Borut again");

@@ -1,6 +1,7 @@
 import type { GameEvent } from "../src/declarations";
 import type { PlayerId } from "../src/fields";
 import type { Game } from "../src/game";
+import type { Happening } from "../src/step";
 import {
   networkProfiles,
   pretendMatch,
@@ -60,9 +61,11 @@ class Screen {
   answered = 0;
   /** How long after a step of theirs the match's word on that very step was here. */
   readonly answers: number[] = [];
-  /** Steps in which they hit something, whose news is still on its way, and how long it took to come. */
-  readonly hits: number[] = [];
+  /** How often they hit something, as the match counts it, and how long the news took of each they heard of. */
+  hits = 0;
   readonly hitsTold: number[] = [];
+  /** The run of the match their steps are counted in; another one counts anew. */
+  run = 0;
   /** How far their own steps are ahead of the newest news: a gap between clocks, not a wait. */
   readonly ahead: number[] = [];
   apartMs = 0;
@@ -125,12 +128,20 @@ export const playEvening = (
     const { tick, taken } = client as unknown as Record<string, number>;
     screen.taken = tick;
     screen.answered = taken;
-    if (hit)
-      client.on(hit.event, (values) => {
-        if (hit.by(values as never, client.world as World) !== player) return;
-        const from = screen.takenAt.get(screen.hits.shift() ?? 0);
-        if (from !== undefined) screen.hitsTold.push(match.now - from);
-      });
+    screen.run = client.run;
+    if (!hit) continue;
+    // What is told says itself in which step it happened, so nothing is paired by its turn.
+    const page = client as unknown as { tell(happening: Happening): void };
+    const tell = page.tell.bind(client);
+    page.tell = (happening) => {
+      const { event, values, step, tick: at } = happening;
+      const isTheirs =
+        event === hit.event &&
+        hit.by(values as never, client.world as World) === player;
+      const from = isTheirs ? screen.takenAt.get(step ?? at) : undefined;
+      if (from !== undefined) screen.hitsTold.push(match.now - from);
+      tell(happening);
+    };
   }
   /** Notes in which of their steps somebody hit, as the match counts it. */
   const listen = () => {
@@ -138,10 +149,10 @@ export const playEvening = (
     const step = authority.match.step.bind(authority.match);
     authority.match.step = (arrivals) => {
       const result = step(arrivals);
-      for (const { event, values, step: own, tick } of result.happenings) {
+      for (const { event, values } of result.happenings) {
         if (event !== hit?.event) continue;
         const player = hit.by(values as never, authority.match.world);
-        if (player !== null) screens.get(player)?.hits.push(own ?? tick);
+        if (player !== null) screens.get(player)!.hits += 1;
       }
       return result;
     };
@@ -179,6 +190,12 @@ export const playEvening = (
       screen.ahead.push((report.aheadSteps * 1000) / game.stepsPerSecond);
       // Looked up inside the page, for nothing outside needs to know it.
       const { tick, taken } = client as unknown as Record<string, number>;
+      if (client.run !== screen.run) {
+        screen.run = client.run;
+        screen.takenAt.clear();
+        screen.taken = tick;
+        screen.answered = taken;
+      }
       for (; screen.taken < tick; screen.taken += 1)
         screen.takenAt.set(screen.taken + 1, now);
       for (; screen.answered < taken; screen.answered += 1) {
@@ -226,7 +243,8 @@ export const playEvening = (
         stoodMs: screen.stoodMs,
         answeredMs: at(screen.answers, 0.5),
         answeredLateMs: at(screen.answers, 0.99),
-        hits: screen.hitsTold.length,
+        hits: screen.hits,
+        hitsUntold: screen.hits - screen.hitsTold.length,
         hitToldMs: at(screen.hitsTold, 0.5),
         hitToldLateMs: at(screen.hitsTold, 0.95),
         aheadMs: at(screen.ahead, 0.5),
