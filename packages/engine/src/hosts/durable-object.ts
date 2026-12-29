@@ -14,9 +14,7 @@ import { MatchTable, type TableOptions } from "./table";
  * From the start of one save to the next. The platform gives no warning
  * before it stops an object, so a match can lose this and the time a save takes.
  */
-const SAVE_EVERY_MS = 2_000;
-/** Friends lose less by going on from a little earlier than by a match that stumbles at every save. */
-const AWAITED_SAVE_EVERY_MS = 10_000;
+const SAVE_EVERY_MS = 1_000;
 const SAVED = "match";
 const CHOSEN = "chosen";
 /** Objects tried at once for each match, so that one of them is likely to be near, and how often. */
@@ -101,9 +99,6 @@ export const matchObject = <Env>(
   objects: (env: Env) => DurableObjectNamespace,
   options: Omit<TableOptions, "saved"> = {},
 ) => {
-  const saveEveryMs = game.awaitsPlayers
-    ? AWAITED_SAVE_EVERY_MS
-    : SAVE_EVERY_MS;
   return class MatchObject {
     table: MatchTable | null = null;
     timer: ReturnType<typeof setTimeout> | null = null;
@@ -238,12 +233,18 @@ export const matchObject = <Env>(
       const table = this.table!;
       const step = () => {
         const now = Date.now();
-        table.advance(now);
+        try {
+          table.advance(now);
+        } catch (error) {
+          // Another object goes on from the last save, and the pages come back by themselves.
+          console.error("The match fell over.", error);
+          return this.state.abort("The match fell over.");
+        }
         const left = table.empty;
         if (
           left ||
           (!this.saving &&
-            (table.seatsChanged || now - this.savingSince >= saveEveryMs))
+            (table.seatsChanged || now - this.savingSince >= SAVE_EVERY_MS))
         )
           void this.save(table, now);
         if (left) {

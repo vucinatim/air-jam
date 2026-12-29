@@ -20,19 +20,24 @@ import type { Link } from "./link";
 import {
   languageOf,
   MAX_COMMANDS_OPEN,
+  MAX_STEPS_AHEAD,
   readClientMessage,
   runMeant,
   writeBroken,
   writeSnapshotHeader,
   type ClientMessage,
   type RevisedHappening,
+  type SnapshotHeader,
   type StampedControls,
 } from "./messages";
 import { Punctuality, type Late } from "./punctuality";
-import { knowledgeOf, writeSnapshot } from "./snapshot";
+import {
+  knowledgeOf,
+  sameKnowledge,
+  writeSnapshot,
+  type Seen,
+} from "./snapshot";
 
-/** How far ahead of the match a client's controls are kept. */
-const MAX_STEPS_AHEAD = 180;
 /** How late a press may come and still count, played at the next step. */
 const MAX_PRESS_LATE_STEPS = 30;
 /** Without word from a player for this long they are told only so often. */
@@ -50,8 +55,16 @@ const STANDING_EVERY_MS = 100;
 const HOLD_STEPS = 12;
 /** How late a step is still taken where the game awaits its players. */
 const MAX_AWAITED_STEPS = 60;
-/** Steps taken at once after a pause of the machine; the rest of the pause is dropped. */
+/** Steps taken at once after a pause of the machine. */
 const MAX_STEPS_AT_ONCE = 15;
+/**
+ * Steps a match makes up for after a pause, and within which time. Every page
+ * goes on counting by the clock, so time that is dropped costs them seconds to
+ * find their way again. A machine that is too slow never catches up, though,
+ * and would only stay behind.
+ */
+const MAX_STEPS_BEHIND = 90;
+const CATCH_UP_MS = 1_000;
 
 /** What the authority noticed about one player's controls, for measuring feel. */
 export interface ControlsReport {
@@ -102,6 +115,13 @@ class Seat {
   ) {}
 }
 
+/** The world's changes as they were written for one player, for whoever may know the same. */
+interface Told {
+  readonly knowledge: Knowledge;
+  readonly before: Seen | null;
+  readonly bytes: Uint8Array;
+}
+
 /** What a screen shows some steps on, as far as anyone knows. */
 const laterBy = (steps: number, { others, things }: Sight): Sight => ({
   others: others + steps,
@@ -146,12 +166,19 @@ export class Authority {
   private readonly seats = new Map<PlayerId, Seat>();
   private readonly atRest: StepControls;
   private readonly writer = new ByteWriter();
+  private readonly changesWriter = new ByteWriter();
   private readonly happenings: RevisedHappening[] = [];
   /** The player whose own machine this runs on, when it is one's. */
   decidedBy: PlayerId | null = null;
   private seatsChanged = false;
   private lastPlayer = 0;
   private startedAt: number | null = null;
+  /** The start it counted from before it rested because nobody was there. */
+  private restedFrom: number | null = null;
+  /** Steps left out so far; every page set its clock by them. */
+  private lostSteps = 0;
+  /** Since when more steps are due than are taken at once. */
+  private behindSince: number | null = null;
   private readonly punctuality = new Punctuality();
   private now = 0;
   /** Set while everybody pauses, and until when once somebody no longer does. */
@@ -313,6 +340,7 @@ export class Authority {
 
   /** Stands still until the next `advance`; the time between is not game time. */
   rest(): void {
+    this.restedFrom ??= this.startedAt;
     this.startedAt = null;
   }
 
@@ -349,15 +377,28 @@ export class Authority {
     this.now = now;
     if (this.standsStill(now)) return;
     const stepMs = 1000 / this.game.stepsPerSecond;
-    this.startedAt ??= now - this.match.world.tick * stepMs;
+    const begins = now - this.match.world.tick * stepMs;
+    // The clocks of those who come back ran on meanwhile.
+    if (this.restedFrom !== null)
+      this.lostSteps += Math.max(0, begins - this.restedFrom) / stepMs;
+    this.restedFrom = null;
+    this.startedAt ??= begins;
     if (this.match.broken) return;
     const due = this.exactTick(now);
     const waiting = due - this.match.world.tick;
-    const lost =
-      waiting > MAX_STEPS_AT_ONCE + 1 ? waiting - MAX_STEPS_AT_ONCE : 0;
+    if (waiting <= MAX_STEPS_AT_ONCE + 1) this.behindSince = null;
+    else this.behindSince ??= now;
+    const isTooSlow = now - (this.behindSince ?? now) > CATCH_UP_MS;
+    const most = isTooSlow ? MAX_STEPS_AT_ONCE : MAX_STEPS_BEHIND;
+    const lost = waiting > most + 1 ? waiting - most : 0;
     this.startedAt += lost * stepMs;
+    this.lostSteps += lost;
     this.notePunctuality(Math.max(0, waiting - 1) * stepMs, lost * stepMs);
-    while (this.match.world.tick + 1 <= this.exactTick(now)) {
+    const last = this.match.world.tick + MAX_STEPS_AT_ONCE;
+    while (
+      this.match.world.tick < last &&
+      this.match.world.tick + 1 <= this.exactTick(now)
+    ) {
       this.step();
       if (this.match.broken) {
         for (const { link } of this.seats.values())
@@ -380,14 +421,19 @@ export class Authority {
   }
 
   /**
-   * Whether the match stands because everybody who is connected pauses. Its
+   * Whether the match stands because everybody who plays pauses. Its
    * clock stands with it. A step is taken only to carry out commands and to
    * note who is there, and everybody keeps hearing that it stands.
    */
   private standsStill(now: number): boolean {
     if (!this.game.pauses || this.match.broken) return false;
     const here = this.players.filter(({ connected }) => connected);
-    const isPaused = here.length > 0 && here.every(({ paused }) => paused);
+    // Whoever still loads cannot ask for a pause, and does not stand in the way
+    // of one. In a game that never says who is ready, all of them play.
+    const ready = here.filter((player) => player.ready);
+    const playing = ready.length > 0 ? ready : here;
+    const isPaused =
+      playing.length > 0 && playing.every(({ paused }) => paused);
     if (isPaused)
       this.stands = { toldAt: -Infinity, ...this.stands, until: null };
     if (!this.stands) return false;
@@ -597,11 +643,13 @@ export class Authority {
 
   private sendSnapshots(): void {
     const { world, past, options } = this.match;
-    const oldest = (past.oldest?.revision ?? 0) - 1;
+    const oldest = (past.moments[0]?.revision ?? 0) - 1;
     // While the match stands no snapshot gets old, but what happened does.
     const forgets = world.revision - KEPT_SNAPSHOTS * paceOf(world);
     while (this.happenings.length > 0 && this.happenings[0].revision <= forgets)
       this.happenings.shift();
+    const told: Told[] = [];
+    const lateSteps = this.lateSteps();
     for (const [id, seat] of this.seats) {
       if (!seat.link || seat.heardAt === null || seat.link.congested())
         continue;
@@ -623,7 +671,10 @@ export class Authority {
         world.revision - seat.told < UNHEARD_EVERY_STEPS
       )
         continue;
-      const knowledge = knowledgeOf(world, id);
+      const own = knowledgeOf(world, id);
+      // Where two may know the same it is one and the same object from here on.
+      const knowledge =
+        told.find((one) => sameKnowledge(one.knowledge, own))?.knowledge ?? own;
       const basis = ordered ? seat.told : seat.confirmed;
       for (const revision of seat.known.keys())
         if (revision <= oldest || revision < Math.min(basis, seat.confirmed))
@@ -647,6 +698,7 @@ export class Authority {
         baseline,
         you: id,
         decidedBy: this.decidedBy,
+        lost: Math.round(this.lostSteps),
         standing: this.standing,
         run: this.run,
         seed: options.seed,
@@ -659,6 +711,7 @@ export class Authority {
           this.game.awaitsPlayers && seat.stepsTaken > 0
             ? seat.stepsTaken
             : world.tick,
+        lateSteps,
         slack: seat.slack,
         made: world.counterOf(id),
         answers: seat.answers,
@@ -671,10 +724,48 @@ export class Authority {
             )
           : [],
       });
-      writeSnapshot(writer, { world, knowledge }, before);
+      writer.all(this.changesFor(told, knowledge, before));
       seat.link.send(writer.finish());
       seat.slack = null;
     }
+  }
+
+  private lateSteps(): SnapshotHeader["lateSteps"] {
+    if (!this.game.awaitsPlayers) return [];
+    const { tick } = this.match.world;
+    return [...this.seats].flatMap(([id, { player, stepsTaken }]) =>
+      player.connected && stepsTaken > 0 && stepsTaken < tick
+        ? [[id, stepsTaken] as const]
+        : [],
+    );
+  }
+
+  /** What changed for somebody who may know so much, written once for all whom it is the same for. */
+  private changesFor(
+    told: Told[],
+    knowledge: Knowledge,
+    before: Seen | null,
+  ): Uint8Array {
+    const already = told.find(
+      (one) =>
+        one.knowledge === knowledge &&
+        one.before?.world === before?.world &&
+        (!before || sameKnowledge(one.before!.knowledge, before.knowledge)),
+    );
+    if (already) return already.bytes;
+    const { world, past } = this.match;
+    const { newest } = past;
+    const isKept = before !== null && newest?.revision === world.revision;
+    const writer = this.changesWriter.start();
+    writeSnapshot(
+      writer,
+      { world, knowledge },
+      before,
+      isKept ? past.same(before.world, newest) : undefined,
+    );
+    const bytes = writer.finish();
+    told.push({ knowledge, before, bytes });
+    return bytes;
   }
 
   /**

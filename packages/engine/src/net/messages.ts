@@ -6,7 +6,7 @@ import type { Answer } from "../match";
 import type { Standing } from "../play";
 import { fingerprintOf } from "../saved";
 import type { Happening } from "../step";
-import type { Sight } from "../view";
+import type { FriendSeen, Sight } from "../view";
 import { ByteReader, type ByteWriter } from "./bytes";
 import { readControls, writeControls } from "./controls";
 import { readValues, writeValues } from "./values";
@@ -49,7 +49,7 @@ export interface ClientMessage {
 }
 
 /** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
-const WIRE_VERSION = 6;
+const WIRE_VERSION = 8;
 
 /** What a page and a match must agree on to understand each other: the game's data, and these messages. */
 export const languageOf = (game: Game): number =>
@@ -65,6 +65,8 @@ const BROKEN_MESSAGE = 3;
 
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024;
 export const MAX_STEPS_PER_MESSAGE = 64;
+/** How far ahead of the match controls are kept; what comes for later than that is dropped. */
+export const MAX_STEPS_AHEAD = 180;
 export const MAX_COMMANDS_PER_MESSAGE = 16;
 /** Commands of one player the authority holds, from their arrival until the page has the answer. */
 export const MAX_COMMANDS_OPEN = 32;
@@ -76,6 +78,11 @@ const CONTROLS_CHANGED = 1;
 const THINGS_SEEN = 2;
 const SEEN_BETWEEN = 4;
 const SEEN_KNOWN = 8;
+const FRIENDS_SEEN = 16;
+/** Friends in a time of their own that one step tells of. */
+const MAX_FRIENDS_SEEN = 32;
+/** Further than this past the second of two snapshots nobody is shown. */
+const MOST_SHARE = 16;
 /** Things nobody owns that a page shows at another moment than the others, all told with every step. */
 export const MAX_THINGS_SEEN = 16;
 /** How long ago a player saw the others, as it travels: 256ths of a step. */
@@ -83,6 +90,19 @@ export const roundSeen = (tick: number, seen: number): number =>
   tick -
   Math.max(0, Math.min(0xffff, Math.round((tick - seen) * SEEN_PARTS))) /
     SEEN_PARTS;
+
+/** How a friend was shown, as it travels. */
+export const roundFriend = ([
+  player,
+  earlier,
+  later,
+  share,
+]: FriendSeen): FriendSeen => [
+  player,
+  earlier,
+  later,
+  Math.round(Math.min(MOST_SHARE, share) * SEEN_PARTS) / SEEN_PARTS,
+];
 
 export const writeClientMessage = (
   writer: ByteWriter,
@@ -109,7 +129,8 @@ export const writeClientMessage = (
       (now === previous ? 0 : CONTROLS_CHANGED) |
         (seen.things.length > 0 ? THINGS_SEEN : 0) |
         (seen.between ? SEEN_BETWEEN : 0) |
-        (seen.known === undefined ? 0 : SEEN_KNOWN),
+        (seen.known === undefined ? 0 : SEEN_KNOWN) |
+        (seen.friends?.length ? FRIENDS_SEEN : 0),
     );
     if (now !== previous) writeControls(writer, game.input, controls);
     previous = now;
@@ -119,6 +140,16 @@ export const writeClientMessage = (
       const [earlier, later] = seen.between;
       writer.count(tick - later);
       writer.count(later - earlier);
+    }
+    if (seen.friends?.length) {
+      const friends = seen.friends.slice(0, MAX_FRIENDS_SEEN);
+      writer.u8(friends.length);
+      for (const [player, earlier, later, share] of friends) {
+        writer.u8(player);
+        writer.count(tick - later);
+        writer.count(later - earlier);
+        writer.u16(Math.round(share * SEEN_PARTS));
+      }
     }
     if (seen.things.length === 0) return;
     writer.u8(seen.things.length);
@@ -176,6 +207,16 @@ export const readClientMessage = (
       const later = tick - reader.count();
       between = [later - reader.count(), later];
     }
+    const friendCount = (flags & FRIENDS_SEEN) === 0 ? 0 : reader.u8();
+    if (friendCount > MAX_FRIENDS_SEEN)
+      throw new RangeError("Too many friends seen in one step.");
+    const friends = Array.from({ length: friendCount }, (): FriendSeen => {
+      const player = reader.u8();
+      const later = tick - reader.count();
+      const earlier = later - reader.count();
+      const share = Math.min(MOST_SHARE, reader.u16() / SEEN_PARTS);
+      return [player, earlier, later, share];
+    });
     const thingCount = (flags & THINGS_SEEN) === 0 ? 0 : reader.u8();
     if (thingCount > MAX_THINGS_SEEN)
       throw new RangeError("Too many things seen in one step.");
@@ -186,7 +227,13 @@ export const readClientMessage = (
     steps.push({
       tick,
       controls,
-      seen: { others, ...known, ...(between && { between }), things },
+      seen: {
+        others,
+        ...known,
+        ...(between && { between }),
+        ...(friendCount > 0 && { friends }),
+        things,
+      },
     });
   }
   const answered = reader.count();
@@ -253,11 +300,15 @@ export interface SnapshotHeader {
   readonly stepsReceived: number;
   /** The newest of the player's own steps in this world: its own, unless the game awaits them. */
   readonly stepsTaken: number;
+  /** Where the game awaits its players: the newest own step of everybody whose steps are late, theirs taken in this world. */
+  readonly lateSteps: readonly (readonly [player: PlayerId, step: number])[];
   /**
    * How many steps early the controls came at their latest since the last
    * snapshot; below zero they missed their step. Null when none came.
    */
   readonly slack: number | null;
+  /** Steps this run has left out because its machine did not keep up, all together. */
+  readonly lost: number;
   /** See `Session.standing`. While it stands, the same snapshot is told again to say so. */
   readonly standing: Standing | null;
   /** Entities made so far for this player, so both sides name the next alike. */
@@ -302,6 +353,11 @@ export const writeSnapshotHeader = (
   writer.u16(Math.min(0xffff, Math.round(header.heldMs)));
   writer.u32(header.stepsReceived);
   writer.count(header.tick - header.stepsTaken);
+  writer.u8(header.lateSteps.length);
+  for (const [player, step] of header.lateSteps) {
+    writer.u8(player);
+    writer.count(header.tick - step);
+  }
   writer.i16(
     header.slack === null
       ? NO_SLACK
@@ -311,6 +367,7 @@ export const writeSnapshotHeader = (
         ),
   );
   writer.u8(header.decidedBy ?? 0);
+  writer.count(header.lost);
   writer.u16(standingToWire(header.standing));
   writer.count(header.made);
   writer.count(header.answers.length);
@@ -372,9 +429,14 @@ export const readAuthorityMessage = (
     heldMs: reader.u16(),
     stepsReceived: reader.u32(),
     stepsTaken: tick - reader.count(),
+    lateSteps: Array.from(
+      { length: reader.u8() },
+      () => [reader.u8(), tick - reader.count()] as const,
+    ),
   };
   const slack = reader.i16();
   const decidedBy = reader.u8() || null;
+  const lost = reader.count();
   const standing = standingFromWire(reader.u16());
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
@@ -412,6 +474,7 @@ export const readAuthorityMessage = (
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
       decidedBy,
+      lost,
       standing,
       made,
       answers,

@@ -23,6 +23,8 @@ export interface Place {
    * this one place: another player's computer may be what reads it.
    */
   readonly seat: string;
+  /** A secret the browser keeps for this place, so that a tab opened anew finds the seat of the one before. */
+  readonly browser?: string;
 }
 
 export interface OnlineSession extends Session {
@@ -41,12 +43,13 @@ export const newSeatKey = newKey;
  */
 export const joinMatch = (
   game: Game,
-  { reach, seat }: Place,
+  { reach, seat, browser }: Place,
   { name }: { name: string },
 ): OnlineSession => {
   const [page] = crypto.getRandomValues(new Uint32Array(1));
   const client = new Client(game, page, () => performance.now());
   let line: Line | null = null;
+  let hasSat = false;
   let retryMs = FIRST_RETRY_MS;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const givingUp = new AbortController();
@@ -66,6 +69,8 @@ export const joinMatch = (
       {
         received: (message) => {
           retryMs = FIRST_RETRY_MS;
+          // Nobody is told anything before they sit.
+          hasSat = true;
           client.receive(message, performance.now());
           // A page that can only be reloaded would keep a seat from somebody.
           if (client.hasEnded) finish();
@@ -83,7 +88,14 @@ export const joinMatch = (
     ).then((opened) => {
       if (client.hasEnded) return opened.close();
       line = opened;
-      opened.send(JSON.stringify({ seat, name } satisfies Hello));
+      opened.send(
+        JSON.stringify({
+          seat,
+          browser,
+          name,
+          ...(hasSat && { again: true }),
+        } satisfies Hello),
+      );
       client.connect(opened);
       noticeLooks();
     }, comeAgain);

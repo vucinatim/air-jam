@@ -24,6 +24,19 @@ const keptByTab = (place: string): string => {
   return made;
 };
 
+/**
+ * This tab's key, and the one this browser has in this room for good. That one
+ * never changes, so no line that breaks and no server that goes back to its
+ * last save can leave the two with different keys.
+ */
+const seatOf = (code: string): Pick<Place, "seat" | "browser"> => {
+  const place = `air-jam-seat-${code}`;
+  const seat = keptByTab(place);
+  const browser = localStorage.getItem(place) ?? newSeatKey();
+  localStorage.setItem(place, browser);
+  return { seat, browser };
+};
+
 const turnsSchema = z.array(z.string());
 
 const decidedByTab = (code: string): DecidedHere => {
@@ -93,7 +106,7 @@ export const roomInAddress = (parameter = "room"): Room => {
   const { code, invitation } = codeInAddress(parameter);
   return {
     invitation,
-    seat: keptByTab(`air-jam-seat-${code}`),
+    ...seatOf(code),
     reach: overWebSocket(urlOf("match", code, location.href)),
   };
 };
@@ -116,7 +129,7 @@ export const directRoomInAddress = (
   const kept = decidedByTab(code);
   return {
     invitation,
-    seat: keptByTab(`air-jam-seat-${code}`),
+    ...seatOf(code),
     reach:
       isNew || kept.turns.length > 0
         ? decideHere(startWorker(), { url, fair, kept })

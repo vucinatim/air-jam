@@ -1,6 +1,6 @@
-import type { EntityId } from "./fields";
+import type { EntityId, PlayerId } from "./fields";
 import type { Game } from "./game";
-import { World, type ReadWorld } from "./world";
+import { World, type FoldedWorld, type ReadWorld } from "./world";
 
 /**
  * Players up to whom a match is told of every step. Each player costs the
@@ -14,6 +14,13 @@ export const paceOf = ({ players }: ReadWorld): number =>
 
 /** Snapshots kept: two seconds of them in a small match. */
 export const KEPT_SNAPSHOTS = 128;
+
+export type FriendSeen = readonly [
+  player: PlayerId,
+  earlier: number,
+  later: number,
+  share: number,
+];
 
 /** Which moments a player's screen showed when they acted. */
 export interface Sight {
@@ -30,42 +37,75 @@ export interface Sight {
    * had not come to its end.
    */
   readonly known?: number;
+  /**
+   * Friends who were shown in their own time: between which two snapshots, and
+   * how far from the first to the second. See `FriendTimes`.
+   */
+  readonly friends?: readonly FriendSeen[];
   /** What nobody owns and was shown at another step; the step taken itself means now. */
   readonly things: readonly (readonly [id: EntityId, step: number])[];
 }
 
+/** So many of the newest stay whole, which is nearly always as far as anybody looks back. */
+const KEPT_WHOLE = 24;
+
+/** One past snapshot, whole or folded. */
+interface Past {
+  readonly tick: number;
+  readonly revision: number;
+  world: World | null;
+  folded: FoldedWorld | null;
+}
+
 /** The world at past snapshots, newest last, and any moment between them. */
 export class PastWorlds {
-  private readonly worlds: World[] = [];
+  private readonly kept: Past[] = [];
   private readonly spare: World[] = [];
-  /** What `same` found for a world, held against the one before it. */
-  private readonly found = new Map<
-    World,
-    { earlier: World; same: Uint8Array }
-  >();
+  private readonly spareFolds: FoldedWorld[] = [];
+  /** What `same` found, by the later world and then the earlier. */
+  private readonly found = new Map<World, Map<World, Uint8Array>>();
 
   constructor(private readonly game: Game) {}
 
-  get newest(): World | null {
-    return this.worlds.at(-1) ?? null;
+  /**
+   * The world of a past snapshot. It is lent until the next one is added: an
+   * older one is then folded away again.
+   */
+  private whole(past: Past): World {
+    if (past.world) return past.world;
+    const world = this.blank();
+    world.unfold(past.folded!);
+    return (past.world = world);
   }
 
-  get oldest(): World | null {
-    return this.worlds[0] ?? null;
+  private where(is: (past: Past) => boolean): World | null {
+    const past = this.kept.find(is);
+    return past ? this.whole(past) : null;
+  }
+
+  get newest(): World | null {
+    return this.kept.at(-1)?.world ?? null;
+  }
+
+  /** Every snapshot's step and revision, oldest first. */
+  get moments(): readonly Pick<Past, "tick" | "revision">[] {
+    return this.kept;
   }
 
   at(tick: number): World | null {
-    return this.worlds.find((world) => world.tick === tick) ?? null;
+    return this.where((past) => past.tick === tick);
   }
 
   /** The very snapshot a revision names, unless something was changed since at the same step. */
   atRevision(revision: number): World | null {
-    return this.worlds.find((world) => world.revision === revision) ?? null;
+    return this.where((past) => past.revision === revision);
   }
 
   /** The worlds kept from a step on, oldest first. */
   since(tick: number): readonly World[] {
-    return this.worlds.filter((world) => world.tick >= tick);
+    return this.kept
+      .filter((past) => past.tick >= tick)
+      .map((past) => this.whole(past));
   }
 
   /** A world to fill in and hand to `add`. */
@@ -82,28 +122,40 @@ export class PastWorlds {
 
   /** Each step is there once: what was changed while the match stood takes its place. */
   add(world: World): void {
-    if (this.newest?.tick === world.tick) this.spare.push(this.worlds.pop()!);
-    this.worlds.push(world);
-    if (this.worlds.length > KEPT_SNAPSHOTS)
-      this.spare.push(this.worlds.shift()!);
+    const { tick, revision } = world;
+    if (this.newest?.tick === tick) this.forget(this.kept.pop()!);
+    this.kept.push({ tick, revision, world, folded: null });
+    if (this.kept.length > KEPT_SNAPSHOTS) this.forget(this.kept.shift()!);
+    for (let index = 0; index < this.kept.length - KEPT_WHOLE; index += 1) {
+      const past = this.kept[index];
+      if (!past.world) continue;
+      past.folded ??= past.world.fold(this.spareFolds.pop());
+      this.spare.push(past.world);
+      past.world = null;
+    }
+  }
+
+  private forget({ world, folded }: Past): void {
+    if (world) this.spare.push(world);
+    if (folded) this.spareFolds.push(folded);
   }
 
   /** `later.sameAs(earlier)` for two of the worlds kept here, worked out once. */
   same(earlier: World, later: World): Uint8Array {
-    const known = this.found.get(later);
-    if (known?.earlier === earlier) return known.same;
-    const same = later.sameAs(earlier);
-    this.found.set(later, { earlier, same });
+    const known = this.found.get(later) ?? new Map<World, Uint8Array>();
+    this.found.set(later, known);
+    const same = known.get(earlier) ?? later.sameAs(earlier);
+    known.set(earlier, same);
     return same;
   }
 
   /** The two worlds around a step, and how far between them it is. */
   around(tick: number): { earlier: World; later: World; amount: number } {
-    const { worlds } = this;
-    let after = worlds.length - 1;
-    while (after > 1 && worlds[after - 1].tick >= tick) after -= 1;
-    const later = worlds[after];
-    const earlier = worlds[Math.max(0, after - 1)];
+    const { kept } = this;
+    let after = kept.length - 1;
+    while (after > 1 && kept[after - 1].tick >= tick) after -= 1;
+    const later = this.whole(kept[after]);
+    const earlier = this.whole(kept[Math.max(0, after - 1)]);
     const span = later.tick - earlier.tick;
     return {
       earlier,
@@ -125,6 +177,19 @@ export class PastWorlds {
       )
         target.removeAt(slot);
     }
+    target.sweep();
+  }
+
+  /** Shows a friend, and all that is theirs, as they were between two other snapshots. What they threw comes and goes with them. */
+  showFriend(target: World, [player, from, to, share]: FriendSeen): void {
+    const earlier = this.at(from);
+    const later = this.at(to);
+    if (!earlier || !later) return;
+    for (const slot of target.living())
+      if (target.owners.array[slot] === player) target.removeAt(slot);
+    for (const slot of later.living())
+      if (later.owners.array[slot] === player)
+        target.takeBlend(earlier, later, later.ids.array[slot], share);
     target.sweep();
   }
 

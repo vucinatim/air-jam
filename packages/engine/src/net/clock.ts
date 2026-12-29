@@ -105,6 +105,8 @@ export class Flight {
 
 /** Steps away at which a clock would run at twice its speed, had it no limit. */
 const HURRY_STEPS = 40;
+/** The share of its speed a clock loses at the most while it waits for one that stood. */
+const NEARLY_STANDS = 0.9;
 /** The share of its speed it gains or loses at least, while it is not there. */
 const LEAST = 0.02;
 
@@ -134,7 +136,8 @@ export class GentleClock {
     this.at = at;
   }
 
-  follow(target: number, now: number): number {
+  /** `waits` once the target itself is known to have stood, and gentleness would only keep them apart. */
+  follow(target: number, now: number, waits = false): number {
     const passed = Math.max(0, now - this.lastNow) / this.stepMs;
     this.lastNow = now;
     if (
@@ -146,8 +149,9 @@ export class GentleClock {
     const behind = target - (this.at + passed);
     // The further away, the more it hurries, so small changes stay unseen.
     const hurry = behind / HURRY_STEPS;
+    const slower = waits ? NEARLY_STANDS : this.most.slower;
     this.at += Math.max(
-      passed * (1 + Math.max(-this.most.slower, Math.min(hurry, -LEAST))),
+      passed * (1 + Math.max(-slower, Math.min(hurry, -LEAST))),
       Math.min(
         passed * (1 + Math.min(this.most.faster, Math.max(hurry, LEAST))),
         passed + behind,

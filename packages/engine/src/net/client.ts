@@ -17,6 +17,7 @@ import { World, type ReadWorld } from "../world";
 import { ByteWriter } from "./bytes";
 import { easeOff, Flight, GentleClock, RecentSamples } from "./clock";
 import { roundControls } from "./controls";
+import { FriendTimes } from "./friends";
 import { LineWatch } from "./line-watch";
 import type { Link } from "./link";
 import {
@@ -24,8 +25,10 @@ import {
   MAX_COMMANDS_OPEN,
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
+  MAX_STEPS_AHEAD,
   MAX_STEPS_PER_MESSAGE,
   readAuthorityMessage,
+  roundFriend,
   roundSeen,
   writeClientMessage,
   type NumberedCommand,
@@ -206,6 +209,13 @@ export class Client implements NetworkSession {
   /** Messages under way, by when they were sent. */
   private flight = new Flight();
   private lateMs = 0;
+  /** Steps the match has left out; its clock went back by as much. */
+  private lost = 0;
+  /**
+   * Whether it said so just now, and this page waits for it. A page that hardly
+   * gets to read its mail looks the same to itself, and must not.
+   */
+  private waits = false;
   private newsAt = 0;
   /** When controls last came in time, as far as this page can tell. */
   private reachedAt = 0;
@@ -230,6 +240,7 @@ export class Client implements NetworkSession {
   /** What this picture may still spend on it. */
   private againMs = 0;
   private shared = new SharedEntities();
+  private friends: FriendTimes;
   /** Others' entities the player removed as a guess, with the step. */
   private guessedGone = new Map<
     EntityId,
@@ -274,9 +285,10 @@ export class Client implements NetworkSession {
   ) {
     this.language = languageOf(game);
     if (game.awaitsPlayers) {
-      // Nobody loses by seeing the rest a little later, nor by acting a little sooner.
+      // Nobody loses by seeing the rest a little later. Steps that come late are taken all
+      // the same, and each friend is shown in their own time, so nobody has to act sooner for it.
       this.covers.others = 0.9;
-      this.covers.own = 1;
+      this.covers.own = 0.8;
     }
     this.stepMs = 1000 / game.stepsPerSecond;
     this.movers = game.systems.flatMap((one) =>
@@ -292,6 +304,7 @@ export class Client implements NetworkSession {
     this.sampler = new ControlSampler(game.input);
     this.held = completeInputState(game.input, {});
     this.past = new PastWorlds(game);
+    this.friends = new FriendTimes(this.stepMs);
     this.offsets = new Offsets(game);
     this.ownClock = this.newOwnClock();
     this.viewClock = this.newViewClock();
@@ -342,13 +355,15 @@ export class Client implements NetworkSession {
     this.ownClock = this.newOwnClock();
     this.viewClock = this.newViewClock();
     this.shared = new SharedEntities();
+    this.friends = new FriendTimes(this.stepMs);
     this.guessedGone.clear();
     this.clearGuesses(Number.POSITIVE_INFINITY);
     this.stepsToSend = [];
     this.upcoming = [];
     this.played = new Played();
     this.happeningsThrough = 0;
-    this.tick = this.compared = 0;
+    this.tick = this.compared = this.lost = 0;
+    this.waits = false;
     this.remaking = null;
     this.stands = null;
     this.hasNews = false;
@@ -483,6 +498,8 @@ export class Client implements NetworkSession {
     }
     const { newest: last } = this.past;
     this.past.add(world);
+    if (this.game.awaitsPlayers)
+      this.friends.heard(world, new Map(header.lateSteps), now);
     if (last) this.speeds.watch(last, world, this.past.same(last, world));
     this.header = header;
     this.isHeard = true;
@@ -492,7 +509,9 @@ export class Client implements NetworkSession {
     if (header.standing) this.hearStanding(header, now);
     else {
       // How late things came is counted from when it goes on.
-      if (this.stands) this.judgeAnew();
+      if (this.stands || header.lost !== this.lost) this.judgeAnew();
+      this.waits ||= header.lost > this.lost;
+      this.lost = header.lost;
       this.stands = null;
       this.noteTiming(header, now);
     }
@@ -536,6 +555,7 @@ export class Client implements NetworkSession {
       Math.min(newest.tick, this.view + elapsedMs / this.stepMs),
     );
     this.viewClock.rest(now, this.view);
+    this.friends.follow(this.othersAt(this.view), now);
     this.reachedAt = now;
     this.sampler.forget(this.held);
     if (this.isBehind(newest)) {
@@ -574,7 +594,23 @@ export class Client implements NetworkSession {
       const view = this.viewClock.follow(serverNow - behind, now);
       this.report.behindMs = (serverNow - view) * this.stepMs;
       this.watchLine(now);
-      const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
+      const target = serverNow + this.leadTarget();
+      let own = this.ownClock.follow(target, now, this.waits);
+      // Steps the match has, or still gets, stay; the figure only stood after them.
+      const played = Math.max(
+        this.header!.stepsReceived,
+        this.saidStep,
+        this.stepsToSend.at(-1)?.tick ?? 0,
+      );
+      const latest = Math.min(
+        Math.floor(serverNow) + MAX_STEPS_AHEAD,
+        Math.max(Math.ceil(target), played),
+      );
+      if (this.waits && this.tick > latest) {
+        this.setBack(latest);
+        this.ownClock.rest(now, (own = latest));
+      }
+      this.waits &&= own - target > SPARE_STEPS;
       this.lead = own - serverNow;
 
       // What was bending when the page froze goes on bending, not all at once.
@@ -619,6 +655,8 @@ export class Client implements NetworkSession {
         });
         if (gained) this.correct(() => this.putRight(newest));
       }
+      // Before the steps, which say how the friends were shown.
+      this.friends.follow(this.othersAt(view), now);
       while (this.tick < Math.floor(own)) this.stepOnce(view);
       if (stoodStill)
         // What waited for this page meanwhile is handed over right after.
@@ -765,6 +803,23 @@ export class Client implements NetworkSession {
     this.own = own;
   }
 
+  /**
+   * The match has lost time, and nothing done here so far ahead of it is taken
+   * any more. The own figure goes on from where it is shown, at a step that counts.
+   */
+  private setBack(tick: number): void {
+    const last = this.guesses.get(this.tick)?.world;
+    const world = last ? this.carried(last, tick) : null;
+    if (this.remaking) this.drop(this.remaking);
+    this.remaking = null;
+    for (const later of [...this.guesses.keys()])
+      if (later >= tick) this.releaseGuess(later);
+    this.guesses.set(tick, { world, stamped: null });
+    this.stepsToSend = this.stepsToSend.filter((step) => step.tick <= tick);
+    this.saidStep = Math.min(this.saidStep, tick);
+    this.tick = tick;
+  }
+
   /** Takes one new step with the controls held now. */
   private stepOnce(view: number): void {
     const tick = this.tick + 1;
@@ -803,8 +858,17 @@ export class Client implements NetworkSession {
       later.tick - earlier.tick === 1 &&
       others >= earlier.tick &&
       others <= later.tick;
-    if (isPlain || later.tick >= tick) return { others, known };
-    return { others, known, between: [earlier.tick, later.tick] };
+    const friends = this.friends
+      .shown(this.past, this.me)
+      .filter(([, , to]) => to <= tick)
+      .map(roundFriend);
+    return {
+      others,
+      known,
+      ...(!isPlain &&
+        later.tick < tick && { between: [earlier.tick, later.tick] as const }),
+      ...(friends.length > 0 && { friends }),
+    };
   }
 
   /** Changes what is known, and bends the picture from what it showed to what is right. */
@@ -815,6 +879,7 @@ export class Client implements NetworkSession {
   }
 
   private bend(): void {
+    this.friends.settle(this.othersAt(this.view), this.now);
     this.composeMoving(this.pictureAfter);
     this.report.movedByCorrections += this.movedOwn();
     this.offsets.add(this.pictureBefore, this.pictureAfter, {
@@ -925,6 +990,8 @@ export class Client implements NetworkSession {
     const newest = this.past.newest!;
     this.past.show(target, seen.others, seen.between);
     if (seen.known !== undefined) this.past.dropGone(target, seen.known);
+    for (const friend of seen.friends ?? [])
+      this.past.showFriend(target, friend);
     target.takeFacts(newest);
     const own = before ?? newest;
     // Nobody's things are known from the snapshots up to the newest one, and
@@ -1198,6 +1265,8 @@ export class Client implements NetworkSession {
     const newest = past.newest!;
     const others = this.othersAt(this.view - back);
     past.show(target, others);
+    for (const seen of this.friends.shown(past, this.me, back))
+      past.showFriend(target, seen);
     if (this.game.awaitsPlayers) past.dropGone(target, newest.tick);
     for (const slot of target.living())
       if (

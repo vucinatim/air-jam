@@ -2,17 +2,30 @@ import type { PlayerId } from "../fields";
 import type { Game } from "../game";
 import { Match } from "../match";
 import { Authority, type Connection, type Watcher } from "../net/authority";
+import { MAX_CLIENT_MESSAGE_BYTES } from "../net/messages";
 import { fromBase64, OtherVersion, toBase64 } from "../saved";
 import { Allowance } from "./allowance";
-import { closeCodes, helloSchema } from "./hello";
+import { closeCodes, helloSchema, type Hello } from "./hello";
 
 /** Long enough for a good connection's 30 messages a second and its bursts. */
 const MESSAGES_A_SECOND = 90;
 const MESSAGES_AT_ONCE = 180;
 const HELLO_WITHIN_MS = 5_000;
+/**
+ * How long somebody who comes back waits while their old page seems to be
+ * there still, and how lately that has to have spoken to count as played on.
+ * A page says something at least every second, and one that was closed may
+ * have its last words still on the way.
+ */
+const COMES_BACK_WITHIN_MS = 3_000;
+const SPOKE_LATELY_MS = 2_000;
+/** So many may stand at the door and not say who they are; then the first of them has to go. */
+const MOST_AT_THE_DOOR = 64;
 /** A connection that says nothing for this long is gone, whatever TCP believes. */
 const SILENT_FOR_MS = 10_000;
 const LOOK_ROUND_EVERY_MS = 1_000;
+const PLAYS_ELSEWHERE = "Another page plays from this seat.";
+const NOT_OURS = "That was not a message of this game.";
 /** The recording reaches back at least this far when the game breaks. */
 const RECORD_SECONDS = 60;
 
@@ -45,6 +58,15 @@ interface Guest {
   connection: Connection | null;
   player: PlayerId | null;
   heardAt: number;
+  /** The tab they come from, once they have said so. */
+  tab: string | null;
+  /** Who they say they are, while it is not clear yet whether their old page still plays. */
+  hello: {
+    readonly said: Hello;
+    readonly at: number;
+    /** The last of what they said since, to answer as soon as they sit. */
+    then: Uint8Array | null;
+  } | null;
   readonly allowance: Allowance;
   readonly gone: (now: number) => void;
 }
@@ -53,6 +75,12 @@ interface SavedTable {
   authority: string;
   seats: [key: string, player: PlayerId][];
 }
+
+/** The key to the seat somebody asks for: their tab's own if it has one, or else their browser's. */
+const keyOf = (
+  seats: ReadonlyMap<string, PlayerId>,
+  { seat, browser = seat }: Hello,
+): string => (seats.has(seat) ? seat : browser);
 
 /**
  * One match and the people around it: greets them, finds them their seats
@@ -135,34 +163,43 @@ export class MatchTable {
       connection: null,
       player: null,
       heardAt: now,
+      tab: null,
+      hello: null,
       allowance: new Allowance(MESSAGES_A_SECOND, MESSAGES_AT_ONCE, now),
     };
+    this.clearTheDoor();
     this.guests.add(guest);
     return {
       get player() {
         return guest.player;
       },
-      receive: (message, at) => {
-        guest.heardAt = at;
-        try {
-          if (!guest.allowance.take(at)) throw new Error("Too many messages.");
-          if (typeof message === "string") this.greet(guest, message);
-          else if (guest.connection) guest.connection.receive(message, at);
-          else throw new Error("A greeting comes first.");
-        } catch {
-          socket.close(
-            closeCodes.misbehaved,
-            "That was not a message of this game.",
-          );
-        }
-      },
+      receive: (message, at) => this.hear(guest, message, at),
       closed: guest.gone,
     };
+  }
+
+  private hear(guest: Guest, message: string | Uint8Array, now: number): void {
+    // Whoever was shown the door may go on talking for a while.
+    if (!this.guests.has(guest)) return;
+    guest.heardAt = now;
+    try {
+      if (!guest.allowance.take(now)) throw new Error("Too many messages.");
+      if (message.length > MAX_CLIENT_MESSAGE_BYTES)
+        throw new Error("That is too much at once.");
+      if (typeof message === "string") this.greet(guest, message);
+      else if (guest.connection) guest.connection.receive(message, now);
+      else if (guest.hello) guest.hello.then = message;
+      else throw new Error("A greeting comes first.");
+    } catch {
+      this.showOut(guest, now, closeCodes.misbehaved, NOT_OURS);
+    }
   }
 
   /** Takes the steps due and lets go of those who are gone. */
   advance(now: number): void {
     if (now - this.lookedRoundAt >= LOOK_ROUND_EVERY_MS) this.lookRound(now);
+    for (const guest of this.guests)
+      if (guest.hello) this.seatAgain(guest, now);
     if (this.attended) this.authority.advance(now);
     else this.authority.rest();
   }
@@ -177,33 +214,85 @@ export class MatchTable {
   }
 
   private greet(guest: Guest, text: string): void {
-    if (guest.connection) throw new Error("One greeting is enough.");
-    const { seat, name } = helloSchema.parse(JSON.parse(text));
-    const player = this.seats.get(seat) ?? this.newSeat();
-    if (player === null) {
-      guest.socket.close(closeCodes.full, "Every seat is taken.");
+    if (guest.connection || guest.hello)
+      throw new Error("One greeting is enough.");
+    const said = helloSchema.parse(JSON.parse(text));
+    const key = keyOf(this.seats, said);
+    const sitter = this.sitterOf(key);
+    guest.tab = said.seat;
+    if (sitter && sitter.tab !== said.seat)
+      guest.hello = { said, at: guest.heardAt, then: null };
+    else this.seat(guest, said, key);
+  }
+
+  /** Somebody comes to a seat where another tab still sits, or seems to. */
+  private seatAgain(guest: Guest, now: number): void {
+    const { said, at, then } = guest.hello!;
+    const key = keyOf(this.seats, said);
+    const sitter = this.sitterOf(key);
+    if (sitter && now - at < COMES_BACK_WITHIN_MS) return;
+    guest.hello = null;
+    guest.heardAt = now;
+    const isPlayed = sitter && now - sitter.heardAt < SPOKE_LATELY_MS;
+    // A page that was left behind pushes nobody out, and is no player of its own either.
+    if (isPlayed && said.again) {
+      this.showOut(guest, now, closeCodes.moved, PLAYS_ELSEWHERE);
       return;
     }
-    this.seatsChanged ||= !this.seats.has(seat);
-    this.seats.set(seat, player);
+    this.seat(guest, said, isPlayed ? said.seat : key);
+    if (then && guest.connection) this.hear(guest, then, now);
+  }
+
+  private seat(guest: Guest, { name }: Hello, key: string): void {
+    const player = this.seats.get(key) ?? this.newSeat();
+    if (player === null) {
+      const why = "Every seat is taken.";
+      this.showOut(guest, guest.heardAt, closeCodes.full, why);
+      return;
+    }
+    this.seatsChanged ||= !this.seats.has(key);
+    this.seats.set(key, player);
     this.lostAt.delete(player);
     guest.player = player;
     guest.connection = this.authority.connect(
       { id: player, name },
       {
         ordered: true,
-        send: (message) => guest.socket.send(message),
+        send: (message) => {
+          // A socket that breaks is one player's trouble, never the match's.
+          try {
+            guest.socket.send(message);
+          } catch {
+            guest.gone(guest.heardAt);
+          }
+        },
         congested: () => guest.socket.congested(),
       },
     );
     for (const other of this.guests) {
       if (other === guest || other.player !== player) continue;
-      other.socket.close(
-        closeCodes.moved,
-        "Another page plays from this seat.",
-      );
-      other.gone(guest.heardAt);
+      this.showOut(other, guest.heardAt, closeCodes.moved, PLAYS_ELSEWHERE);
     }
+  }
+
+  /** Closes a guest's socket and lets go of them. The other end may never answer the close, so nobody waits for it. */
+  private showOut(guest: Guest, now: number, code: number, why: string): void {
+    guest.gone(now);
+    guest.socket.close(code, why);
+  }
+
+  private clearTheDoor(): void {
+    const waiting = [...this.guests].filter(({ connection }) => !connection);
+    const [first] = waiting;
+    if (waiting.length >= MOST_AT_THE_DOOR)
+      this.showOut(first, first.heardAt, closeCodes.silent, "Too many wait.");
+  }
+
+  /** Whoever is connected to the seat a key belongs to. */
+  private sitterOf(key: string): Guest | undefined {
+    const player = this.seats.get(key);
+    if (player === undefined) return undefined;
+    return [...this.guests].find((guest) => guest.player === player);
   }
 
   private newSeat(): PlayerId | null {
@@ -228,12 +317,10 @@ export class MatchTable {
 
   private lookRound(now: number): void {
     this.lookedRoundAt = now;
-    for (const { socket, connection, heardAt, gone } of this.guests) {
-      if (now - heardAt <= (connection ? SILENT_FOR_MS : HELLO_WITHIN_MS))
-        continue;
-      socket.close(closeCodes.silent, "Nothing was heard.");
-      // The other end may never answer the close, so nobody waits for it.
-      gone(now);
+    for (const guest of this.guests) {
+      const { connection, heardAt } = guest;
+      if (now - heardAt > (connection ? SILENT_FOR_MS : HELLO_WITHIN_MS))
+        this.showOut(guest, now, closeCodes.silent, "Nothing was heard.");
     }
     for (const [player, lostAt] of this.lostAt)
       if (now - lostAt >= this.keepSeatMs) this.free(player);
