@@ -130,12 +130,8 @@ const laterBy = (steps: number, { others, things }: Sight): Sight => ({
 
 /** One player's connection as its host drives it. */
 export interface Connection {
-  /**
-   * Hands over a message that arrived now, and says whether its page follows
-   * this match, so it has heard from it. A malformed one throws, and its
-   * sender should be cut off.
-   */
-  receive(message: Uint8Array, now: number): boolean;
+  /** Hands over a message that arrived now. A malformed one throws, and its sender should be cut off. */
+  receive(message: Uint8Array, now: number): void;
   /**
    * The connection ended. The seat stays until `leave`. Returns whether the
    * player is gone, which they are not when they came back on a newer one.
@@ -299,11 +295,8 @@ export class Authority {
     this.seatsChanged = true;
     return {
       receive: (message, now) => {
-        if (seat.link !== link) return false;
-        if (this.match.broken) {
-          this.tellBroken(link);
-          return false;
-        }
+        if (seat.link !== link) return;
+        if (this.match.broken) return this.tellBroken(link);
         let read: ClientMessage;
         try {
           read = readClientMessage(message, this.game);
@@ -313,10 +306,10 @@ export class Authority {
           const run = runMeant(message);
           if (!run || run === this.run) throw error;
           seat.heardAt = now;
-          return (seat.follows = false);
+          seat.follows = false;
+          return;
         }
         this.receive(seat, read, now);
-        return seat.follows;
       },
       closed: () => {
         if (seat.link !== link) return false;

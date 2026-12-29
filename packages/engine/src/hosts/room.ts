@@ -25,23 +25,16 @@ const keptByTab = (place: string): string => {
 };
 
 /**
- * This tab's key to its seat, and the last one this browser had a seat with. A
- * tab that was closed is opened anew from the link, and its player should not
- * find a stranger's place, or none. A tab that was turned away leaves the
- * browser's key as it was, or the next one would have lost it.
+ * This tab's key, and the one this browser has in this room for good. That one
+ * never changes, so no line that breaks and no server that goes back to its
+ * last save can leave the two with different keys.
  */
-const seatOf = (code: string): Pick<Place, "seat" | "before" | "seated"> => {
+const seatOf = (code: string): Pick<Place, "seat" | "browser"> => {
   const place = `air-jam-seat-${code}`;
   const seat = keptByTab(place);
-  const last = localStorage.getItem(place);
-  return {
-    seat,
-    ...(last && last !== seat && { before: last }),
-    seated: () => {
-      if (localStorage.getItem(place) !== seat)
-        localStorage.setItem(place, seat);
-    },
-  };
+  const browser = localStorage.getItem(place) ?? newSeatKey();
+  localStorage.setItem(place, browser);
+  return { seat, browser };
 };
 
 const turnsSchema = z.array(z.string());

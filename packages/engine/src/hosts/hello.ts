@@ -1,12 +1,16 @@
 import { z } from "zod";
 
-/** The first message on a connection: who is there, and the key to the seat they had. */
+const key = z.string().min(22).max(100);
+
+/** The first message on a connection: who is there, and the keys to the seat they had. */
 export const helloSchema = z
   .object({
-    /** A secret of this page's own; whoever has it has the seat. */
-    seat: z.string().min(22).max(100),
-    /** The key this browser's last page here had: its seat is theirs again if nobody sits there now. */
-    before: z.string().min(22).max(100).optional(),
+    /** A secret of this tab's own, by which one of its connections is known from another tab's. */
+    seat: key,
+    /** A secret its browser keeps for this room for good; whoever has it has the seat. */
+    browser: key.optional(),
+    /** This very page sat here before, so it is no second player of that browser. */
+    again: z.literal(true).optional(),
     name: z.string().trim().min(1).max(40),
   })
   .strict();

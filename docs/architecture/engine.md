@@ -206,18 +206,18 @@ makes a new one and puts it there, so `room.invitation`, or simply the address, 
 what a friend needs. The site the page came from decides the match, at `/match/` and
 the room's code, which is too long to be guessed.
 
-**The seat.** `room.seat` is a secret kept by the tab. Whoever has it has the seat,
-so a lost connection or a reloaded page comes back to the same place, and a new tab
-gets another. Somebody who closed their tab and opens the link again finds their place too:
-the browser remembers the key with which it last had a seat in this room, and a tab that
-was turned away changes nothing about it. If the old page still seems to be there, the new
-one waits up to three seconds: once the old one says goodbye or falls silent, the seat is
-theirs, and if somebody still plays there it stays with them. The room forgets a key only once the browser has shown
-that it knows the next one, so a line may break at any moment of coming back and costs
-nobody their seat. A key is good for this one room only, because another player's computer
-may be what decides the match and reads it. A page connects again by itself and
-shows the last picture meanwhile. A page whose player turned to another tab draws
-nothing, but it goes on answering what it hears and keeps its seat. A seat waits a
+**The seat.** A page says two secrets when it comes: `room.seat`, which its tab keeps, and
+`room.browser`, which its browser keeps for this room. The browser's leads to the seat, and it
+never changes, so a line that breaks at any moment and a server that goes back to its last
+save leave nobody with a key the match doesn't know. The tab's tells whose connection it is:
+a reloaded page takes its place at once, while a new tab waits up to three seconds if
+somebody seems to sit there. Once the old page says goodbye or falls silent, the seat is
+theirs. If it is still played, the new tab gets a seat of its own under its own key, and a
+page that was only left behind and comes back is `refused`. Both keys are good for this one room
+only, because another player's computer may be what decides the match and reads them.
+A page connects again by itself and shows the last picture meanwhile. A page whose player
+turned to another tab draws nothing, but it goes on answering what it hears and keeps its
+seat. A seat waits a
 minute for its player, then it is free and the lead passes on. It does not wait for
 a page that never followed this match, such as one from before an update. When two
 pages have the same seat, as in a duplicated tab, the newer one plays and the older

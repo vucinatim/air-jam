@@ -596,7 +596,16 @@ export class Client implements NetworkSession {
       this.watchLine(now);
       const target = serverNow + this.leadTarget();
       let own = this.ownClock.follow(target, now, this.waits);
-      const latest = Math.floor(serverNow) + MAX_STEPS_AHEAD;
+      // Steps the match has, or still gets, stay; the figure only stood after them.
+      const played = Math.max(
+        this.header!.stepsReceived,
+        this.saidStep,
+        this.stepsToSend.at(-1)?.tick ?? 0,
+      );
+      const latest = Math.min(
+        Math.floor(serverNow) + MAX_STEPS_AHEAD,
+        Math.max(Math.ceil(target), played),
+      );
       if (this.waits && this.tick > latest) {
         this.setBack(latest);
         this.ownClock.rest(now, (own = latest));

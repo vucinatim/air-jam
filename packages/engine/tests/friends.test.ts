@@ -128,15 +128,18 @@ describe("a match whose machine loses time", () => {
     return { match, run };
   };
 
-  it("is played by everybody right after it stood for long, and not only seconds later", () => {
-    const { match, run } = runners();
-    match.stall(10);
-    expect(run(11).most).toBeLessThan(0.35);
-    run(2);
-    const { ran, most } = run(2);
-    expect(ran).toBeGreaterThan(SPEED * 2 * 0.9);
-    expect(most).toBeLessThan(0.35);
-    expect(match.clients.get(1)!.report.aheadSteps).toBeLessThan(30);
+  it("is played by everybody from the first moment after it stood, however long", () => {
+    for (const seconds of [1.5, 10]) {
+      const { match, run } = runners();
+      match.stall(seconds);
+      expect(run(seconds).most).toBeLessThan(0.35);
+      for (let half = 0; half < 6; half += 1) {
+        const { ran, most } = run(0.5);
+        expect(ran).toBeGreaterThan(SPEED * 0.5 * 0.9);
+        expect(most).toBeLessThan(0.35);
+      }
+      expect(match.clients.get(1)!.report.aheadSteps).toBeLessThan(30);
+    }
   });
 
   it("is played by everybody also while its machine is too slow all the time", () => {

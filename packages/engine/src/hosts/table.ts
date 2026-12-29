@@ -58,6 +58,8 @@ interface Guest {
   connection: Connection | null;
   player: PlayerId | null;
   heardAt: number;
+  /** The tab they come from, once they have said so. */
+  tab: string | null;
   /** Who they say they are, while it is not clear yet whether their old page still plays. */
   hello: {
     readonly said: Hello;
@@ -72,12 +74,13 @@ interface Guest {
 interface SavedTable {
   authority: string;
   seats: [key: string, player: PlayerId][];
-  formerly?: [key: string, player: PlayerId][];
 }
 
-const forget = (keys: Map<string, PlayerId>, player: PlayerId): void => {
-  for (const [key, owner] of keys) if (owner === player) keys.delete(key);
-};
+/** The key to the seat somebody asks for: their tab's own if it has one, or else their browser's. */
+const keyOf = (
+  seats: ReadonlyMap<string, PlayerId>,
+  { seat, browser = seat }: Hello,
+): string => (seats.has(seat) ? seat : browser);
 
 /**
  * One match and the people around it: greets them, finds them their seats
@@ -88,13 +91,6 @@ export class MatchTable {
   readonly authority: Authority;
   readonly keepSeatMs: number;
   private readonly seats = new Map<string, PlayerId>();
-  /**
-   * The key each seat had before its player came back with another. A key is
-   * forgotten only once the browser has shown that it knows the next one, so a
-   * line may break at any moment of coming back and costs nobody their seat.
-   * It only leads back: a forgotten old page pushes nobody out with it.
-   */
-  private readonly formerly = new Map<string, PlayerId>();
   /** When each player without a connection was lost. */
   private readonly lostAt = new Map<PlayerId, number>();
   private readonly guests = new Set<Guest>();
@@ -139,9 +135,6 @@ export class MatchTable {
       this.seats.set(key, player);
       this.wait(player, now);
     }
-    for (const [key, player] of before?.formerly ?? [])
-      if ([...this.seats.values()].includes(player))
-        this.formerly.set(key, player);
   }
 
   /** Whether nobody is there, not even someone still at the door. */
@@ -170,6 +163,7 @@ export class MatchTable {
       connection: null,
       player: null,
       heardAt: now,
+      tab: null,
       hello: null,
       allowance: new Allowance(MESSAGES_A_SECOND, MESSAGES_AT_ONCE, now),
     };
@@ -193,11 +187,8 @@ export class MatchTable {
       if (message.length > MAX_CLIENT_MESSAGE_BYTES)
         throw new Error("That is too much at once.");
       if (typeof message === "string") this.greet(guest, message);
-      else if (guest.connection) {
-        const knowsItsKey = guest.connection.receive(message, now);
-        if (knowsItsKey && this.formerly.size > 0)
-          forget(this.formerly, guest.player!);
-      } else if (guest.hello) guest.hello.then = message;
+      else if (guest.connection) guest.connection.receive(message, now);
+      else if (guest.hello) guest.hello.then = message;
       else throw new Error("A greeting comes first.");
     } catch {
       this.showOut(guest, now, closeCodes.misbehaved, NOT_OURS);
@@ -219,7 +210,6 @@ export class MatchTable {
     return JSON.stringify({
       authority: toBase64(this.authority.save()),
       seats: [...this.seats],
-      formerly: [...this.formerly],
     } satisfies SavedTable);
   }
 
@@ -227,38 +217,41 @@ export class MatchTable {
     if (guest.connection || guest.hello)
       throw new Error("One greeting is enough.");
     const said = helloSchema.parse(JSON.parse(text));
-    const player = this.seats.get(said.seat) ?? this.leftSeat(said.before);
-    if (player !== undefined) this.seat(guest, said, player);
-    else if (this.sitterOf(said.before))
+    const key = keyOf(this.seats, said);
+    const sitter = this.sitterOf(key);
+    guest.tab = said.seat;
+    if (sitter && sitter.tab !== said.seat)
       guest.hello = { said, at: guest.heardAt, then: null };
-    else this.seat(guest, said, this.newSeat());
+    else this.seat(guest, said, key);
   }
 
-  /** Somebody comes back while their old page is still there, or seems to be. */
+  /** Somebody comes to a seat where another tab still sits, or seems to. */
   private seatAgain(guest: Guest, now: number): void {
     const { said, at, then } = guest.hello!;
-    const sitter = this.sitterOf(said.before);
+    const key = keyOf(this.seats, said);
+    const sitter = this.sitterOf(key);
     if (sitter && now - at < COMES_BACK_WITHIN_MS) return;
     guest.hello = null;
     guest.heardAt = now;
-    if (sitter && now - sitter.heardAt >= SPOKE_LATELY_MS)
-      this.showOut(sitter, now, closeCodes.moved, PLAYS_ELSEWHERE);
-    this.seat(guest, said, this.leftSeat(said.before) ?? this.newSeat());
+    const isPlayed = sitter && now - sitter.heardAt < SPOKE_LATELY_MS;
+    // A page that was left behind pushes nobody out, and is no player of its own either.
+    if (isPlayed && said.again) {
+      this.showOut(guest, now, closeCodes.moved, PLAYS_ELSEWHERE);
+      return;
+    }
+    this.seat(guest, said, isPlayed ? said.seat : key);
     if (then && guest.connection) this.hear(guest, then, now);
   }
 
-  private seat(
-    guest: Guest,
-    { seat, name }: Hello,
-    player: PlayerId | null,
-  ): void {
+  private seat(guest: Guest, { name }: Hello, key: string): void {
+    const player = this.seats.get(key) ?? this.newSeat();
     if (player === null) {
       const why = "Every seat is taken.";
       this.showOut(guest, guest.heardAt, closeCodes.full, why);
       return;
     }
-    this.seatsChanged ||= !this.seats.has(seat);
-    this.seats.set(seat, player);
+    this.seatsChanged ||= !this.seats.has(key);
+    this.seats.set(key, player);
     this.lostAt.delete(player);
     guest.player = player;
     guest.connection = this.authority.connect(
@@ -296,25 +289,10 @@ export class MatchTable {
   }
 
   /** Whoever is connected to the seat a key belongs to. */
-  private sitterOf(key: string | undefined): Guest | undefined {
-    const player = this.ownerOf(key);
+  private sitterOf(key: string): Guest | undefined {
+    const player = this.seats.get(key);
     if (player === undefined) return undefined;
     return [...this.guests].find((guest) => guest.player === player);
-  }
-
-  /** The seat somebody left by closing their page, for when they come back with another. */
-  private leftSeat(before: string | undefined): PlayerId | undefined {
-    const player = this.ownerOf(before);
-    if (player === undefined || !this.lostAt.has(player)) return undefined;
-    forget(this.seats, player);
-    forget(this.formerly, player);
-    this.formerly.set(before!, player);
-    return player;
-  }
-
-  private ownerOf(before: string | undefined): PlayerId | undefined {
-    if (before === undefined) return undefined;
-    return this.seats.get(before) ?? this.formerly.get(before);
   }
 
   private newSeat(): PlayerId | null {
@@ -330,8 +308,8 @@ export class MatchTable {
   }
 
   private free(player: PlayerId): void {
-    forget(this.seats, player);
-    forget(this.formerly, player);
+    for (const [key, seated] of this.seats)
+      if (seated === player) this.seats.delete(key);
     this.seatsChanged = true;
     this.lostAt.delete(player);
     this.authority.leave(player);
