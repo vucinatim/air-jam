@@ -20,6 +20,7 @@ import type { Link } from "./link";
 import {
   languageOf,
   MAX_COMMANDS_OPEN,
+  MAX_STEPS_AHEAD,
   readClientMessage,
   runMeant,
   writeBroken,
@@ -37,8 +38,6 @@ import {
   type Seen,
 } from "./snapshot";
 
-/** How far ahead of the match a client's controls are kept. */
-const MAX_STEPS_AHEAD = 180;
 /** How late a press may come and still count, played at the next step. */
 const MAX_PRESS_LATE_STEPS = 30;
 /** Without word from a player for this long they are told only so often. */
@@ -174,6 +173,8 @@ export class Authority {
   private seatsChanged = false;
   private lastPlayer = 0;
   private startedAt: number | null = null;
+  /** Steps left out so far; every page set its clock by them. */
+  private lostSteps = 0;
   /** Since when more steps are due than are taken at once. */
   private behindSince: number | null = null;
   private readonly punctuality = new Punctuality();
@@ -383,6 +384,7 @@ export class Authority {
     const most = isTooSlow ? MAX_STEPS_AT_ONCE : MAX_STEPS_BEHIND;
     const lost = waiting > most + 1 ? waiting - most : 0;
     this.startedAt += lost * stepMs;
+    this.lostSteps += lost;
     this.notePunctuality(Math.max(0, waiting - 1) * stepMs, lost * stepMs);
     const last = this.match.world.tick + MAX_STEPS_AT_ONCE;
     while (
@@ -688,6 +690,7 @@ export class Authority {
         baseline,
         you: id,
         decidedBy: this.decidedBy,
+        lost: Math.round(this.lostSteps),
         standing: this.standing,
         run: this.run,
         seed: options.seed,

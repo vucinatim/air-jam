@@ -102,6 +102,62 @@ describe("friends on lines that stall", () => {
   });
 });
 
+describe("a match whose machine loses time", () => {
+  const runners = () => {
+    const match = pretendMatch(field, {
+      bots: [() => ({ run: 1 }), () => ({ run: 1 })],
+      network: networkProfiles.good,
+      seed: 5,
+    });
+    match.play(5);
+    const at = (world: Pick<World, "each">) =>
+      world.each(Body).find(({ owner }) => owner === 1)!.body.position.x;
+    /** Metres somebody ran as the match counts it, and the most in one picture of their own. */
+    const run = (seconds: number) => {
+      const from = at(match.authority.match.world);
+      let last = at(match.clients.get(1)!.world as World);
+      let most = 0;
+      match.play(seconds, ({ player, client }) => {
+        if (player !== 1) return;
+        const now = at(client.world as World);
+        most = Math.max(most, Math.abs(now - last));
+        last = now;
+      });
+      return { ran: at(match.authority.match.world) - from, most };
+    };
+    return { match, run };
+  };
+
+  it("is played by everybody right after it stood for long, and not only seconds later", () => {
+    const { match, run } = runners();
+    match.stall(10);
+    expect(run(11).most).toBeLessThan(0.35);
+    run(2);
+    const { ran, most } = run(2);
+    expect(ran).toBeGreaterThan(SPEED * 2 * 0.9);
+    expect(most).toBeLessThan(0.35);
+    expect(match.clients.get(1)!.report.aheadSteps).toBeLessThan(30);
+  });
+
+  it("is played by everybody also while its machine is too slow all the time", () => {
+    const { match, run } = runners();
+    const { authority } = match;
+    const advance = authority.advance.bind(authority);
+    let last = 0;
+    // It comes to its steps so seldom that only four in ten are taken.
+    authority.advance = (now) => {
+      if (now - last < 640) return;
+      last = now;
+      advance(now);
+    };
+    run(10);
+    const { ran, most } = run(10);
+    expect(ran).toBeGreaterThan(SPEED * 10 * 0.35);
+    expect(most).toBeLessThan(0.35);
+    expect(match.clients.get(1)!.report.aheadSteps).toBeLessThan(120);
+  });
+});
+
 it("judge an aim at a friend by where their screen drew them, however late that friend's line is", () => {
   const Eye = component("eye", { at: int(), sees: float() });
   const Seer = prefab("seer", [Body, Eye]);

@@ -60,6 +60,8 @@ export class Person {
   readonly away: number[] = [];
   /** Steps the match was set back, each time another machine went on with it. */
   readonly setBack: number[] = [];
+  /** What came in each second: how much news, its longest way there and back, the match's step. */
+  readonly seconds: { news: number; worstMs: number; tick: number }[] = [];
   bytes = 0;
   messages = 0;
   firstTick: number | null = null;
@@ -137,8 +139,15 @@ export class Person {
       this.firstTick = header.tick;
       this.firstAt = now;
     }
-    if (header.echo > 0)
-      this.trips.push(((now >>> 0) - header.echo - header.heldMs) | 0);
+    if (header.echo > 0) {
+      const trip = ((now >>> 0) - header.echo - header.heldMs) | 0;
+      this.trips.push(trip);
+      const second = Math.floor((now - this.began) / 1000);
+      const known = (this.seconds[second] ??= { news: 0, worstMs: 0, tick: 0 });
+      known.news += 1;
+      known.worstMs = Math.max(known.worstMs, trip);
+      known.tick = header.tick;
+    }
   }
 
   /** One sixtieth of a second of somebody who runs about and fires. */

@@ -446,4 +446,8 @@ five hundred such things cost a step and a picture.
 
 A match whose steps come late says so to its host, at most every ten seconds and
 with how many of each prefab there are: `onLate`, which the hosts write to their
-log. It steps up to 15 times at once to catch up; what is more is lost time.
+log. It steps up to 15 times at once, and makes up for a pause of up to a second and a
+half. What is more is lost time, and every snapshot says how much that was. A page whose
+clock has run on then waits for the match, and goes back at once to a step that still
+counts, or its player would stand still for everybody else until the two clocks meet. It
+does so only on the match's word: a page that hardly gets to read its mail sees the same.

@@ -49,7 +49,7 @@ export interface ClientMessage {
 }
 
 /** Raised whenever the messages here change. A saved match knows nothing of them and goes on. */
-const WIRE_VERSION = 7;
+const WIRE_VERSION = 8;
 
 /** What a page and a match must agree on to understand each other: the game's data, and these messages. */
 export const languageOf = (game: Game): number =>
@@ -65,6 +65,8 @@ const BROKEN_MESSAGE = 3;
 
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024;
 export const MAX_STEPS_PER_MESSAGE = 64;
+/** How far ahead of the match controls are kept; what comes for later than that is dropped. */
+export const MAX_STEPS_AHEAD = 180;
 export const MAX_COMMANDS_PER_MESSAGE = 16;
 /** Commands of one player the authority holds, from their arrival until the page has the answer. */
 export const MAX_COMMANDS_OPEN = 32;
@@ -305,6 +307,8 @@ export interface SnapshotHeader {
    * snapshot; below zero they missed their step. Null when none came.
    */
   readonly slack: number | null;
+  /** Steps this run has left out because its machine did not keep up, all together. */
+  readonly lost: number;
   /** See `Session.standing`. While it stands, the same snapshot is told again to say so. */
   readonly standing: Standing | null;
   /** Entities made so far for this player, so both sides name the next alike. */
@@ -363,6 +367,7 @@ export const writeSnapshotHeader = (
         ),
   );
   writer.u8(header.decidedBy ?? 0);
+  writer.count(header.lost);
   writer.u16(standingToWire(header.standing));
   writer.count(header.made);
   writer.count(header.answers.length);
@@ -431,6 +436,7 @@ export const readAuthorityMessage = (
   };
   const slack = reader.i16();
   const decidedBy = reader.u8() || null;
+  const lost = reader.count();
   const standing = standingFromWire(reader.u16());
   const made = reader.count();
   const answers = Array.from({ length: reader.count() }, () => {
@@ -468,6 +474,7 @@ export const readAuthorityMessage = (
       ...start,
       slack: slack === NO_SLACK ? null : slack / SLACK_PARTS,
       decidedBy,
+      lost,
       standing,
       made,
       answers,

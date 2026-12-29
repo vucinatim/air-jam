@@ -25,6 +25,7 @@ import {
   MAX_COMMANDS_OPEN,
   MAX_COMMANDS_PER_MESSAGE,
   MAX_PAYLOAD_LENGTH,
+  MAX_STEPS_AHEAD,
   MAX_STEPS_PER_MESSAGE,
   readAuthorityMessage,
   roundFriend,
@@ -208,6 +209,13 @@ export class Client implements NetworkSession {
   /** Messages under way, by when they were sent. */
   private flight = new Flight();
   private lateMs = 0;
+  /** Steps the match has left out; its clock went back by as much. */
+  private lost = 0;
+  /**
+   * Whether it said so just now, and this page waits for it. A page that hardly
+   * gets to read its mail looks the same to itself, and must not.
+   */
+  private waits = false;
   private newsAt = 0;
   /** When controls last came in time, as far as this page can tell. */
   private reachedAt = 0;
@@ -354,7 +362,8 @@ export class Client implements NetworkSession {
     this.upcoming = [];
     this.played = new Played();
     this.happeningsThrough = 0;
-    this.tick = this.compared = 0;
+    this.tick = this.compared = this.lost = 0;
+    this.waits = false;
     this.remaking = null;
     this.stands = null;
     this.hasNews = false;
@@ -500,7 +509,9 @@ export class Client implements NetworkSession {
     if (header.standing) this.hearStanding(header, now);
     else {
       // How late things came is counted from when it goes on.
-      if (this.stands) this.judgeAnew();
+      if (this.stands || header.lost !== this.lost) this.judgeAnew();
+      this.waits ||= header.lost > this.lost;
+      this.lost = header.lost;
       this.stands = null;
       this.noteTiming(header, now);
     }
@@ -583,7 +594,14 @@ export class Client implements NetworkSession {
       const view = this.viewClock.follow(serverNow - behind, now);
       this.report.behindMs = (serverNow - view) * this.stepMs;
       this.watchLine(now);
-      const own = this.ownClock.follow(serverNow + this.leadTarget(), now);
+      const target = serverNow + this.leadTarget();
+      let own = this.ownClock.follow(target, now, this.waits);
+      const latest = Math.floor(serverNow) + MAX_STEPS_AHEAD;
+      if (this.waits && this.tick > latest) {
+        this.setBack(latest);
+        this.ownClock.rest(now, (own = latest));
+      }
+      this.waits &&= own - target > SPARE_STEPS;
       this.lead = own - serverNow;
 
       // What was bending when the page froze goes on bending, not all at once.
@@ -774,6 +792,23 @@ export class Client implements NetworkSession {
         stamped: null,
       });
     this.own = own;
+  }
+
+  /**
+   * The match has lost time, and nothing done here so far ahead of it is taken
+   * any more. The own figure goes on from where it is shown, at a step that counts.
+   */
+  private setBack(tick: number): void {
+    const last = this.guesses.get(this.tick)?.world;
+    const world = last ? this.carried(last, tick) : null;
+    if (this.remaking) this.drop(this.remaking);
+    this.remaking = null;
+    for (const later of [...this.guesses.keys()])
+      if (later >= tick) this.releaseGuess(later);
+    this.guesses.set(tick, { world, stamped: null });
+    this.stepsToSend = this.stepsToSend.filter((step) => step.tick <= tick);
+    this.saidStep = Math.min(this.saidStep, tick);
+    this.tick = tick;
   }
 
   /** Takes one new step with the controls held now. */
