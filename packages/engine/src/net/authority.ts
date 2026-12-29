@@ -173,6 +173,8 @@ export class Authority {
   private seatsChanged = false;
   private lastPlayer = 0;
   private startedAt: number | null = null;
+  /** The start it counted from before it rested because nobody was there. */
+  private restedFrom: number | null = null;
   /** Steps left out so far; every page set its clock by them. */
   private lostSteps = 0;
   /** Since when more steps are due than are taken at once. */
@@ -338,6 +340,7 @@ export class Authority {
 
   /** Stands still until the next `advance`; the time between is not game time. */
   rest(): void {
+    this.restedFrom ??= this.startedAt;
     this.startedAt = null;
   }
 
@@ -374,7 +377,12 @@ export class Authority {
     this.now = now;
     if (this.standsStill(now)) return;
     const stepMs = 1000 / this.game.stepsPerSecond;
-    this.startedAt ??= now - this.match.world.tick * stepMs;
+    const begins = now - this.match.world.tick * stepMs;
+    // The clocks of those who come back ran on meanwhile.
+    if (this.restedFrom !== null)
+      this.lostSteps += Math.max(0, begins - this.restedFrom) / stepMs;
+    this.restedFrom = null;
+    this.startedAt ??= begins;
     if (this.match.broken) return;
     const due = this.exactTick(now);
     const waiting = due - this.match.world.tick;

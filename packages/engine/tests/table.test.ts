@@ -146,3 +146,37 @@ describe("whoever closed their page and opens the link again", () => {
     expect(second.closed).toEqual([closeCodes.full]);
   });
 });
+
+it("lets everybody play again at once after all of them had no line for a while", () => {
+  const { table, come, play, now } = lay();
+  const names = ["Ana", "Borut"];
+  const first = names.map((name) => come(name));
+  for (const { greet } of first) greet();
+  const pages = first.map(({ client }) => client);
+  play(2, pages);
+  for (const { client, guest } of first) {
+    client.connect(null);
+    guest.closed(now());
+  }
+  // Nobody is there, so the match rests, while the clocks of the pages run on.
+  play(9, pages);
+  first.forEach(({ client }, index) => {
+    const guest = table.accept(
+      {
+        congested: () => false,
+        close: () => {},
+        send: (bytes) => client.receive(bytes, now()),
+      },
+      now(),
+    );
+    const seat = first[index].seat;
+    guest.receive(JSON.stringify({ seat, name: names[index] }), now());
+    client.connect({
+      ordered: true,
+      congested: () => false,
+      send: (bytes) => guest.receive(bytes, now()),
+    });
+  });
+  play(3, pages);
+  for (const { report } of pages) expect(report.aheadSteps).toBeLessThan(20);
+});
