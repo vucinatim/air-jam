@@ -86,13 +86,13 @@ describe("somebody who doesn't behave", () => {
 describe("whoever closed their page and opens the link again", () => {
   /** A table for two, both of whom play. */
   const full = () => {
-    const { come, play, now } = lay({ ...ballArena, players: 2 });
+    const { table, come, play, now } = lay({ ...ballArena, players: 2 });
     const ana = come("Ana");
     const bor = come("Borut");
     ana.greet();
     bor.greet();
     play(1, [ana.client, bor.client]);
-    return { come, play, now, ana, bor };
+    return { table, come, play, now, ana, bor };
   };
 
   it("has their seat back, also when the old page's goodbye comes only after them", () => {
@@ -107,20 +107,70 @@ describe("whoever closed their page and opens the link again", () => {
     expect(back.client.me).toBe(bor.client.me);
   });
 
-  it("has it back also when the new page's line breaks before it heard that it sits", () => {
+  /**
+   * A browser opens the link in one tab after another, and each line but the
+   * last breaks after so many messages, whichever way they went.
+   */
+  const comeBack = (breaksAfter: readonly number[], goodbyeAt: number) => {
+    const { table, now, play, ana, bor } = full();
+    let kept = bor.seat;
+    let step = 0;
+    const open = (name: string, messages: number) => {
+      const client = new Client(ballArena, 40 + step);
+      const seat = name.padEnd(22, "-");
+      let left = messages;
+      const passes = () => (left -= 1) >= 0;
+      const closed: number[] = [];
+      const guest = table.accept(
+        {
+          congested: () => false,
+          close: (code) => closed.push(code),
+          send: (bytes) => {
+            if (!passes()) return;
+            // As a page does: its key counts once it was spoken to.
+            kept = seat;
+            client.receive(bytes, now());
+          },
+        },
+        now(),
+      );
+      if (passes())
+        guest.receive(JSON.stringify({ seat, before: kept, name }), now());
+      client.connect({
+        ordered: true,
+        congested: () => false,
+        send: (bytes) => void (passes() && guest.receive(bytes, now())),
+      });
+      for (let picture = 0; picture < 12; picture += 1) {
+        if ((step += 1) === goodbyeAt) bor.guest.closed(now());
+        play(1 / 60, [ana.client, client]);
+      }
+      return { client, guest, closed };
+    };
+    breaksAfter.forEach((messages, index) => {
+      const { guest } = open(`Try ${index}`, messages);
+      guest.closed(now());
+    });
+    const last = open("The last", Number.POSITIVE_INFINITY);
+    play(4, [ana.client, last.client]);
+    expect(last.closed).toEqual([]);
+    expect(last.client.me).toBe(bor.client.me);
+  };
+
+  it("has it back whenever the line breaks on the way, also twice", () => {
+    for (const goodbyeAt of [1, 6, 14])
+      for (let first = 0; first <= 6; first += 1) {
+        comeBack([first], goodbyeAt);
+        for (const second of [0, 1, 2, 4]) comeBack([first, second], goodbyeAt);
+      }
+  });
+
+  it("is not pushed out by the page that was forgotten", () => {
     const { come, play, now, ana, bor } = full();
-    const cut = come("Cut off");
-    cut.greet(bor.seat);
     bor.guest.closed(now());
-    // The seat is theirs at the table, and nothing of that reaches the browser.
-    play(1 / 60, [ana.client]);
-    cut.guest.closed(now());
     const back = come("Borut again");
     back.greet(bor.seat);
     play(0.5, [ana.client, back.client]);
-    expect(back.client.me).toBe(bor.client.me);
-
-    // The page that was closed first is no way to push them out.
     const old = come("Borut");
     old.greet();
     play(4, [ana.client, back.client, old.client]);

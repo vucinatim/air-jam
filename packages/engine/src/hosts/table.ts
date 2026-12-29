@@ -75,6 +75,10 @@ interface SavedTable {
   formerly?: [key: string, player: PlayerId][];
 }
 
+const forget = (keys: Map<string, PlayerId>, player: PlayerId): void => {
+  for (const [key, owner] of keys) if (owner === player) keys.delete(key);
+};
+
 /**
  * One match and the people around it: greets them, finds them their seats
  * again and steps the match while anyone is there. A platform gives it the
@@ -85,9 +89,10 @@ export class MatchTable {
   readonly keepSeatMs: number;
   private readonly seats = new Map<string, PlayerId>();
   /**
-   * The key each seat had before its player came back with another. It leads
-   * back there and no more: their browser may never have heard that the new
-   * one counts, and a forgotten old page must not push them out.
+   * The key each seat had before its player came back with another. A key is
+   * forgotten only once the browser has shown that it knows the next one, so a
+   * line may break at any moment of coming back and costs nobody their seat.
+   * It only leads back: a forgotten old page pushes nobody out with it.
    */
   private readonly formerly = new Map<string, PlayerId>();
   /** When each player without a connection was lost. */
@@ -188,8 +193,11 @@ export class MatchTable {
       if (message.length > MAX_CLIENT_MESSAGE_BYTES)
         throw new Error("That is too much at once.");
       if (typeof message === "string") this.greet(guest, message);
-      else if (guest.connection) guest.connection.receive(message, now);
-      else if (guest.hello) guest.hello.then = message;
+      else if (guest.connection) {
+        const knowsItsKey = guest.connection.receive(message, now);
+        if (knowsItsKey && this.formerly.size > 0)
+          forget(this.formerly, guest.player!);
+      } else if (guest.hello) guest.hello.then = message;
       else throw new Error("A greeting comes first.");
     } catch {
       this.showOut(guest, now, closeCodes.misbehaved, NOT_OURS);
@@ -298,7 +306,8 @@ export class MatchTable {
   private leftSeat(before: string | undefined): PlayerId | undefined {
     const player = this.ownerOf(before);
     if (player === undefined || !this.lostAt.has(player)) return undefined;
-    this.forgetKeys(player);
+    forget(this.seats, player);
+    forget(this.formerly, player);
     this.formerly.set(before!, player);
     return player;
   }
@@ -306,11 +315,6 @@ export class MatchTable {
   private ownerOf(before: string | undefined): PlayerId | undefined {
     if (before === undefined) return undefined;
     return this.seats.get(before) ?? this.formerly.get(before);
-  }
-
-  private forgetKeys(player: PlayerId): void {
-    for (const keys of [this.seats, this.formerly])
-      for (const [key, owner] of keys) if (owner === player) keys.delete(key);
   }
 
   private newSeat(): PlayerId | null {
@@ -326,7 +330,8 @@ export class MatchTable {
   }
 
   private free(player: PlayerId): void {
-    this.forgetKeys(player);
+    forget(this.seats, player);
+    forget(this.formerly, player);
     this.seatsChanged = true;
     this.lostAt.delete(player);
     this.authority.leave(player);
