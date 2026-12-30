@@ -502,9 +502,10 @@ that subset, which makes no model calls and does not affect model-confidence
 statistics. Older records omit `automatic`. Reading a run while it
 plays returns the live summary; the final record is the digest. Records also carry
 `hostPace`: the host's frames per second and simulation speed during play (1 =
-real time), from the slowest fixed-step loop on the page. The result of a passed
-test spells out this speed when measured and explains any missing browser clip.
-A speed well below 1 means the run does not reflect real timing.
+real time), from the slowest fixed-step loop on the page. A passed test spells
+out this speed when measured and explains any missing browser clip. A replay
+clip is identified as a replay, with the live pace beside it even if the test
+ended inconclusively. A speed well below 1 means the run does not reflect real timing.
 Sustained low confidence is a signal that the brief or the game may be unclear
 to a newcomer, not a measure of fun.
 

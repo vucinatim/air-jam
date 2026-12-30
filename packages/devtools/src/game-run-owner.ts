@@ -2440,21 +2440,23 @@ export class GameRunOwner {
           message:
             "Trace byte allowance was exhausted; evidence is incomplete.",
         };
-      if (run.record.end.outcome === "passed") {
-        const { end, hostPace, evidence } = run.record;
-        if (hostPace)
-          end.message += ` The host simulated at ${Math.round(hostPace.simulationSpeed * 100)}% of real time.`;
-        const clip = evidence?.clip;
-        if (clip?.status === "not-captured" && clip.reason !== "headless") {
-          const reason =
-            run.replayClip && clip.reason === "capture-failed"
-              ? "The test could not render a clip from its saved inputs."
-              : missingClipMessage[clip.reason];
-          end.message += ` No clip was saved. ${reason}`;
-        } else if (clip?.status === "captured" && run.replayClip) {
-          end.message +=
-            " The clip was rendered from the match's saved inputs.";
-        }
+      const { end, hostPace, evidence } = run.record;
+      const clip = evidence?.clip;
+      const replayRendered = run.replayClip && clip?.status === "captured";
+      if (hostPace && (end.outcome === "passed" || replayRendered))
+        end.message += ` The host simulated at ${Math.round(hostPace.simulationSpeed * 100)}% of real time.`;
+      if (replayRendered) {
+        end.message += " The clip was rendered from the match's saved inputs.";
+      } else if (
+        end.outcome === "passed" &&
+        clip?.status === "not-captured" &&
+        clip.reason !== "headless"
+      ) {
+        const reason =
+          run.replayClip && clip.reason === "capture-failed"
+            ? "The test could not render a clip from its saved inputs."
+            : missingClipMessage[clip.reason];
+        end.message += ` No clip was saved. ${reason}`;
       }
       await attempt(() =>
         this.trace(run, { kind: "ended", end: run.record.end, cleanup }),

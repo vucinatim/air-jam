@@ -161,7 +161,7 @@ async function render() {
       for (let interval = retainedIntervals; interval >= 0; interval--) {
         const tick =
           lastTick -
-          Math.floor((interval * CLIP_FRAME_INTERVAL_MS) / log.stepMs);
+          Math.round((interval * CLIP_FRAME_INTERVAL_MS) / log.stepMs);
         if (tick >= firstTick) sampleTicks.add(tick);
       }
       const frames: z.infer<typeof clipFrameSchema>[] = [];
