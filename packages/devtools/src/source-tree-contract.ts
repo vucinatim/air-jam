@@ -1,6 +1,3 @@
-import { lstatSync, readdirSync, type Stats } from "node:fs";
-import { join } from "node:path";
-
 /** Rebuildable paths at a game's root that Studio can reclaim from a saved draft. */
 export const SOURCE_RECLAIMABLE_PATHS = [
   "node_modules",
@@ -62,52 +59,35 @@ export const isDigestOnlySourceFile = (entry: { path: string; size: number }) =>
     entry.path,
   );
 
-const projectWalker = (
-  fileSystem: { lstatSync: typeof lstatSync; readdirSync: typeof readdirSync },
-  joinPath: typeof join,
-  generated: RegExp,
-) =>
-  function* walk(
-    directory: string,
-    options: { ignoreGit?: boolean; byteOrder?: boolean },
-    relative = "",
-  ): Generator<{ filename: string; absolute: string; stat: Stats }> {
-    const names = fileSystem.readdirSync(directory);
-    names.sort(
-      options.byteOrder
-        ? (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))
-        : undefined,
-    );
-    for (const name of names) {
-      const filename = relative ? `${relative}/${name}` : name;
-      if (generated.test(filename) || (options.ignoreGit && name === ".git"))
-        continue;
-      const absolute = joinPath(directory, name);
-      const stat = fileSystem.lstatSync(absolute);
-      if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink())
-        throw new Error(`Unsupported source entry: ${filename}`);
-      yield { filename, absolute, stat };
-      if (stat.isDirectory()) yield* walk(absolute, options, filename);
-    }
-  };
-
-/** Project entries in deterministic order, without following symbolic links. */
-export const walkProjectSource = projectWalker(
-  { lstatSync, readdirSync },
-  join,
-  GENERATED_SOURCE_PATH,
-);
-
-// The standalone programs use the same walk before a workspace has installed packages.
+// The workspace runs this after the worker has been bundled, without its dependencies.
 const sourceWalkProgram = `
 const fs = require('node:fs');
-const walk = (${projectWalker.toString()})(fs, require('node:path').join, ${GENERATED_SOURCE_PATH});
+const path = require('node:path');
+const generated = ${GENERATED_SOURCE_PATH};
+function* walk(directory, options, relative = '') {
+  const names = fs.readdirSync(directory);
+  names.sort(options.byteOrder
+    ? (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))
+    : undefined);
+  for (const name of names) {
+    const filename = relative ? relative + '/' + name : name;
+    if (generated.test(filename) || (options.ignoreGit && name === '.git')) continue;
+    const absolute = path.join(directory, name);
+    const stat = fs.lstatSync(absolute);
+    if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink())
+      throw new Error('Unsupported source entry: ' + filename);
+    yield { filename, absolute, stat };
+    if (stat.isDirectory()) yield* walk(absolute, options, filename);
+  }
+}
 `;
 
-/** Lists the files and links Studio can stage as individual repository entries. */
+/** Lists stageable paths, or all source entries in archive order when asked to pack. */
 export const SOURCE_PATHS_PROGRAM = `${sourceWalkProgram}
-for (const { filename, stat } of walk(process.argv[1], { ignoreGit: true })) {
-  if (!stat.isDirectory()) process.stdout.write(filename + '\\0');
+const archive = process.argv[2] === 'archive';
+const options = { ignoreGit: !archive, byteOrder: archive };
+for (const { filename, stat } of walk(process.argv[1], options)) {
+  if (archive || !stat.isDirectory()) process.stdout.write(filename + '\\0');
 }
 `;
 
