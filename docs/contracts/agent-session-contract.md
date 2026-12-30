@@ -275,9 +275,14 @@ MCP `start_game_run` accepts the same kind and intent.
 
 The caller supplies a stable UUID `runId`. An identical retry returns the same
 admission, a changed request conflicts, and a retained run ID from a previous
-owner cannot start another trial. A manifest is persisted before asynchronous
-startup. Tests have up to ten minutes to start. Their requested play-time budget
-(also at most ten minutes) begins after startup. Decision-count budgets
+owner cannot start another trial. Owned browser tests require a standalone game
+with its own `pnpm-lock.yaml`. Admission refuses a workspace game immediately.
+Create a standalone copy from the template outside the workspace, install with
+pnpm, and start the test there. A local scaffold from exact tarballs keeps the
+package archives beside the lockfile so the sealed copy can install the same
+bytes. A manifest is persisted before asynchronous startup. Tests have up to ten
+minutes to start. Their requested play-time budget (also at most ten minutes)
+begins after startup. Decision-count budgets
 are explicit; an incomplete budget exit is inconclusive, never a passed test.
 Startup completion events identify game resolution, build sealing or reuse (owned
 targets), evaluator startup (tests), policy preparation and session opening. If

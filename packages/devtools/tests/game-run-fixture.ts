@@ -1,7 +1,7 @@
 import type { ControllerLeasedControlAck } from "@air-jam/sdk/protocol";
 import type { HostObservation } from "@air-jam/sdk/runtime-control";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, vi } from "vitest";
@@ -155,6 +155,13 @@ export async function fixture({
   decisions,
 }: { decisions?: DecisionProvider["ask"] } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "airjam-run-"));
+  await Promise.all([
+    writeFile(
+      path.join(root, "package.json"),
+      '{"dependencies":{"@air-jam/sdk":"1.0.0"}}',
+    ),
+    writeFile(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n"),
+  ]);
   const events: string[] = [];
   const session: GameRunSession = {
     clock: wallClock,

@@ -150,6 +150,19 @@ export const detectProjectContext = async ({
   };
 };
 
+/** Requires a project whose own lockfile can be installed from a sealed copy. */
+export async function assertSealableGameProject(projectDir: string) {
+  const context = await detectProjectContext({ cwd: projectDir });
+  if (
+    context.mode !== "standalone-game" ||
+    context.packageManager !== "pnpm" ||
+    context.rootDir !== projectDir
+  )
+    throw new Error(
+      "pinned_build_unsupported: An owned browser test needs a standalone game with its own pnpm-lock.yaml. Create a standalone copy from the game's template outside the workspace, install it with pnpm, and run the test from that directory.",
+    );
+}
+
 const collectAirJamPackages = (
   packageJson: PackageJson | null,
 ): Record<string, string> => {

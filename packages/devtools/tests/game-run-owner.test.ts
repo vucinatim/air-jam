@@ -102,6 +102,22 @@ it("joins the creator's room alongside humans and keeps access out of records an
   }
 });
 
+it("refuses an owned test before admission when the game cannot seal its dependencies", async () => {
+  const f = await fixture();
+  const lockfile = path.join(f.root, "pnpm-lock.yaml");
+  await rm(lockfile);
+  await expect(f.owner.start(f.request)).rejects.toThrow(
+    "pinned_build_unsupported: An owned browser test needs a standalone game with its own pnpm-lock.yaml.",
+  );
+  expect(f.owner.list()).toEqual([]);
+  expect(io.build).not.toHaveBeenCalled();
+
+  await writeFile(lockfile, "lockfileVersion: '9.0'\n");
+  await expect(f.owner.start(f.request)).resolves.toMatchObject({
+    runId: f.request.runId,
+  });
+});
+
 it("refuses current-room admission without delegated access and refuses access on owned tests", async () => {
   const f = await fixture();
   await expect(

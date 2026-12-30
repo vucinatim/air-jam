@@ -97,6 +97,31 @@ const parseNamedSpecs = (values: string[] | undefined): Map<string, string> => {
   return namedSpecs;
 };
 
+/** Keeps exact local package archives readable from a sealed copy of the game. */
+const keepLocalPackageArchives = async (
+  targetDir: string,
+  ...specsByName: Map<string, string>[]
+) => {
+  const copies = new Map<string, string>();
+  for (const specs of specsByName) {
+    for (const [name, spec] of specs) {
+      if (!spec.startsWith("file:")) continue;
+      const source = spec.slice("file:".length);
+      if (!path.isAbsolute(source) || path.extname(source) !== ".tgz")
+        continue;
+      let local = copies.get(source);
+      if (!local) {
+        const filename = `${copies.size}-${path.basename(source)}`;
+        local = `airjam-package-tarballs/${filename}`;
+        await fs.ensureDir(path.join(targetDir, "airjam-package-tarballs"));
+        await fs.copyFile(source, path.join(targetDir, local));
+        copies.set(source, local);
+      }
+      specs.set(name, `file:${local}`);
+    }
+  }
+};
+
 const applyNamedSpecs = (
   pkg: ScaffoldPackageJson,
   dependencySpecs: Map<string, string>,
@@ -304,6 +329,7 @@ export const runScaffoldCommand = async (
       normalizedPkg.devDependencies,
       manifest,
     );
+    await keepLocalPackageArchives(targetDir, dependencySpecs, overrideSpecs);
     applyNamedSpecs(normalizedPkg, dependencySpecs, overrideSpecs);
     await fs.writeJson(pkgPath, normalizedPkg, { spaces: 2 });
   }

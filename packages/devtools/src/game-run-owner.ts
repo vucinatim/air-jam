@@ -20,10 +20,12 @@ import {
   open,
   readFile,
   rename,
+  rmdir,
   type FileHandle,
 } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { assertSealableGameProject } from "./context.js";
 import type { ControllerDisconnection } from "./controller-protocol.js";
 import { CurrentRoomStopped } from "./current-room-host.js";
 import type { DecisionAnswer, DecisionProvider } from "./decision-provider.js";
@@ -499,6 +501,14 @@ export class GameRunOwner {
           );
         run.record = retained;
         return;
+      }
+      if (request.target.kind === "owned") {
+        try {
+          await assertSealableGameProject(this.options.projectDir);
+        } catch (error) {
+          await rmdir(run.directory);
+          throw error;
+        }
       }
       await this.persist(run);
     })();
