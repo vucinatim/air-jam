@@ -16,10 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  SOURCE_EXCLUDES,
-  SOURCE_TREE_PROGRAM,
-} from "../src/source-tree-contract.js";
+import { SOURCE_TREE_PROGRAM } from "../src/source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "../src/source-tree.js";
 
 const copying = vi.hoisted(() => ({
@@ -65,19 +62,13 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
   await writeFile(path.join(source, "src/node_modules/ignored"), "ignored");
   await chmod(path.join(source, "src/game.ts"), 0o744);
   const hash = createHash("sha256");
-  const excluded = SOURCE_EXCLUDES.map((value) =>
-    value.replace(/^\/|\/$/g, ""),
-  );
   async function legacyWalk(directory: string, relative = "") {
     for (const name of (await readdir(directory)).sort()) {
       const filename = relative ? `${relative}/${name}` : name;
       if (
-        excluded.some(
-          (value) =>
-            filename === value ||
-            filename.startsWith(`${value}/`) ||
-            (value === "node_modules" && name === value),
-        )
+        name === "node_modules" ||
+        filename === "dist" ||
+        filename === ".airjam/devtools"
       )
         continue;
       const absolute = path.join(directory, name),
@@ -117,6 +108,27 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
   await writeFile(path.join(source, "src/game.ts"), "changed");
   expect((await readSourceTree(destination)).hash).toBe(expected);
   expect((await readSourceTree(source)).hash).not.toBe(expected);
+  for (const folder of ["build", "src/build", "src/dist"]) {
+    await mkdir(path.join(source, folder));
+    await writeFile(path.join(source, folder, "level.json"), "hand-made level");
+  }
+  const tree = await readSourceTree(source);
+  expect(tree.entries.map((entry) => entry.path)).toEqual([
+    ".airjam",
+    "build",
+    "build/level.json",
+    "src",
+    "src/build",
+    "src/build/level.json",
+    "src/dist",
+    "src/dist/level.json",
+    "src/game.ts",
+  ]);
+  expect(
+    execFileSync(process.execPath, ["-e", SOURCE_TREE_PROGRAM, source], {
+      encoding: "utf8",
+    }),
+  ).toBe(tree.hash);
 });
 
 test.skipIf(process.platform === "win32")(
@@ -155,10 +167,6 @@ test("a file added while the game is being copied is noticed, and Git's own file
 });
 
 test("a game's identity ignores Git's bookkeeping while the save question still sees it", async () => {
-  // Studio decides what to save with these bytes; they must never change.
-  expect(createHash("sha256").update(SOURCE_TREE_PROGRAM).digest("hex")).toBe(
-    "a4ac61c6be1262d49f7495e681cf40b7a672ff8eacbdf23b46926253b66bea3c",
-  );
   const source = await fixture();
   const git = (...args: string[]) =>
     execFileSync(

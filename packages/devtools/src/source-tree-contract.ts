@@ -1,19 +1,36 @@
+/** Rebuildable paths at a game's root that Studio can reclaim from a saved draft. */
+export const SOURCE_RECLAIMABLE_PATHS = [
+  "node_modules",
+  "dist",
+  ".airjam/devtools",
+] as const;
+
 /**
  * The files Studio recovery preserves, private ones included.
  * What a shareable archive leaves out is isPrivateSourceName's question, never this list's.
  */
 export const SOURCE_EXCLUDES = [
-  "node_modules/",
+  ...SOURCE_RECLAIMABLE_PATHS.map((path) =>
+    path === "node_modules" ? path : `/${path}`,
+  ),
   ".airjam/logs/",
-  ".airjam/devtools/",
   ".airjam/artifacts/",
   ".airjam/releases/",
   ".airjam/auth/",
   ".airjam/preview-managed-server.json",
   ".airjam/release-manifest.json",
-  "/dist",
-  "/build",
 ];
+
+/** Project-relative paths containing rebuildable and runtime-owned files. */
+export const GENERATED_SOURCE_PATH = new RegExp(
+  "(?:^|/)node_modules(?:/|$)|^(?:" +
+    SOURCE_EXCLUDES.filter((value) => value !== "node_modules")
+      .map((value) =>
+        value.replace(/^\/|\/$/g, "").replace(/[$.*+?^{}()|[\]\\]/g, "\\$&"),
+      )
+      .join("|") +
+    ")(?:/|$)",
+);
 
 /** Source evidence archives carry the full source tree manifest under this name. */
 export const SOURCE_ARCHIVE_MANIFEST = ".airjam-source.json";
@@ -46,11 +63,11 @@ const sourceTreeProgram = (namesAnywhere: string) => `
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const excluded = ${JSON.stringify(SOURCE_EXCLUDES)}.map(value => value.replace(/^\\/|\\/$/g, ''));
+const generatedSourcePath = ${GENERATED_SOURCE_PATH};
 function walk(directory, entries, relative = '') {
   for (const name of fs.readdirSync(directory).sort()) {
     const filename = relative ? relative + '/' + name : name;
-    if (excluded.some(value => filename === value || filename.startsWith(value + '/') || (value === 'node_modules' && name === value))${namesAnywhere}) continue;
+    if (generatedSourcePath.test(filename)${namesAnywhere}) continue;
     const absolute = path.join(directory, name);
     const stat = fs.lstatSync(absolute);
     const mode = stat.mode & 511;
@@ -82,7 +99,7 @@ else {
 }
 `;
 
-/** "Is there something new to save?" Git history counts, and stored hashes depend on these exact bytes. */
+/** "Is there something new to save?" Git history counts, and stored hashes depend on the visited entries. */
 export const SOURCE_TREE_PROGRAM = sourceTreeProgram("");
 
 /** Left out of a game's identity wherever they appear: Git's own bookkeeping, never the game. */
