@@ -33,6 +33,7 @@ import {
   type GameRunSession,
 } from "./game-run-owner.js";
 import type { CurrentRoomSeatClaim } from "./game-run-protocol.js";
+import { renderGameRunReplayClip } from "./game-run-replay-clip.js";
 import { GameSessionOperations } from "./game-session-operations.js";
 import { gameSessionOperationSchemas } from "./game-session-protocol.js";
 import type { HeadlessRoom } from "./headless-room.js";
@@ -761,6 +762,14 @@ export function createGameSessionRuntime(ownerInstanceId = randomUUID()) {
         summary,
         clock: room?.clock ?? wallClock,
         requestHost: session.requestHost,
+        ...(build && {
+          renderReplayClip: (request) =>
+            renderGameRunReplayClip({
+              ...request,
+              projectDir: options.cwd ?? process.cwd(),
+              manifestPath: build.manifestPath,
+            }),
+        }),
         watch: watchController(summary.controllerSessionId),
         watchHost: (onEvent, signal) =>
           watchControllerSessionVisuals({

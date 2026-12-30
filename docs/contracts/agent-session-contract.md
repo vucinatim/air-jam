@@ -276,8 +276,8 @@ MCP `start_game_run` accepts the same kind and intent.
 The caller supplies a stable UUID `runId`. An identical retry returns the same
 admission, a changed request conflicts, and a retained run ID from a previous
 owner cannot start another trial. A manifest is persisted before asynchronous
-startup. For tests, the play-time budget (at most ten minutes) begins after setup;
-startup has a separate deadline of the same duration. Decision-count budgets
+startup. Tests have up to ten minutes to start. Their requested play-time budget
+(also at most ten minutes) begins after startup. Decision-count budgets
 are explicit; an incomplete budget exit is inconclusive, never a passed test.
 Startup completion events identify game resolution, build sealing or reuse (owned
 targets), evaluator startup (tests), policy preparation and session opening. If
@@ -502,9 +502,9 @@ that subset, which makes no model calls and does not affect model-confidence
 statistics. Older records omit `automatic`. Reading a run while it
 plays returns the live summary; the final record is the digest. Records also carry
 `hostPace`: the host's frames per second and simulation speed during play (1 =
-real time), from the slowest fixed-step loop on the page. A host that cannot keep
-up runs the game in slow motion, which makes a test easier than real play, so a
-speed well below 1 means the run does not reflect real timing.
+real time), from the slowest fixed-step loop on the page. The result of a passed
+test spells out this speed when measured and explains any missing browser clip.
+A speed well below 1 means the run does not reflect real timing.
 Sustained low confidence is a signal that the brief or the game may be unclear
 to a newcomer, not a measure of fun.
 
@@ -761,10 +761,15 @@ failed, replaced, unreachable and headless screens. `clipArtifactSchema` from
 `@air-jam/sdk/runtime-control` validates `clip.json`; frame offsets and duration
 are measured since the original host-clock start, including any dropped prefix.
 Stopping trims the retained frames at the frozen stop time before any pages are read.
-The run owner records clips for test and play runs reached through host-agent
-requests, with an integrity receipt beside the final observation. Clip failure
-never changes a gameplay verdict or end reason. Its `clip-failure` trace keeps the
-original error message alongside the mapped not-captured reason.
+For owned tests whose built game advertises replay and exposes a simulation
+clock, the run owner renders the last 15 seconds of simulated play from the
+saved input log after closing the live session. It uses the same pinned build
+and publishes the clip only if the replay agrees with the final observation.
+Games without replay and tests in the creator's current room still capture live.
+Live capture starts alongside play and begins stopping as soon as play ends.
+The clip has an integrity receipt beside the final observation. Clip failure
+never changes a gameplay verdict or end reason. Its `clip-failure` trace keeps
+the original error message alongside the mapped not-captured reason.
 
 On-request Studio clips choose `delivery: "video"` and 33 ms. The SDK records its
 persistent canvas through `captureStream(30)` and VP9 `MediaRecorder` at 4 Mbps,
@@ -777,8 +782,8 @@ at most 60 seconds and retains at most 32 MiB of encoded video. While recording,
 `video.nextChunk` with `fromChunk` until null to receive bounded base64 pages,
 each at most 768 KiB. Each page includes stable MIME type and dimensions. Stop is
 idempotent, and replacing the runtime or evicting a delivered clip releases its
-stream and bytes. Test-record clips retain the default `pages` delivery and
-100 ms JPEG sampling described above.
+stream and bytes. Test-record clips use 100 ms JPEG sampling for live and replay
+capture.
 
 Simulated hosts also record their input log from construction, including their
 real seed and initial settings. `input-log-read {roomId, runtimeId, cut,

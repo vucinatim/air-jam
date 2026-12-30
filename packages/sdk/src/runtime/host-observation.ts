@@ -5,6 +5,7 @@ import type {
   HostAgentRequest,
   HostAgentResponse,
 } from "./contracts/agent-control";
+import { CLIP_FRAME_MAX_EDGE, CLIP_FRAME_QUALITY } from "./contracts/clip";
 import {
   HOST_OBSERVATION_TIMEOUT_MS,
   hostObservationRequestSchema,
@@ -145,7 +146,12 @@ export async function observeHostRuntime(
   const image =
     request.includeImage && capture
       ? await beforeDeadline(
-          () => capture({ maxEdge: 1280, quality: 0.8 }),
+          () =>
+            capture(
+              request.imagePurpose === "clip"
+                ? { maxEdge: CLIP_FRAME_MAX_EDGE, quality: CLIP_FRAME_QUALITY }
+                : { maxEdge: 1280, quality: 0.8 },
+            ),
           deadline,
         )
       : null;

@@ -7,6 +7,7 @@ import type { DecisionProvider } from "../src/decision-provider.js";
 import type { GameRunOwner, GameRunSession } from "../src/game-run-owner.js";
 import {
   gameRunRecordSchema,
+  MAXIMUM_GAME_RUN_MS,
   MAXIMUM_GAME_RUN_TRACE_BYTES,
   startTestGameRunSchema,
 } from "../src/game-run-protocol.js";
@@ -301,7 +302,8 @@ it("owns one fresh session, retains the final actual observation before teardown
   expect(record.end).toEqual({
     reason: "completed",
     outcome: "passed",
-    message: "Observed the expected count.",
+    message:
+      "Observed the expected count. The host simulated at 25% of real time. No clip was saved. The recording host did not return a clip.",
   });
   expect(record.cleanup).toMatchObject({
     seats: [{ seatId: "player", release: { status: "applied" } }],
@@ -990,7 +992,7 @@ it("ends stale setup retries at the run deadline without judging gameplay", asyn
   f.session.control = vi.fn(async (request) => {
     if (request.operation.kind !== "action") return control(request);
     if (++rejected === 4)
-      now.mockReturnValue(performance.now() + f.request.budget.durationMs);
+      now.mockReturnValue(performance.now() + MAXIMUM_GAME_RUN_MS);
     return { status: "rejected", reason: "stale_decision" } as const;
   });
   try {
@@ -2053,6 +2055,26 @@ it("refuses intents and steering for seats the profile does not have", async () 
   await g.owner.stop(g.request.runId);
 });
 
+it("reports the last host tick when the browser stops answering during play", async () => {
+  const f = await fixture();
+  const original = f.session.observe;
+  f.session.observe = vi.fn(async (options) => {
+    if (io.decide.mock.calls.length)
+      throw new Error("evaluation_timeout: Owned game evaluation timed out.");
+    const observation = await original(options);
+    observation.ticks = { before: 40, after: 41 };
+    return observation;
+  });
+  await f.owner.start(f.request);
+  const record = await f.ended();
+  expect(record.end).toMatchObject({
+    outcome: "inconclusive",
+    message: expect.stringContaining(
+      "The run could not read the game host during play. The last observed simulation tick was 41.",
+    ),
+  });
+});
+
 it.each([true, false])(
   "retains the freeze cause in the terminal run (fault=%s)",
   async (hasFault) => {
@@ -2206,14 +2228,17 @@ it.each([
   "retains honest %s clip evidence without changing the run end",
   async (status) => {
     const f = await fixture();
+    const recorderReady = Promise.withResolvers<void>();
     let clipId = "";
     f.session.requestHost = vi.fn<NonNullable<GameRunSession["requestHost"]>>(
       async (request) => {
         if (request.operation === "clip-start") {
           if (status === "busy")
             throw new Error("clip_busy: Four clips are already recording");
-          if (status === "unsupported")
+          if (status === "unsupported") {
+            await recorderReady.promise;
             throw new Error("clip_unsupported: No screen");
+          }
           clipId = request.clipId;
           return {
             operation: "clip-start",
@@ -2223,6 +2248,7 @@ it.each([
         }
         if (request.operation !== "clip-read")
           throw new Error("Unexpected request");
+        f.events.push("clip-read");
         if (status === "runtime-replaced")
           throw new Error("clip_not_found: disposed");
         if (status === "host-unavailable")
@@ -2267,6 +2293,12 @@ it.each([
         saveInputLog: null,
       });
     }
+    if (status === "unsupported") {
+      io.decide.mockResolvedValue({
+        control: { kind: "action", actionId: "tap" },
+      });
+      passAfterEffect("The match finished.");
+    }
     if (status === "play") {
       f.session.summary.semanticAccess = "delegated-host";
       await f.owner.start(
@@ -2274,10 +2306,30 @@ it.each([
         attachment(),
       );
     } else await f.owner.start(f.request);
-    await vi.waitFor(() => expect(io.decide).toHaveBeenCalled());
-    const record = await f.owner.stop(f.request.runId);
-    expect(record.end?.reason).toBe("stopped");
+    try {
+      await vi.waitFor(() => expect(io.decide).toHaveBeenCalled());
+    } finally {
+      recorderReady.resolve();
+    }
+    const record =
+      status === "unsupported"
+        ? await f.ended()
+        : await f.owner.stop(f.request.runId);
+    if (status === "unsupported") {
+      expect(record.end).toMatchObject({
+        reason: "completed",
+        outcome: "passed",
+        message: expect.stringContaining(
+          "The browser could not record this game.",
+        ),
+      });
+    } else {
+      expect(record.end?.reason).toBe("stopped");
+    }
     if (status === "captured" || status === "play") {
+      expect(f.events.indexOf("clip-read")).toBeLessThan(
+        f.events.lastIndexOf("release"),
+      );
       const receipt = record.evidence?.clip;
       expect(receipt?.status).toBe("captured");
       if (receipt?.status !== "captured") throw new Error("missing clip");
@@ -2317,6 +2369,7 @@ it.each([
 
 it.each([
   "recorded",
+  "replay-capture-failed",
   "no-simulation",
   "loading",
   "runtime-replaced",
@@ -2336,6 +2389,14 @@ it.each([
       scope: "diagnostic",
       includeImage: false,
     });
+    const rendersReplay = status === "replay-capture-failed";
+    if (rendersReplay) {
+      observation.capabilities = { ...observation.capabilities, replay: 1 };
+      f.session.renderReplayClip = vi.fn(async () => {
+        expect(f.session.close).toHaveBeenCalledOnce();
+        throw new Error("The replay browser did not produce pictures.");
+      });
+    }
     const fromTick = observation.ticks.after!;
     vi.mocked(f.session.observe).mockResolvedValueOnce(observation);
     const cut = {
@@ -2344,10 +2405,12 @@ it.each([
       ticks: { before: 70, after: 70 },
       snapshot: { score: 17 },
     };
+    const hostOperations: string[] = [];
     f.session.requestHost = async (request) => {
+      hostOperations.push(request.operation);
       if (request.operation !== "input-log-read")
         throw new Error("No capture surface");
-      if (status !== "recorded")
+      if (status !== "recorded" && status !== "replay-capture-failed")
         throw new Error(
           {
             "no-simulation":
@@ -2389,7 +2452,7 @@ it.each([
     passAfterEffect("Done.");
     await f.owner.start(f.request);
     const record = await f.ended();
-    if (status === "recorded") {
+    if (status === "recorded" || rendersReplay) {
       expect(record.evidence?.inputLog).toMatchObject({
         ticks: 70,
         stepMs: 10,
@@ -2421,6 +2484,18 @@ it.each([
       );
       expect(end.ticks.after).toBe(log.ticks);
       expect(end.snapshot).toEqual({ score: 17 });
+      if (rendersReplay) {
+        expect(hostOperations).toEqual(["input-log-read"]);
+        expect(f.session.renderReplayClip).toHaveBeenCalledOnce();
+        expect(record.end).toMatchObject({
+          reason: "completed",
+          outcome: "passed",
+        });
+        expect(record.evidence?.clip).toEqual({
+          status: "not-captured",
+          reason: "capture-failed",
+        });
+      }
     } else {
       expect(record.evidence?.replay).toMatchObject({ reason: status });
       expect(record.evidence?.inputLog).toBeUndefined();
@@ -2594,7 +2669,7 @@ it("names an evaluator that never starts when the startup budget expires", async
   try {
     await f.owner.start(f.request, attachment());
     await starting.promise;
-    await vi.advanceTimersByTimeAsync(f.request.budget.durationMs);
+    await vi.advanceTimersByTimeAsync(MAXIMUM_GAME_RUN_MS);
   } finally {
     vi.useRealTimers();
   }
@@ -2603,7 +2678,7 @@ it("names an evaluator that never starts when the startup budget expires", async
     reason: "budget",
     outcome: "inconclusive",
     message:
-      "Run reached its time budget during startup: the evaluator had not started.",
+      "The test reached its startup deadline before play began: the evaluator had not started.",
   });
   const trace = await readFile(
     path.join(
@@ -2630,10 +2705,10 @@ it("gives a test its full play budget after the sealed build finishes", async ()
     await f.owner.start(f.request);
     await vi.waitFor(() => expect(io.build).toHaveBeenCalledTimes(2));
     const startupTimer = timers.mock.calls.findIndex(
-      ([, duration]) => duration === 5000,
+      ([, duration]) => duration === MAXIMUM_GAME_RUN_MS,
     );
     expect(startupTimer).toBeGreaterThanOrEqual(0);
-    now.mockReturnValue(1100);
+    now.mockReturnValue(6100);
     pendingBuild.resolve(build);
     await vi.waitFor(() => expect(io.decide).toHaveBeenCalled());
     expect(cleared).toHaveBeenCalledWith(
@@ -2642,9 +2717,9 @@ it("gives a test its full play budget after the sealed build finishes", async ()
     const playTimers = timers.mock.calls.filter(
       ([, duration]) => duration === 5000,
     );
-    expect(playTimers).toHaveLength(2);
+    expect(playTimers).toHaveLength(1);
     expect((await f.owner.read(f.request.runId)).state).toBe("playing");
-    playTimers[1][0]();
+    playTimers[0][0]();
     expect((await f.ended()).end).toMatchObject({
       reason: "budget",
       message: "Run reached its bounded play budget.",
@@ -2686,7 +2761,7 @@ it("does not restart the play timer when stopped during the playing transition",
     expect(io.decide).not.toHaveBeenCalled();
     expect(
       timers.mock.calls.filter(([, duration]) => duration === 5000),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect((await f.owner.read(f.request.runId)).state).toBe("ended");
     expect(f.session.close).toHaveBeenCalledOnce();
   } finally {

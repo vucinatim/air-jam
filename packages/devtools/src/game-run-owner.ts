@@ -9,6 +9,7 @@ import {
   readHostClip,
   readHostInputLog,
   sameHostRuntimeIdentity,
+  type ClipArtifact,
   type HostAgentRequest,
   type HostAgentResponse,
   type HostObservation,
@@ -52,6 +53,7 @@ import {
   type StartGameRunOptions,
 } from "./game-run-protocol.js";
 import { readGameRunArtifact } from "./game-run-record.js";
+import type { renderGameRunReplayClip } from "./game-run-replay-clip.js";
 import {
   gameRunWatchRequestSchema,
   type GameRunWatchEvent,
@@ -92,6 +94,17 @@ type EndReason = NonNullable<AirJamGameRunRecord["end"]>["reason"];
 /** Answers below this confidence count as unsure; this many in a row is a stretch. */
 const LOW_CONFIDENCE = 0.6;
 const LOW_CONFIDENCE_STRETCH = 3;
+const missingClipMessage: Record<
+  Exclude<ReturnType<typeof clipFailureReason>, "headless">,
+  string
+> = {
+  busy: "All of the browser's recording slots were busy.",
+  unsupported: "The browser could not record this game.",
+  "surface-unavailable": "The game did not provide a picture to record.",
+  "capture-failed": "The recorder could not capture the game's picture.",
+  "runtime-replaced": "The game was replaced before its clip could be saved.",
+  "host-unavailable": "The recording host did not return a clip.",
+};
 function failureReason(message: string): EndReason {
   return /trace_budget/.test(message)
     ? "trace_budget"
@@ -141,6 +154,12 @@ export type GameRunSession = Omit<
     request: HostAgentRequest,
     timeoutMs: number,
   ) => Promise<HostAgentResponse>;
+  renderReplayClip?: (
+    request: Omit<
+      Parameters<typeof renderGameRunReplayClip>[0],
+      "projectDir" | "manifestPath"
+    >,
+  ) => Promise<ClipArtifact>;
   readParticipants: () => Promise<{ roomId: string; controllerIds: string[] }>;
   addParticipant: () => Promise<GameRunParticipant>;
   invokeHost: (actionId: string, input: unknown) => Promise<unknown>;
@@ -175,8 +194,10 @@ type Run = {
   room?: HeadlessRoom;
   /** The session clock's reading when play began. */
   playStartedAt?: number;
-  clipStarted?: boolean;
+  clipReady?: Promise<boolean>;
+  replayClip?: { firstTick?: number };
   fromTick?: number;
+  lastHostObservation?: { tick: number | null; replay: boolean };
   directory: string;
   abort: AbortController;
   session?: GameRunSession;
@@ -425,11 +446,7 @@ export class GameRunOwner {
       receiptIndex: 0,
       effects: new Set(),
       receipts: [],
-      deadline:
-        performance.now() +
-        (request.kind === "play"
-          ? MAXIMUM_GAME_RUN_MS
-          : request.budget.durationMs),
+      deadline: performance.now() + MAXIMUM_GAME_RUN_MS,
       persistence: Promise.resolve(),
       tracing: Promise.resolve(),
       traceBytes: 0,
@@ -747,8 +764,8 @@ export class GameRunOwner {
 
   private startupBudgetMessage(run: Run) {
     return run.startupSteps.size
-      ? `Run reached its time budget during startup: ${[...run.startupSteps].join("; ")}.`
-      : "Run reached its time budget.";
+      ? `The test reached its startup deadline before play began: ${[...run.startupSteps].join("; ")}.`
+      : "The test reached its startup deadline before play began.";
   }
 
   private async initialize(run: Run) {
@@ -1300,7 +1317,7 @@ export class GameRunOwner {
     run.record.evidence ??= { observation: null, error: null };
     if (run.room) {
       run.record.evidence.clip = { status: "not-captured", reason: "headless" };
-      return;
+      return false;
     }
     const expected = run.record.expected;
     try {
@@ -1320,7 +1337,6 @@ export class GameRunOwner {
         response.clipId !== run.record.runId
       )
         throw new Error("Invalid clip start response.");
-      run.clipStarted = true;
       await this.trace(
         run,
         {
@@ -1329,6 +1345,47 @@ export class GameRunOwner {
         },
         true,
       ).catch(() => {});
+      return true;
+    } catch (error) {
+      run.record.evidence.clip = {
+        status: "not-captured",
+        reason: clipFailureReason(error),
+      };
+      await this.trace(
+        run,
+        {
+          kind: "clip-failure",
+          reason: clipFailureReason(error),
+          message: error instanceof Error ? error.message : String(error),
+        },
+        true,
+      ).catch(() => {});
+      return false;
+    }
+  }
+
+  private async finishClip(run: Run) {
+    run.record.evidence ??= { observation: null, error: null };
+    run.record.evidence.clip ??= {
+      status: "not-captured",
+      reason: run.room ? "headless" : "host-unavailable",
+    };
+    if (!(await run.clipReady)) return;
+    try {
+      const session = run.session;
+      const expected = run.record.expected;
+      if (!session?.requestHost || !expected)
+        throw new Error("No recording host is available.");
+      const result = await readHostClip(
+        (request) => session.requestHost!(request, 5000),
+        run.record.runId,
+        expected,
+      );
+      if (result.status === "not-captured") {
+        run.record.evidence.clip = result;
+        return;
+      }
+      await this.saveClip(run, result.artifact);
     } catch (error) {
       run.record.evidence.clip = {
         status: "not-captured",
@@ -1346,58 +1403,72 @@ export class GameRunOwner {
     }
   }
 
-  private async finishClip(run: Run) {
-    run.record.evidence ??= { observation: null, error: null };
-    run.record.evidence.clip ??= {
-      status: "not-captured",
-      reason: run.room ? "headless" : "host-unavailable",
-    };
-    if (!run.clipStarted) return;
+  private async saveClip(run: Run, artifact: ClipArtifact) {
+    const source = `${JSON.stringify(artifact)}\n`;
+    const file = await open(path.join(run.directory, "clip.json"), "w", 0o600);
     try {
-      const session = run.session;
-      const expected = run.record.expected;
-      if (!session?.requestHost || !expected)
-        throw new Error("No recording host is available.");
-      const result = await readHostClip(
-        (request) => session.requestHost!(request, 5000),
-        run.record.runId,
-        expected,
-      );
-      if (result.status === "not-captured") {
-        run.record.evidence.clip = result;
-        return;
-      }
-      const source = `${JSON.stringify(result.artifact)}\n`;
-      const file = await open(
-        path.join(run.directory, "clip.json"),
-        "w",
-        0o600,
-      );
-      try {
-        await file.writeFile(source);
-      } finally {
-        await file.close();
-      }
-      run.record.evidence.clip = {
-        status: "captured",
-        path: `.airjam/artifacts/runs/${run.record.runId}/clip.json`,
-        sha256: createHash("sha256").update(source).digest("hex"),
-        bytes: Buffer.byteLength(source),
-        frames: result.artifact.frames.length,
-        durationMs: result.artifact.durationMs,
-      };
-    } catch (error) {
-      run.record.evidence.clip = {
-        status: "not-captured",
-        reason: clipFailureReason(error),
-      };
+      await file.writeFile(source);
+    } finally {
+      await file.close();
+    }
+    run.record.evidence ??= { observation: null, error: null };
+    run.record.evidence.clip = {
+      status: "captured",
+      path: `.airjam/artifacts/runs/${run.record.runId}/clip.json`,
+      sha256: createHash("sha256").update(source).digest("hex"),
+      bytes: Buffer.byteLength(source),
+      frames: artifact.frames.length,
+      durationMs: artifact.durationMs,
+    };
+  }
+
+  private async finishReplayClip(run: Run, lastTick: number | undefined) {
+    const startedAt = run.record.playStartedAt;
+    const firstTick = run.replayClip?.firstTick;
+    const session = run.session;
+    const evidence = run.record.evidence;
+    if (
+      !session?.renderReplayClip ||
+      !startedAt ||
+      !evidence ||
+      !run.replayClip
+    )
+      return;
+    try {
+      if (
+        !evidence.inputLog ||
+        evidence.inputLog.full ||
+        !evidence.observation ||
+        firstTick === undefined ||
+        lastTick === undefined
+      )
+        throw new Error("The test did not retain a complete replay of play.");
+      const artifact = await session.renderReplayClip({
+        directory: run.directory,
+        clipId: run.record.runId,
+        startedAt,
+        firstTick,
+        lastTick,
+        inputLogHash: evidence.inputLog.sha256,
+        observationHash: evidence.observation.sha256,
+      });
+      await this.saveClip(run, artifact);
       await this.trace(
         run,
         {
-          kind: "clip-failure",
-          reason: clipFailureReason(error),
-          message: error instanceof Error ? error.message : String(error),
+          kind: "clip-replayed",
+          firstTick,
+          lastTick,
+          frames: artifact.frames.length,
         },
+        true,
+      ).catch(() => {});
+    } catch (error) {
+      evidence.clip = { status: "not-captured", reason: "capture-failed" };
+      const message = error instanceof Error ? error.message : String(error);
+      await this.trace(
+        run,
+        { kind: "clip-failure", reason: "capture-failed", message },
         true,
       ).catch(() => {});
     }
@@ -1415,11 +1486,35 @@ export class GameRunOwner {
     diagnostic = false,
   ) {
     if (!run.players) throw new Error("Run players are not initialized.");
-    const observation = await seat.participant.observe({
-      scope: diagnostic ? "diagnostic" : run.players.scope,
-      includeImage,
-      expected: seat.expected,
-    });
+    let observation: HostObservation;
+    try {
+      observation = await seat.participant.observe({
+        scope: diagnostic ? "diagnostic" : run.players.scope,
+        includeImage,
+        expected: seat.expected,
+      });
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !/^(evaluation_timeout|current_host_unavailable):/.test(error.message)
+      )
+        throw error;
+      const phase =
+        run.record.state === "playing"
+          ? "during play"
+          : run.abort.signal.aborted
+            ? "while collecting the final result"
+            : "before play began";
+      const lastTick = run.lastHostObservation?.tick;
+      const last =
+        lastTick == null
+          ? "No simulation tick was observed."
+          : `The last observed simulation tick was ${lastTick}.`;
+      throw new Error(
+        `The run could not read the game host ${phase}. ${last} Check the host log for a game error or an interrupted browser session.`,
+        { cause: error },
+      );
+    }
     if (
       seat.expected &&
       !sameHostRuntimeIdentity(seat.expected, observation.identity)
@@ -1431,6 +1526,16 @@ export class GameRunOwner {
       throw new Error(
         "seat_replaced: Observation belongs to a different player.",
       );
+    run.lastHostObservation = {
+      tick: observation.ticks.after,
+      replay: observation.capabilities?.replay === 1,
+    };
+    if (
+      run.record.state === "playing" &&
+      run.replayClip &&
+      observation.ticks.after !== null
+    )
+      run.replayClip.firstTick ??= observation.ticks.after;
     this.trackPace(run, observation);
     return observation;
   }
@@ -1645,8 +1750,6 @@ export class GameRunOwner {
     const session = run.session;
     if (!session) throw new Error("Run session is not open.");
     const clock = session.clock;
-    await this.startClip(run);
-    if (run.abort.signal.aborted) return;
     run.record.state = "playing";
     await this.persist(run);
     if (run.abort.signal.aborted) return;
@@ -1663,6 +1766,14 @@ export class GameRunOwner {
         ).catch((error) => console.error(error));
       }, request.budget.durationMs);
     }
+    if (
+      request.kind === "test" &&
+      session.renderReplayClip &&
+      run.lastHostObservation?.replay &&
+      run.lastHostObservation.tick !== null
+    )
+      run.replayClip = {};
+    else run.clipReady = this.startClip(run);
     const inFlight = new Map<string, Promise<void>>();
     let lastTick: number | null = null;
     let progressedAt = clock.now();
@@ -1993,6 +2104,8 @@ export class GameRunOwner {
         message,
         ...(hostFault ? { hostFault } : {}),
       };
+      const clip = this.finishClip(run);
+      const lastPlayTick = run.lastHostObservation?.tick ?? undefined;
       const cleanup: NonNullable<AirJamGameRunRecord["cleanup"]> = {
         seats: [],
         errors: [],
@@ -2040,7 +2153,6 @@ export class GameRunOwner {
           }
           seat.policyCursor = seat.sequence;
         }
-        await this.finishClip(run);
         if (run.record.request.kind === "test") {
           const primary = run.seats[0];
           let finalObservation: HostObservation | undefined;
@@ -2177,6 +2289,7 @@ export class GameRunOwner {
           const evaluator = run.evaluator;
           if (evaluator) await attempt(() => evaluator.stop());
         }
+        await clip;
         // A test in the creator's room hands it back before its players leave,
         // so the room no longer plays on without them.
         if (
@@ -2236,6 +2349,7 @@ export class GameRunOwner {
         await attempt(() => policy.stop());
       const evaluator = run.evaluator;
       if (!run.session && evaluator) await attempt(() => evaluator.stop());
+      if (cleanup.close?.closed) await this.finishReplayClip(run, lastPlayTick);
       const scopes = await Promise.allSettled(
         run.scopes.map((close) => close()),
       );
@@ -2326,6 +2440,22 @@ export class GameRunOwner {
           message:
             "Trace byte allowance was exhausted; evidence is incomplete.",
         };
+      if (run.record.end.outcome === "passed") {
+        const { end, hostPace, evidence } = run.record;
+        if (hostPace)
+          end.message += ` The host simulated at ${Math.round(hostPace.simulationSpeed * 100)}% of real time.`;
+        const clip = evidence?.clip;
+        if (clip?.status === "not-captured" && clip.reason !== "headless") {
+          const reason =
+            run.replayClip && clip.reason === "capture-failed"
+              ? "The test could not render a clip from its saved inputs."
+              : missingClipMessage[clip.reason];
+          end.message += ` No clip was saved. ${reason}`;
+        } else if (clip?.status === "captured" && run.replayClip) {
+          end.message +=
+            " The clip was rendered from the match's saved inputs.";
+        }
+      }
       await attempt(() =>
         this.trace(run, { kind: "ended", end: run.record.end, cleanup }),
       );

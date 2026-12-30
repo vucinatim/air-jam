@@ -118,6 +118,7 @@ export function bindBrowserReplay(options: {
       roomId: replay.roomId,
       ...observe,
       includeImage,
+      ...(includeImage && { imagePurpose: "clip" as const }),
     });
     if (response.operation !== "observe")
       throw new Error("The replay did not return an observation.");

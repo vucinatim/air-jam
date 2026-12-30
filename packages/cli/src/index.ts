@@ -1740,7 +1740,7 @@ const buildProgram = () => {
     .option("--game <id>", "Game ID in a monorepo")
     .option(
       "--duration-ms <ms>",
-      "Maximum play time (game time when headless) and wall lifetime",
+      "Maximum play time after startup (also limits simulation time when headless)",
       Number,
     )
     .option("--settings <json>", "Initial game settings JSON object")

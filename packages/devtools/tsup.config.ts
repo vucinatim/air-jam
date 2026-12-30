@@ -38,6 +38,7 @@ export default defineConfig({
     "tooling/run-visual-capture": "src/tooling/run-visual-capture.ts",
     "tooling/run-test-profile": "src/tooling/run-test-profile.ts",
     "tooling/run-headless-room": "src/tooling/run-headless-room.ts",
+    "tooling/render-replay-clip": "src/tooling/render-replay-clip.ts",
     "tooling/rooms-check-device": "src/tooling/rooms-check-device.ts",
     "tooling/process-scope-guard": "src/tooling/process-scope-guard.ts",
     "tooling/seal-game-build": "src/tooling/seal-game-build.ts",
