@@ -1,19 +1,39 @@
+/** Rebuildable paths at a game's root that Studio can reclaim from a saved draft. */
+export const SOURCE_RECLAIMABLE_PATHS = [
+  "node_modules",
+  "dist",
+  ".airjam/devtools",
+] as const;
+
 /**
  * The files Studio recovery preserves, private ones included.
  * What a shareable archive leaves out is isPrivateSourceName's question, never this list's.
  */
 export const SOURCE_EXCLUDES = [
-  "node_modules/",
-  ".airjam/logs/",
-  ".airjam/devtools/",
-  ".airjam/artifacts/",
-  ".airjam/releases/",
-  ".airjam/auth/",
-  ".airjam/preview-managed-server.json",
-  ".airjam/release-manifest.json",
-  "/dist",
-  "/build",
+  ...SOURCE_RECLAIMABLE_PATHS.map((path) =>
+    path === "node_modules" ? path : `/${path}`,
+  ),
+  "/.airjam/logs",
+  "/.airjam/artifacts",
+  "/.airjam/releases",
+  "/.airjam/auth",
+  // Interrupted swaps in specialist copies created before these moved to devtools.
+  "/.airjam/node_modules-game",
+  "/.airjam/node_modules-shared",
+  "/.airjam/preview-managed-server.json",
+  "/.airjam/release-manifest.json",
 ];
+
+/** Project-relative paths containing rebuildable and runtime-owned files. */
+export const GENERATED_SOURCE_PATH = new RegExp(
+  "(?:^|/)node_modules(?:/|$)|^(?:" +
+    SOURCE_EXCLUDES.filter((value) => value !== "node_modules")
+      .map((value) =>
+        value.replace(/^\//, "").replace(/[$.*+?^{}()|[\]\\]/g, "\\$&"),
+      )
+      .join("|") +
+    ")(?:/|$)",
+);
 
 /** Source evidence archives carry the full source tree manifest under this name. */
 export const SOURCE_ARCHIVE_MANIFEST = ".airjam-source.json";
@@ -39,29 +59,51 @@ export const isDigestOnlySourceFile = (entry: { path: string; size: number }) =>
     entry.path,
   );
 
-// Portable so a fresh container can fingerprint before installing game packages.
-// With "fold" it reads a manifest's entries from stdin and prints their hash,
-// so an archive that omits assets can still be checked against its source hash.
-const sourceTreeProgram = (namesAnywhere: string) => `
-const { createHash } = require('node:crypto');
+// The workspace runs this after the worker has been bundled, without its dependencies.
+const sourceWalkProgram = `
 const fs = require('node:fs');
 const path = require('node:path');
-const excluded = ${JSON.stringify(SOURCE_EXCLUDES)}.map(value => value.replace(/^\\/|\\/$/g, ''));
-function walk(directory, entries, relative = '') {
-  for (const name of fs.readdirSync(directory).sort()) {
+const generated = ${GENERATED_SOURCE_PATH};
+function* walk(directory, options, relative = '') {
+  const names = fs.readdirSync(directory);
+  names.sort(options.byteOrder
+    ? (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))
+    : undefined);
+  for (const name of names) {
     const filename = relative ? relative + '/' + name : name;
-    if (excluded.some(value => filename === value || filename.startsWith(value + '/') || (value === 'node_modules' && name === value))${namesAnywhere}) continue;
+    if (generated.test(filename) || (options.ignoreGit && name === '.git')) continue;
     const absolute = path.join(directory, name);
     const stat = fs.lstatSync(absolute);
+    if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink())
+      throw new Error('Unsupported source entry: ' + filename);
+    yield { filename, absolute, stat };
+    if (stat.isDirectory()) yield* walk(absolute, options, filename);
+  }
+}
+`;
+
+/** Lists stageable paths, or all source entries in archive order when asked to pack. */
+export const SOURCE_PATHS_PROGRAM = `${sourceWalkProgram}
+const archive = process.argv[2] === 'archive';
+const options = { ignoreGit: !archive, byteOrder: archive };
+for (const { filename, stat } of walk(process.argv[1], options)) {
+  if (archive || !stat.isDirectory()) process.stdout.write(filename + '\\0');
+}
+`;
+
+// Folding a stored manifest needs no access to the game or the archived assets.
+const sourceTreeProgram = (ignoreGit: boolean) => `${sourceWalkProgram}
+const { createHash } = require('node:crypto');
+function entriesIn(directory) {
+  const entries = [];
+  for (const { filename, absolute, stat } of walk(directory, { ignoreGit: ${ignoreGit} })) {
     const mode = stat.mode & 511;
-    if (stat.isDirectory()) {
+    if (stat.isDirectory())
       entries.push({ path: filename, mode, kind: 'directory' });
-      walk(absolute, entries, filename);
-    } else if (stat.isSymbolicLink())
+    else if (stat.isSymbolicLink())
       entries.push({ path: filename, mode, kind: 'link', target: fs.readlinkSync(absolute) });
-    else if (stat.isFile())
+    else
       entries.push({ path: filename, mode, kind: 'file', size: stat.size, sha256: createHash('sha256').update(fs.readFileSync(absolute)).digest('hex') });
-    else throw new Error('Unsupported source entry: ' + filename);
   }
   return entries;
 }
@@ -76,19 +118,14 @@ function fold(entries) {
 }
 if (process.argv[2] === 'fold') process.stdout.write(fold(JSON.parse(fs.readFileSync(0, 'utf8')).entries));
 else {
-  const entries = walk(process.argv[1], []);
+  const entries = entriesIn(process.argv[1]);
   const result = { hash: fold(entries), entries };
   process.stdout.write(process.argv[2] === 'manifest' ? JSON.stringify(result) : result.hash);
 }
 `;
 
-/** "Is there something new to save?" Git history counts, and stored hashes depend on these exact bytes. */
-export const SOURCE_TREE_PROGRAM = sourceTreeProgram("");
-
-/** Left out of a game's identity wherever they appear: Git's own bookkeeping, never the game. */
-const SOURCE_IDENTITY_EXCLUDED_NAMES = [".git"];
+/** "Is there something new to save?" Git history counts, and stored hashes depend on the visited entries. */
+export const SOURCE_TREE_PROGRAM = sourceTreeProgram(false);
 
 /** "Is this still the same game?" The save question without Git's bookkeeping. */
-export const SOURCE_IDENTITY_PROGRAM = sourceTreeProgram(
-  ` || ${JSON.stringify(SOURCE_IDENTITY_EXCLUDED_NAMES)}.includes(name)`,
-);
+export const SOURCE_IDENTITY_PROGRAM = sourceTreeProgram(true);
