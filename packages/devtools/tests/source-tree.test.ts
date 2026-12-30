@@ -16,7 +16,10 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { SOURCE_TREE_PROGRAM } from "../src/source-tree-contract.js";
+import {
+  SOURCE_PATHS_PROGRAM,
+  SOURCE_TREE_PROGRAM,
+} from "../src/source-tree-contract.js";
 import { copySourceTree, readSourceTree } from "../src/source-tree.js";
 
 const copying = vi.hoisted(() => ({
@@ -112,6 +115,10 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
     await mkdir(path.join(source, folder));
     await writeFile(path.join(source, folder, "level.json"), "hand-made level");
   }
+  await writeFile(path.join(source, ".airjam/artifacts"), "ignored");
+  await writeFile(path.join(source, ".airjam/node_modules-shared"), "ignored");
+  if (process.platform !== "win32")
+    await symlink("../src/game.ts", path.join(source, ".airjam/logs"));
   const tree = await readSourceTree(source);
   expect(tree.entries.map((entry) => entry.path)).toEqual([
     ".airjam",
@@ -129,6 +136,17 @@ test("the portable fingerprint preserves Studio's existing stored hash", async (
       encoding: "utf8",
     }),
   ).toBe(tree.hash);
+  expect(
+    execFileSync(process.execPath, ["-e", SOURCE_PATHS_PROGRAM, source], {
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean),
+  ).toEqual(
+    tree.entries
+      .filter(({ kind }) => kind !== "directory")
+      .map(({ path }) => path),
+  );
 });
 
 test.skipIf(process.platform === "win32")(
