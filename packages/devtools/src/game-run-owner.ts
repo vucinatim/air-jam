@@ -2104,7 +2104,7 @@ export class GameRunOwner {
         message,
         ...(hostFault ? { hostFault } : {}),
       };
-      const clip = this.finishClip(run);
+      const liveClipFinalized = this.finishClip(run);
       const lastPlayTick = run.lastHostObservation?.tick ?? undefined;
       const cleanup: NonNullable<AirJamGameRunRecord["cleanup"]> = {
         seats: [],
@@ -2289,7 +2289,7 @@ export class GameRunOwner {
           const evaluator = run.evaluator;
           if (evaluator) await attempt(() => evaluator.stop());
         }
-        await clip;
+        await liveClipFinalized;
         // A test in the creator's room hands it back before its players leave,
         // so the room no longer plays on without them.
         if (
