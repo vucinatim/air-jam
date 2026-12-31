@@ -319,7 +319,7 @@ it("owns one fresh session, retains the final actual observation before teardown
     reason: "completed",
     outcome: "passed",
     message:
-      "Observed the expected count. The host simulated at 25% of real time. No clip was saved. The recording host did not return a clip.",
+      "Observed the expected count. The game advanced at 25% of real time. The seats made decisions in real time, so this result reflects slower play. No clip was saved. The recording host did not return a clip.",
   });
   expect(record.cleanup).toMatchObject({
     seats: [{ seatId: "player", release: { status: "applied" } }],

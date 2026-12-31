@@ -1595,11 +1595,7 @@ export class GameRunOwner {
     this.trackPace(run, observation);
     return observation;
   }
-  /**
-   * How fast the host's simulation ran during play, against real time. A
-   * starved host plays in slow motion, which quietly makes tests easier, so
-   * the record says so.
-   */
+  /** Measures game time against wall time over successive observations during play. */
   private trackPace(run: Run, observation: HostObservation) {
     const pace = observation.pace;
     if (run.record.state !== "playing" || !pace) return;
@@ -2512,8 +2508,13 @@ export class GameRunOwner {
       const { end, hostPace, evidence } = run.record;
       const clip = evidence?.clip;
       const replayRendered = run.replayClip && clip?.status === "captured";
-      if (hostPace && (end.outcome === "passed" || replayRendered))
-        end.message += ` The host simulated at ${Math.round(hostPace.simulationSpeed * 100)}% of real time.`;
+      if (hostPace && (end.outcome === "passed" || replayRendered)) {
+        const pace = Math.round(hostPace.simulationSpeed * 100);
+        end.message += ` The game advanced at ${pace}% of real time.`;
+        if (pace < 100)
+          end.message +=
+            " The seats made decisions in real time, so this result reflects slower play.";
+      }
       if (replayRendered) {
         end.message += " The clip was rendered from the match's saved inputs.";
       } else if (
