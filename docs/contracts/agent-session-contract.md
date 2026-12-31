@@ -777,6 +777,11 @@ The clip has an integrity receipt beside the final observation. Clip failure
 never changes a gameplay verdict or end reason. Its `clip-failure` trace keeps
 the original error message alongside the mapped not-captured reason.
 
+Completed live tests close their clip with the final observation from the same
+runtime when it fits the clip image contract. The capture still ends at the end
+of play, before the room is handed back. Browser JPEG encoding runs in a worker
+when the browser permits it.
+
 On-request Studio clips choose `delivery: "video"` and 33 ms. The SDK records its
 persistent canvas through `captureStream(30)` and VP9 `MediaRecorder` at 4 Mbps,
 with no per-frame image encoding or transfer on the game thread. A recording that

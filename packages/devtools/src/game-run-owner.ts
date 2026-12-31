@@ -4,7 +4,11 @@ import type {
 } from "@air-jam/sdk/protocol";
 import { PARTICIPANT_CONTROL_DEADLINE_MS } from "@air-jam/sdk/protocol";
 import {
+  CLIP_MAX_BYTES,
+  CLIP_MAX_DURATION_MS,
   clipFailureReason,
+  clipFrameSchema,
+  clipImageBytes,
   describeHostRuntimeFault,
   readHostClip,
   readHostInputLog,
@@ -84,6 +88,45 @@ import type {
   AirJamGameSessionSummary,
   CloseGameSessionResult,
 } from "./types.js";
+
+function withClosingPicture(clip: ClipArtifact, observation?: HostObservation) {
+  if (
+    observation?.visual.status !== "captured" ||
+    !sameHostRuntimeIdentity(clip.identity, observation.identity)
+  )
+    return clip;
+  const last = clip.frames.at(-1);
+  if (!last || last.data === observation.visual.image.data) return clip;
+  const replacing = last.atMs === clip.durationMs;
+  const { data, mimeType, width, height } = observation.visual.image;
+  const closing = clipFrameSchema.safeParse({
+    index: replacing ? last.index : last.index + 1,
+    atMs: clip.durationMs,
+    width,
+    height,
+    mimeType,
+    data,
+  });
+  if (!closing.success) return clip;
+  const frames = replacing ? clip.frames.slice(0, -1) : [...clip.frames];
+  frames.push(closing.data);
+  let bytes = frames.reduce(
+    (sum, frame) => sum + clipImageBytes(frame.data),
+    0,
+  );
+  const maxFrames = Math.ceil(CLIP_MAX_DURATION_MS / clip.frameIntervalMs);
+  let dropped = 0;
+  for (const frame of frames) {
+    if (frames.length - dropped <= maxFrames && bytes <= CLIP_MAX_BYTES) break;
+    bytes -= clipImageBytes(frame.data);
+    dropped++;
+  }
+  return {
+    ...clip,
+    frames: frames.slice(dropped),
+    droppedFrames: clip.droppedFrames + dropped,
+  };
+}
 
 type HostObservationIdentity = HostObservation["identity"];
 type AnsweredDecision = DecisionAnswer & {
@@ -1374,7 +1417,7 @@ export class GameRunOwner {
     }
   }
 
-  private async finishClip(run: Run) {
+  private async readLiveClip(run: Run) {
     run.record.evidence ??= { observation: null, error: null };
     run.record.evidence.clip ??= {
       status: "not-captured",
@@ -1395,22 +1438,25 @@ export class GameRunOwner {
         run.record.evidence.clip = result;
         return;
       }
-      await this.saveClip(run, result.artifact);
+      return result.artifact;
     } catch (error) {
-      run.record.evidence.clip = {
-        status: "not-captured",
-        reason: clipFailureReason(error),
-      };
-      await this.trace(
-        run,
-        {
-          kind: "clip-failure",
-          reason: clipFailureReason(error),
-          message: error instanceof Error ? error.message : String(error),
-        },
-        true,
-      ).catch(() => {});
+      await this.recordLiveClipFailure(run, error);
     }
+  }
+
+  private async recordLiveClipFailure(run: Run, error: unknown) {
+    run.record.evidence ??= { observation: null, error: null };
+    const reason = clipFailureReason(error);
+    run.record.evidence.clip = { status: "not-captured", reason };
+    await this.trace(
+      run,
+      {
+        kind: "clip-failure",
+        reason,
+        message: error instanceof Error ? error.message : String(error),
+      },
+      true,
+    ).catch(() => {});
   }
 
   private async saveClip(run: Run, artifact: ClipArtifact) {
@@ -2114,7 +2160,7 @@ export class GameRunOwner {
         message,
         ...(hostFault ? { hostFault } : {}),
       };
-      const liveClipFinalized = this.finishClip(run);
+      const liveClip = this.readLiveClip(run);
       const lastPlayTick = run.lastHostObservation?.tick ?? undefined;
       const cleanup: NonNullable<AirJamGameRunRecord["cleanup"]> = {
         seats: [],
@@ -2163,9 +2209,9 @@ export class GameRunOwner {
           }
           seat.policyCursor = seat.sequence;
         }
+        let finalObservation: HostObservation | undefined;
         if (run.record.request.kind === "test") {
           const primary = run.seats[0];
-          let finalObservation: HostObservation | undefined;
           try {
             if (!primary || !run.players)
               throw new Error("Run has no initialized observation seat.");
@@ -2299,7 +2345,20 @@ export class GameRunOwner {
           const evaluator = run.evaluator;
           if (evaluator) await attempt(() => evaluator.stop());
         }
-        await liveClipFinalized;
+        const clip = await liveClip;
+        if (clip) {
+          try {
+            await this.saveClip(
+              run,
+              withClosingPicture(
+                clip,
+                reason === "completed" ? finalObservation : undefined,
+              ),
+            );
+          } catch (error) {
+            await this.recordLiveClipFailure(run, error);
+          }
+        }
         // A test in the creator's room hands it back before its players leave,
         // so the room no longer plays on without them.
         if (

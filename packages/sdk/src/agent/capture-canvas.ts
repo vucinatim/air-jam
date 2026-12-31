@@ -2,6 +2,7 @@ import {
   HOST_OBSERVATION_IMAGE_BYTES,
   type HostObservationImage,
 } from "../runtime/contracts/observation";
+import { BitmapJpegWorkerUnavailable, encodeBitmapJpeg } from "./bitmap-jpeg";
 
 /** Captures only this render surface; surrounding DOM is not included. */
 export async function captureAgentCanvas(
@@ -37,12 +38,22 @@ export function drawAgentCanvas(
   return true;
 }
 
-export async function encodeAgentCanvas(
-  image: HTMLCanvasElement,
-  quality: number,
-): Promise<HostObservationImage> {
-  const { width, height } = image;
-  const blob = await new Promise<Blob>((resolve, reject) => {
+async function encodeCanvasJpeg(image: HTMLCanvasElement, quality: number) {
+  if (
+    typeof Worker === "function" &&
+    typeof OffscreenCanvas === "function" &&
+    typeof createImageBitmap === "function"
+  ) {
+    const bitmap = await createImageBitmap(image);
+    try {
+      return await encodeBitmapJpeg(bitmap, quality);
+    } catch (error) {
+      if (!(error instanceof BitmapJpegWorkerUnavailable)) throw error;
+    } finally {
+      bitmap.close();
+    }
+  }
+  return new Promise<Blob>((resolve, reject) => {
     image.toBlob(
       (blob) => {
         if (blob) resolve(blob);
@@ -53,6 +64,14 @@ export async function encodeAgentCanvas(
       quality,
     );
   });
+}
+
+export async function encodeAgentCanvas(
+  image: HTMLCanvasElement,
+  quality: number,
+): Promise<HostObservationImage> {
+  const { width, height } = image;
+  const blob = await encodeCanvasJpeg(image, quality);
   const encoded = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);

@@ -2234,6 +2234,7 @@ it("ends play at its ten-minute safety deadline without a verdict", async () => 
 
 it.each([
   "captured",
+  "completed",
   "play",
   "busy",
   "unsupported",
@@ -2309,7 +2310,29 @@ it.each([
         saveInputLog: null,
       });
     }
-    if (status === "unsupported") {
+    if (status === "completed") {
+      const observe = vi.mocked(f.session.observe);
+      const base = observe.getMockImplementation();
+      if (!base) throw new Error("Missing fixture observation.");
+      observe.mockImplementation(async (request) => ({
+        ...(await base(request)),
+        ...(request.includeImage
+          ? {
+              visual: {
+                status: "captured",
+                image: {
+                  mimeType: "image/jpeg",
+                  data: "YWJk",
+                  width: 10,
+                  height: 10,
+                  coverage: "render-surface",
+                },
+              },
+            }
+          : {}),
+      }));
+    }
+    if (status === "unsupported" || status === "completed") {
       io.decide.mockResolvedValue({
         control: { kind: "action", actionId: "tap" },
       });
@@ -2328,7 +2351,7 @@ it.each([
       recorderReady.resolve();
     }
     const record =
-      status === "unsupported"
+      status === "unsupported" || status === "completed"
         ? await f.ended()
         : await f.owner.stop(f.request.runId);
     if (status === "unsupported") {
@@ -2340,9 +2363,11 @@ it.each([
         ),
       });
     } else {
-      expect(record.end?.reason).toBe("stopped");
+      expect(record.end?.reason).toBe(
+        status === "completed" ? "completed" : "stopped",
+      );
     }
-    if (status === "captured" || status === "play") {
+    if (status === "captured" || status === "play" || status === "completed") {
       expect(f.events.indexOf("clip-read")).toBeLessThan(
         f.events.lastIndexOf("release"),
       );
@@ -2356,7 +2381,13 @@ it.each([
       );
       expect(JSON.parse(bytes.toString())).toMatchObject({
         clipId: record.runId,
-        frames: [{ index: 0, atMs: 100 }],
+        frames:
+          status === "completed"
+            ? [
+                { index: 0, atMs: 100 },
+                { index: 1, atMs: 200, data: "YWJk" },
+              ]
+            : [{ index: 0, atMs: 100 }],
       });
     } else {
       expect(record.evidence?.clip).toEqual({
