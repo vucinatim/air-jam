@@ -12,6 +12,9 @@ const jpegEncoderSource = `onmessage = async ({ data: { bitmap, quality } }) => 
 
 export class BitmapJpegWorkerUnavailable extends Error {}
 
+const workerUnavailableMessage =
+  "The JPEG worker could not start (the page policy may forbid blob workers).";
+
 /** Encodes a snapshot without waiting for the game document to become idle. */
 export async function encodeBitmapJpeg(
   bitmap: ImageBitmap,
@@ -27,12 +30,9 @@ export async function encodeBitmapJpeg(
     try {
       worker = new Worker(source);
     } catch (error) {
-      throw new BitmapJpegWorkerUnavailable(
-        "Could not start the JPEG worker.",
-        {
-          cause: error,
-        },
-      );
+      throw new BitmapJpegWorkerUnavailable(workerUnavailableMessage, {
+        cause: error,
+      });
     }
     let aborted: (() => void) | undefined;
     try {
@@ -41,12 +41,15 @@ export async function encodeBitmapJpeg(
         signal?.addEventListener("abort", aborted, { once: true });
         worker.onmessage = ({ data }: MessageEvent<Blob | string>) => {
           if (data instanceof Blob) resolve(data);
-          else reject(new Error(`Could not encode a JPEG: ${data}`));
+          else
+            reject(
+              new Error(`The picture could not be encoded as JPEG (${data}).`),
+            );
         };
         worker.onerror = (event) =>
           reject(
             new BitmapJpegWorkerUnavailable(
-              `Could not start the JPEG worker: ${event.message}`,
+              `${workerUnavailableMessage} ${event.message}`,
             ),
           );
         worker.postMessage({ bitmap, quality }, [bitmap]);
