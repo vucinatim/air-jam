@@ -773,6 +773,8 @@ For owned tests whose built game advertises replay and exposes a simulation
 clock, the run owner renders the last 15 seconds of simulated play from the
 saved input log after closing the live session. It uses the same pinned build
 and publishes the clip only if the replay agrees with the final observation.
+The renderer has one minute to finish. New pictures can extend the deadline
+to ten seconds after the latest picture, up to two minutes total.
 Games without replay and tests in the creator's current room still capture live.
 Live capture starts alongside play and begins stopping as soon as play ends.
 The clip has an integrity receipt beside the final observation. Clip failure

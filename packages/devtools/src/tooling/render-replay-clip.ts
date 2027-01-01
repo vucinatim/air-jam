@@ -213,6 +213,7 @@ async function render() {
           bytes -= clipImageBytes(oldest.data);
           droppedFrames++;
         }
+        process.send?.({ capturedTick: tick });
       }
       const replayed = await request({
         operation: "advance",
