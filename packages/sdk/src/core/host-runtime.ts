@@ -1231,6 +1231,7 @@ export class HostRuntime {
         },
       inputLog: (cut) => this.inputLog(cut),
       inputLogFull: () => this.inputLogFull,
+      ...(this.declaresSimulation && { replay: true as const }),
       input: this.input ?? undefined,
       readState: () => {
         const state = this.store.getState();

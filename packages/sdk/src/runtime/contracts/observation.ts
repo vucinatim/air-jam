@@ -30,6 +30,7 @@ export const hostObservationRequestSchema = z
     controllerId: z.string().min(1).max(128).nullable(),
     scope: z.enum(["player", "diagnostic"]),
     includeImage: z.boolean(),
+    imagePurpose: z.literal("clip").optional(),
     expected: hostObservationIdentitySchema.optional(),
   })
   .strict();
@@ -124,6 +125,7 @@ export const hostObservationSchema = z.object({
   actions: z.array(agentActionDescriptorSchema).optional(),
   capabilities: z
     .object({
+      replay: z.literal(1).optional(),
       participantControl: z
         .object({
           input: z.literal(1).optional(),

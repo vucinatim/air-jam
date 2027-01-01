@@ -37,6 +37,7 @@ const launchHarnessBrowserOptions = () => {
       // quarters of a one-CPU project and ran games at a quarter speed;
       // software compositing reaches 60 fps there, and WebGL keeps SwiftShader.
       "--disable-gpu-compositing",
+      "--disable-accelerated-2d-canvas",
       "--enable-webgl",
       "--ignore-gpu-blocklist",
       "--use-angle=swiftshader",

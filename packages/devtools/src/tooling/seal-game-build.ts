@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { detectProjectContext } from "../context.js";
+import { assertSealableGameProject } from "../context.js";
 import { installDependencies } from "../dependencies.js";
 import { distributionFiles, materializeGameBuild } from "../game-build.js";
 import { resolveDevtoolsHelperScript } from "../helper-scripts.js";
@@ -26,15 +26,7 @@ const input = z
 // Git in the sealed copy must find the copy's own repository, never one named from outside.
 for (const name of GIT_REPOSITORY_VARIABLES) delete process.env[name];
 try {
-  const context = await detectProjectContext({ cwd: input.projectDir });
-  if (
-    context.mode !== "standalone-game" ||
-    context.packageManager !== "pnpm" ||
-    context.rootDir !== input.projectDir
-  )
-    throw new Error(
-      "pinned_build_unsupported: Built tests currently require a standalone game with a frozen pnpm lockfile.",
-    );
+  await assertSealableGameProject(input.projectDir);
   const directory = path.dirname(
     path.dirname(resolveDevtoolsHelperScript("seal-game-build.ts")),
   );

@@ -91,6 +91,7 @@ type ParticipantReceiver = {
   clips?: HostClipRecorder;
   inputLog?: (cut?: AirJamInputLogCut) => AirJamInputLog;
   inputLogFull?: () => boolean;
+  replay?: true;
   /** The host clock that command deadlines and input leases run on. */
   now: () => number;
   readState: () => NonNullable<NonNullable<HostObservation["host"]>["before"]>;
@@ -247,6 +248,7 @@ function controlEntry(target: object) {
                   host: receiver?.readState() ?? null,
                   matchPhase: receiver?.readMatchPhase() ?? null,
                   capabilities: {
+                    ...(receiver?.replay && { replay: 1 as const }),
                     participantControl: {
                       ...(input
                         ? { inputSchema: input.describeInputSchema() }
